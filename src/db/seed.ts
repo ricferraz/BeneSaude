@@ -1,0 +1,276 @@
+import { getDb, getPool, ensureDatabaseTables } from './index';
+import {
+  companySettingsTable,
+  plansTable,
+  partnersTable,
+  clientsTable,
+  dependentsTable,
+  invoicesTable,
+  benefitUsagesTable,
+  usersTable,
+  medicalGuidesTable,
+} from './schema';
+import {
+  DEFAULT_COMPANY_SETTINGS,
+  INITIAL_PLANS,
+  INITIAL_PARTNERS,
+  INITIAL_CLIENTS,
+  INITIAL_INVOICES,
+  INITIAL_USAGES,
+  INITIAL_USERS,
+  INITIAL_GUIDES,
+} from '../data/mockData';
+import { eq } from 'drizzle-orm';
+
+export async function seedInitialDatabase(): Promise<{ success: boolean; message: string; counts?: Record<string, number> }> {
+  const db = getDb();
+  const pool = getPool();
+
+  if (!db || !pool) {
+    return {
+      success: false,
+      message: 'Banco de dados PostgreSQL não configurado no arquivo .env.',
+    };
+  }
+
+  try {
+    await ensureDatabaseTables();
+
+    // 0. Usuários e Permissões do Sistema (RBAC)
+    const existingUsers = await db.select().from(usersTable);
+    if (existingUsers.length === 0) {
+      for (const u of INITIAL_USERS) {
+        await db.insert(usersTable).values({
+          id: u.id,
+          name: u.name,
+          username: u.username,
+          password: u.password || '123456',
+          role: u.role,
+          email: u.email || '',
+          phone: u.phone || '',
+          active: u.active !== false,
+          avatarUrl: u.avatarUrl || '',
+          permissions: u.permissions,
+        });
+      }
+    }
+
+    // 1. Configurações da Empresa
+    const existingSettings = await db.select().from(companySettingsTable).limit(1);
+    if (existingSettings.length === 0) {
+      await db.insert(companySettingsTable).values({
+        id: 'default',
+        systemName: DEFAULT_COMPANY_SETTINGS.systemName,
+        companyName: DEFAULT_COMPANY_SETTINGS.companyName,
+        tradeName: DEFAULT_COMPANY_SETTINGS.tradeName || DEFAULT_COMPANY_SETTINGS.systemName,
+        cnpj: DEFAULT_COMPANY_SETTINGS.cnpj,
+        phone: DEFAULT_COMPANY_SETTINGS.phone,
+        whatsapp: DEFAULT_COMPANY_SETTINGS.whatsapp,
+        email: DEFAULT_COMPANY_SETTINGS.email,
+        pixKeyType: DEFAULT_COMPANY_SETTINGS.pixKeyType || 'email',
+        pixKey: DEFAULT_COMPANY_SETTINGS.pixKey,
+        address: DEFAULT_COMPANY_SETTINGS.address,
+        logoUrl: DEFAULT_COMPANY_SETTINGS.logoUrl || '',
+        whatsappBillingTemplate: DEFAULT_COMPANY_SETTINGS.whatsappBillingTemplate,
+      });
+    }
+
+    // 2. Planos de Benefícios
+    const existingPlans = await db.select().from(plansTable);
+    if (existingPlans.length === 0) {
+      for (const p of INITIAL_PLANS) {
+        await db.insert(plansTable).values({
+          id: p.id,
+          name: p.name,
+          description: p.description,
+          basePrice: p.basePrice,
+          pricePerDependent: p.pricePerDependent,
+          includedDependentsCount: p.includedDependentsCount || 0,
+          popular: p.popular || false,
+          active: p.active !== false,
+        });
+      }
+    }
+
+    // 3. Parceiros e Clínicas Credenciadas (com tabela de especialidades)
+    const existingPartners = await db.select().from(partnersTable);
+    if (existingPartners.length === 0) {
+      for (const pt of INITIAL_PARTNERS) {
+        await db.insert(partnersTable).values({
+          id: pt.id,
+          name: pt.name,
+          category: pt.category,
+          discountPercentage: pt.discountPercentage,
+          phone: pt.phone || '',
+          email: pt.email || '',
+          address: pt.address,
+          city: pt.city,
+          notes: pt.notes || '',
+          active: pt.active !== false,
+          specialties: pt.specialties || [],
+        });
+      }
+    } else {
+      // Atualiza especialidades para os parceiros já existentes caso estejam sem
+      for (const pt of INITIAL_PARTNERS) {
+        const found = existingPartners.find((p) => p.id === pt.id);
+        if (found && (!found.specialties || (found.specialties as any[]).length === 0)) {
+          await db
+            .update(partnersTable)
+            .set({ specialties: pt.specialties || [] })
+            .where(eq(partnersTable.id, pt.id));
+        }
+      }
+    }
+
+    // 4. Clientes e Dependentes
+    const existingClients = await db.select().from(clientsTable);
+    if (existingClients.length === 0) {
+      for (const c of INITIAL_CLIENTS) {
+        await db.insert(clientsTable).values({
+          id: c.id,
+          clientCode: c.clientCode || '1001',
+          name: c.name,
+          cpf: c.cpf,
+          rg: c.rg || '',
+          birthDate: c.birthDate,
+          email: c.email,
+          phone: c.phone,
+          address: c.address,
+          planId: c.planId,
+          dueDay: c.dueDay || 10,
+          status: c.status,
+          cardNumber: c.cardNumber,
+          createdAt: c.createdAt,
+        });
+
+        if (c.dependents && c.dependents.length > 0) {
+          for (const d of c.dependents) {
+            await db.insert(dependentsTable).values({
+              id: d.id,
+              clientId: c.id,
+              name: d.name,
+              cpf: d.cpf,
+              relationship: d.relationship,
+              birthDate: d.birthDate,
+              cardNumber: d.cardNumber,
+              createdAt: d.createdAt,
+              isExempt: d.isExempt || false,
+              exemptionReason: d.exemptionReason || '',
+            });
+          }
+        }
+      }
+    }
+
+    // 5. Faturas e Boletos
+    const existingInvoices = await db.select().from(invoicesTable);
+    if (existingInvoices.length === 0) {
+      for (const inv of INITIAL_INVOICES) {
+        await db.insert(invoicesTable).values({
+          id: inv.id,
+          boletoCode: inv.boletoCode || 'BOL1001-0001',
+          clientId: inv.clientId,
+          clientName: inv.clientName,
+          clientCpf: inv.clientCpf,
+          clientPhone: inv.clientPhone,
+          referenceMonth: inv.referenceMonth,
+          dueDate: inv.dueDate,
+          baseAmount: inv.baseAmount,
+          dependentsCount: inv.dependentsCount || 0,
+          chargeableDependentsCount: inv.chargeableDependentsCount || 0,
+          exemptDependentsCount: inv.exemptDependentsCount || 0,
+          dependentsAmount: inv.dependentsAmount || 0,
+          totalAmount: inv.totalAmount,
+          status: inv.status,
+          paymentMethod: inv.paymentMethod || null,
+          paidAt: inv.paidAt || null,
+          pixCode: inv.pixCode || '',
+          receivedByUserId: inv.receivedByUserId || null,
+          receivedByUserName: inv.receivedByUserName || null,
+        });
+      }
+    }
+
+    // 6. Guias Médicas de Atendimento
+    const existingGuides = await db.select().from(medicalGuidesTable);
+    if (existingGuides.length === 0) {
+      for (const g of INITIAL_GUIDES) {
+        await db.insert(medicalGuidesTable).values({
+          id: g.id,
+          guideNumber: g.guideNumber,
+          clientId: g.clientId,
+          clientName: g.clientName,
+          patientName: g.patientName,
+          patientRole: g.patientRole,
+          patientCpf: g.patientCpf,
+          cardNumber: g.cardNumber,
+          isMember: g.isMember !== false,
+          partnerId: g.partnerId,
+          partnerName: g.partnerName,
+          partnerAddress: g.partnerAddress || '',
+          partnerPhone: g.partnerPhone || '',
+          specialtyId: g.specialtyId,
+          specialtyName: g.specialtyName,
+          category: g.category,
+          costPrice: g.costPrice,
+          privatePrice: g.privatePrice,
+          chargedAmount: g.chargedAmount,
+          savings: g.savings,
+          invoiceId: g.invoiceId || '',
+          paymentStatus: g.paymentStatus,
+          paymentMethod: g.paymentMethod || 'pix',
+          issuedAt: g.issuedAt,
+          validUntil: g.validUntil,
+          hasOverdueAlert: g.hasOverdueAlert || false,
+          receivedByUserId: g.receivedByUserId || null,
+          receivedByUserName: g.receivedByUserName || null,
+          paidAt: g.paidAt || null,
+          status: g.status,
+          notes: g.notes || '',
+        });
+      }
+    }
+
+    // 7. Utilizações de Benefícios
+    const existingUsages = await db.select().from(benefitUsagesTable);
+    if (existingUsages.length === 0) {
+      for (const u of INITIAL_USAGES) {
+        await db.insert(benefitUsagesTable).values({
+          id: u.id,
+          clientId: u.clientId,
+          clientName: u.clientName,
+          patientName: u.patientName,
+          patientRole: u.patientRole,
+          partnerName: u.partnerName,
+          category: u.category,
+          serviceName: u.serviceName,
+          date: u.date,
+          standardPrice: u.standardPrice,
+          benefitPrice: u.benefitPrice,
+          savings: u.savings,
+        });
+      }
+    }
+
+    return {
+      success: true,
+      message: 'Carga inicial do PostgreSQL concluída com sucesso.',
+      counts: {
+        users: INITIAL_USERS.length,
+        plans: INITIAL_PLANS.length,
+        partners: INITIAL_PARTNERS.length,
+        clients: INITIAL_CLIENTS.length,
+        invoices: INITIAL_INVOICES.length,
+        guides: INITIAL_GUIDES.length,
+        usages: INITIAL_USAGES.length,
+      },
+    };
+  } catch (err: any) {
+    console.error('Erro durante o seed do PostgreSQL:', err);
+    return {
+      success: false,
+      message: `Erro ao popular banco de dados: ${err.message || String(err)}`,
+    };
+  }
+}

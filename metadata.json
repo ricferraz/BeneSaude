@@ -1,0 +1,6 @@
+{
+  "name": "BeneSaúde Card - Gestão e Venda de Benefícios",
+  "description": "Sistema de gestão de cartões de benefícios de saúde, cadastro de clientes e dependentes, controle de mensalidades com alerta de atraso, carteirinhas digitais com QR Code e histórico de uso.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

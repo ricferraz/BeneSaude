@@ -1,0 +1,294 @@
+export type ClientStatus = 'active' | 'overdue' | 'blocked' | 'cancelled';
+export type InvoiceStatus = 'paid' | 'pending' | 'overdue' | 'cancelled';
+export type PaymentMethod = 'pix' | 'credit_card' | 'boleto' | 'cash';
+export type BenefitCategory = 'consultation' | 'exam' | 'pharmacy' | 'dental';
+export type Relationship = 'spouse' | 'child' | 'parent' | 'other';
+
+/**
+ * Perfis e Permissões Granulares de Acesso (RBAC)
+ */
+export type UserRole = 'admin' | 'supervisor' | 'attendant';
+
+export interface UserPermissions {
+  dashboardView: boolean;         // Visualizar Painel Geral e métricas
+  clientsView: boolean;            // Ver lista de clientes e dependentes
+  clientsCreateEdit: boolean;      // Cadastrar e editar clientes
+  clientsDelete: boolean;          // Excluir clientes
+  billingView: boolean;            // Ver faturamento e cobranças
+  billingGenerate: boolean;        // Gerar novas cobranças e lotes
+  billingSettle: boolean;          // Dar baixa manual de pagamentos recebidos
+  guidesView: boolean;             // Visualizar guias emitidas e histórico
+  guidesCreate: boolean;           // Emitir guias de atendimento
+  guidesAuthorizeOverdue: boolean; // Autorizar emissão com senha para inadimplentes
+  cardsView: boolean;              // Visualizar e imprimir carteirinhas
+  partnersManage: boolean;         // Cadastrar e gerenciar parceiros e tabelas de preço
+  plansManage: boolean;            // Gerenciar planos e valores
+  systemSettings: boolean;         // Configurações da empresa, logotipo e banco
+  usersManage: boolean;            // Criar e gerenciar usuários e permissões
+}
+
+export interface User {
+  id: string;
+  name: string;
+  username: string;
+  password?: string;
+  role: UserRole;
+  email?: string;
+  phone?: string;
+  active: boolean;
+  avatarUrl?: string;
+  createdAt: string;
+  lastLoginAt?: string;
+  permissions: UserPermissions;
+}
+
+export const DEFAULT_ADMIN_PERMISSIONS: UserPermissions = {
+  dashboardView: true,
+  clientsView: true,
+  clientsCreateEdit: true,
+  clientsDelete: true,
+  billingView: true,
+  billingGenerate: true,
+  billingSettle: true,
+  guidesView: true,
+  guidesCreate: true,
+  guidesAuthorizeOverdue: true,
+  cardsView: true,
+  partnersManage: true,
+  plansManage: true,
+  systemSettings: true,
+  usersManage: true,
+};
+
+export const DEFAULT_SUPERVISOR_PERMISSIONS: UserPermissions = {
+  dashboardView: true,
+  clientsView: true,
+  clientsCreateEdit: true,
+  clientsDelete: false,
+  billingView: true,
+  billingGenerate: true,
+  billingSettle: true,
+  guidesView: true,
+  guidesCreate: true,
+  guidesAuthorizeOverdue: true, // Supervisor tem poder de liberação com sua senha pessoal
+  cardsView: true,
+  partnersManage: true,
+  plansManage: false,
+  systemSettings: false,
+  usersManage: false,
+};
+
+export const DEFAULT_ATTENDANT_PERMISSIONS: UserPermissions = {
+  dashboardView: true,
+  clientsView: true,
+  clientsCreateEdit: true,
+  clientsDelete: false,
+  billingView: true,
+  billingGenerate: false,
+  billingSettle: true,
+  guidesView: true,
+  guidesCreate: true,
+  guidesAuthorizeOverdue: false, // Atendente necessita de liberação de supervisor
+  cardsView: true,
+  partnersManage: false,
+  plansManage: false,
+  systemSettings: false,
+  usersManage: false,
+};
+
+export interface Plan {
+  id: string;
+  name: string;
+  description: string;
+  basePrice: number;
+  pricePerDependent: number;
+  includedDependentsCount: number; // Quantidade de dependentes 100% inclusos/isentos no plano sem custo adicional
+  popular?: boolean;
+  active?: boolean;
+}
+
+export interface Dependent {
+  id: string;
+  clientId: string;
+  name: string;
+  cpf: string;
+  relationship: Relationship;
+  birthDate: string;
+  cardNumber: string;
+  createdAt: string;
+  isExempt?: boolean; // Isenção manual de mensalidade específica deste dependente
+  exemptionReason?: string; // Motivo da isenção (ex: "Incluso no Plano", "Campanha Promocional", "Filho menor de 2 anos")
+}
+
+export interface Address {
+  street: string;
+  number: string;
+  complement?: string;
+  neighborhood: string;
+  city: string;
+  state: string;
+  cep: string;
+}
+
+export type PixKeyType = 'cnpj' | 'cpf' | 'phone' | 'email' | 'random';
+export type ClientType = 'conveniado' | 'particular';
+
+export interface Client {
+  id: string;
+  clientCode?: string; // Código numérico estável do cliente, ex: "1001"
+  clientType?: ClientType; // 'conveniado' (padrão) ou 'particular' (avulso)
+  membershipDate?: string; // Data de adesão do convênio (ex: "24/10/2026")
+  name: string;
+  cpf: string;
+  rg: string;
+  birthDate: string;
+  email: string;
+  phone: string;
+  address: Address;
+  planId: string;
+  dueDay: number; // ex: 5, 10, 15, 20, 25, 28
+  status: ClientStatus;
+  cardNumber: string;
+  createdAt: string;
+  dependents: Dependent[];
+}
+
+export interface Invoice {
+  id: string;
+  boletoCode?: string; // Identificador único: ex BOL1001-0001
+  clientId: string;
+  clientName: string;
+  clientCpf: string;
+  clientPhone: string;
+  referenceMonth: string; // ex: "10/2026" ou "Guia GUA-2026-001"
+  dueDate: string; // YYYY-MM-DD
+  baseAmount: number;
+  dependentsCount: number;
+  chargeableDependentsCount?: number;
+  exemptDependentsCount?: number;
+  dependentsAmount: number;
+  totalAmount: number;
+  status: InvoiceStatus;
+  paymentMethod?: PaymentMethod;
+  paidAt?: string; // Data e hora da baixa no padrão BR (DD/MM/YYYY HH:mm:ss GMT-3)
+  pixCode?: string;
+  guideId?: string; // Vínculo com a Guia de Atendimento quando gerada
+  receivedByUserId?: string; // ID do funcionário que recebeu / deu baixa
+  receivedByUserName?: string; // Nome do funcionário que recebeu / deu baixa
+}
+
+export interface BenefitUsage {
+  id: string;
+  clientId: string;
+  clientName: string;
+  patientName: string; // Titular ou Dependente
+  patientRole: 'Titular' | 'Dependente';
+  partnerName: string;
+  category: BenefitCategory;
+  serviceName: string;
+  date: string; // YYYY-MM-DD
+  standardPrice: number; // Preço particular balcão
+  benefitPrice: number; // Preço com cartão BeneSaúde
+  savings: number; // Economia = standardPrice - benefitPrice
+}
+
+/**
+ * Especialidade / Procedimento com Tabela Tríplice de Preço:
+ * Custo (pago ao médico), Particular (avulso) e Conveniado (com desconto do plano)
+ */
+export interface PartnerSpecialtyPrice {
+  id: string;
+  name: string; // ex: Cardiologia, Pediatria, Exame de Sangue, Ultrassom
+  category: BenefitCategory;
+  costPrice: number;       // Custo: valor repassado ao médico/clínica parceira
+  privatePrice: number;    // Particular: valor particular avulso para quem não é conveniado
+  memberPrice: number;     // Conveniado: valor para clientes associados ativos do plano
+}
+
+export interface Partner {
+  id: string;
+  name: string;
+  category: BenefitCategory;
+  discountPercentage: number;
+  phone?: string;
+  email?: string;
+  address: string;
+  city: string;
+  notes?: string;
+  active?: boolean;
+  specialties?: PartnerSpecialtyPrice[]; // Lista de especialidades com tabela de preços
+}
+
+export interface MedicalGuideItem {
+  id: string;
+  name: string;
+  category: BenefitCategory;
+  costPrice: number;
+  privatePrice: number;
+  memberPrice: number;
+}
+
+/**
+ * Guia de Autorização de Atendimento Médico
+ */
+export interface MedicalGuide {
+  id: string;
+  guideNumber: string; // ex: GUA-2026-000101
+  clientId: string;
+  clientName: string;
+  patientName: string; // Titular ou dependente atendido
+  patientRole: 'Titular' | 'Dependente' | 'Particular';
+  patientCpf: string;
+  cardNumber: string;
+  isMember: boolean; // True para conveniado do plano, False para particular avulso
+  partnerId: string;
+  partnerName: string;
+  partnerAddress?: string;
+  partnerPhone?: string;
+  specialtyId: string;
+  specialtyName: string;
+  category: BenefitCategory;
+  costPrice: number;       // Valor de Custo total (sigiloso gerencial)
+  privatePrice: number;    // Valor Particular de referência total
+  chargedAmount: number;   // Valor Cobrado (Conveniado ou Particular) total
+  savings: number;         // Economia gerada (privatePrice - chargedAmount)
+  items?: MedicalGuideItem[]; // Lista de exames e procedimentos autorizados nesta guia
+  invoiceId?: string;      // ID da fatura vinculada gerada no módulo Financeiro
+  paymentStatus: 'pending' | 'paid' | 'cancelled';
+  paymentMethod?: PaymentMethod;
+  issuedAt: string;        // Data/Hora da emissão no padrão BR GMT-3
+  validUntil: string;      // Validade da guia (ex: 30 dias)
+  hasOverdueAlert?: boolean; // Se o cliente estava em atraso no momento da emissão
+  authorizedByUserId?: string; // ID do supervisor que liberou
+  authorizedByUserName?: string; // Nome do supervisor que liberou
+  authorizedAt?: string;   // Data/Hora da liberação do supervisor (GMT-3)
+  overrideJustification?: string; // Justificativa sigilosa gravada no histórico gerencial (não sai na guia do cliente)
+  receivedByUserId?: string;   // Operador que recebeu o pagamento
+  receivedByUserName?: string; // Nome do operador que recebeu
+  paidAt?: string;             // Data/Hora da baixa (GMT-3)
+  status: 'active' | 'used' | 'cancelled';
+  notes?: string;
+}
+
+export interface CompanySettings {
+  systemName: string;
+  companyName: string;
+  tradeName?: string;
+  cnpj: string;
+  phone: string;
+  whatsapp: string;
+  email: string;
+  pixKeyType?: PixKeyType; // Tipo explícito para não confundir CPF e Telefone (11 dígitos)
+  pixKey: string;
+  address: {
+    street: string;
+    number: string;
+    complement?: string;
+    neighborhood: string;
+    city: string;
+    state: string;
+    cep: string;
+  };
+  logoUrl?: string;
+  whatsappBillingTemplate?: string;
+}

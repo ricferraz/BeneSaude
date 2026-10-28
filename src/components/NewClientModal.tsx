@@ -1,0 +1,793 @@
+import React, { useState } from 'react';
+import { Plan, Client, Dependent, Relationship, ClientType } from '../types';
+import {
+  formatCurrency,
+  formatCPF,
+  formatPhone,
+  formatCEP,
+  generateCardNumber,
+  calculateDependentsBilling,
+  getCurrentDateBR,
+} from '../utils/formatters';
+import { X, Plus, Trash2, Users, User, ShieldCheck, Gift, CheckCircle, UserCheck, AlertCircle } from 'lucide-react';
+
+interface NewClientModalProps {
+  plans: Plan[];
+  onClose: () => void;
+  onSaveClient: (client: Client) => void;
+}
+
+interface DependentForm {
+  name: string;
+  cpf: string;
+  relationship: Relationship;
+  birthDate: string;
+  isExempt?: boolean;
+  exemptionReason?: string;
+}
+
+export const NewClientModal: React.FC<NewClientModalProps> = ({
+  plans,
+  onClose,
+  onSaveClient,
+}) => {
+  // Modalidade de Cadastro: Conveniado ou Particular
+  const [clientType, setClientType] = useState<ClientType>('conveniado');
+
+  // Dados do Titular
+  const [name, setName] = useState('');
+  const [cpf, setCpf] = useState('');
+  const [rg, setRg] = useState('');
+  const [birthDate, setBirthDate] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+
+  // Endereço
+  const [street, setStreet] = useState('');
+  const [number, setNumber] = useState('');
+  const [complement, setComplement] = useState('');
+  const [neighborhood, setNeighborhood] = useState('');
+  const [city, setCity] = useState('São Paulo');
+  const [state, setState] = useState('SP');
+  const [cep, setCep] = useState('');
+
+  // Planos ativos para comercialização
+  const activePlans = plans.filter((p) => p.active !== false);
+
+  // Plano e Vencimento
+  const [selectedPlanId, setSelectedPlanId] = useState<string>(activePlans[0]?.id || plans[0]?.id || '');
+  const [dueDay, setDueDay] = useState<number>(10);
+
+  // Dependentes
+  const [dependents, setDependents] = useState<DependentForm[]>([]);
+
+  // Erros de validação
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const selectedPlan = activePlans.find((p) => p.id === selectedPlanId) || activePlans[0] || plans[0];
+
+  // Cálculo de isenção de dependentes (tanto manual quanto inclusos no plano)
+  const dependentsAsMock: Dependent[] = dependents.map((d, i) => ({
+    id: `temp_${i}`,
+    clientId: 'temp',
+    name: d.name,
+    cpf: d.cpf,
+    relationship: d.relationship,
+    birthDate: d.birthDate,
+    cardNumber: '',
+    createdAt: '',
+    isExempt: d.isExempt,
+    exemptionReason: d.exemptionReason,
+  }));
+
+  const billing = calculateDependentsBilling(dependentsAsMock, selectedPlan);
+  const totalMonthlyAmount = selectedPlan.basePrice + billing.totalDependentsAmount;
+
+  const handleAddDependent = () => {
+    setDependents([
+      ...dependents,
+      {
+        name: '',
+        cpf: '',
+        relationship: 'child',
+        birthDate: '',
+        isExempt: false,
+        exemptionReason: '',
+      },
+    ]);
+  };
+
+  const handleRemoveDependent = (index: number) => {
+    setDependents(dependents.filter((_, i) => i !== index));
+  };
+
+  const handleDependentChange = (index: number, field: keyof DependentForm, value: any) => {
+    const updated = [...dependents];
+    if (field === 'cpf') {
+      updated[index][field] = formatCPF(value);
+    } else {
+      (updated[index] as any)[field] = value;
+    }
+    setDependents(updated);
+  };
+
+  const validate = (): boolean => {
+    const errs: Record<string, string> = {};
+    if (!name.trim()) errs.name = 'Nome completo é obrigatório';
+    if (!cpf.trim()) errs.cpf = 'CPF é obrigatório';
+    if (!phone.trim()) errs.phone = 'Telefone é obrigatório';
+    if (!street.trim()) errs.street = 'Rua é obrigatória';
+
+    // Validação de plano ativo para venda SOMENTE se for Conveniado
+    if (clientType === 'conveniado') {
+      if (!selectedPlan || selectedPlan.active === false) {
+        errs.plan = 'O plano selecionado está inativo para novas adesões. Escolha um plano ativo.';
+      }
+    }
+
+    // Validar dependentes preenchidos
+    dependents.forEach((dep, idx) => {
+      if (!dep.name.trim()) {
+        errs[`dep_${idx}_name`] = 'Nome do dependente é obrigatório';
+      }
+    });
+
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validate()) return;
+
+    const clientId = `cli_${Date.now()}`;
+    const isParticular = clientType === 'particular';
+    const titularCardNumber = isParticular
+      ? `PART-${Math.floor(1000 + Math.random() * 9000)}`
+      : generateCardNumber('5040');
+    const today = new Date().toISOString().split('T')[0];
+
+    const finalizedDependents: Dependent[] = dependents.map((dep, idx) => ({
+      id: `dep_${Date.now()}_${idx}`,
+      clientId,
+      name: dep.name,
+      cpf: dep.cpf || 'Não informado',
+      relationship: dep.relationship,
+      birthDate: dep.birthDate || '2000-01-01',
+      cardNumber: isParticular
+        ? `PART-DEP-${idx + 1}`
+        : generateCardNumber('5040'),
+      createdAt: today,
+      isExempt: isParticular ? true : dep.isExempt,
+      exemptionReason: isParticular
+        ? 'Cliente Particular'
+        : dep.isExempt
+        ? (dep.exemptionReason || 'Isenção Manual/Promocional')
+        : undefined,
+    }));
+
+    const newClient: Client = {
+      id: clientId,
+      clientType,
+      membershipDate: isParticular ? undefined : getCurrentDateBR(),
+      name,
+      cpf,
+      rg: rg || 'Não informado',
+      birthDate: birthDate || '1990-01-01',
+      email: email || 'cliente@benesaude.com.br',
+      phone,
+      address: {
+        street,
+        number: number || 'S/N',
+        complement,
+        neighborhood: neighborhood || 'Centro',
+        city,
+        state,
+        cep,
+      },
+      planId: isParticular ? '' : selectedPlanId,
+      dueDay: isParticular ? 0 : dueDay,
+      status: 'active',
+      cardNumber: titularCardNumber,
+      createdAt: today,
+      dependents: finalizedDependents,
+    };
+
+    onSaveClient(newClient);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+      <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 my-8 max-h-[90vh] flex flex-col animate-in fade-in zoom-in-95 duration-200">
+        {/* Header */}
+        <div className="flex items-center justify-between pb-4 border-b border-slate-100 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center">
+              <User className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Cadastro de Novo Cliente Titular
+              </h3>
+              <p className="text-xs text-slate-500">
+                Adicione o titular, escolha o plano com dependentes isentos e cadastre familiares.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Formulário com rolagem */}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto py-4 space-y-6 pr-1">
+          {/* Seção 1: Dados Pessoais do Titular */}
+          <div>
+            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3">
+              1. Dados Pessoais do Titular
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nome Completo *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Ana Clara Barbosa de Almeida"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 ${
+                    errors.name ? 'border-rose-400 bg-rose-50' : 'border-slate-300'
+                  }`}
+                />
+                {errors.name && <p className="text-[11px] text-rose-600 mt-1">{errors.name}</p>}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  CPF *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={14}
+                  placeholder="000.000.000-00"
+                  value={cpf}
+                  onChange={(e) => setCpf(formatCPF(e.target.value))}
+                  className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 ${
+                    errors.cpf ? 'border-rose-400 bg-rose-50' : 'border-slate-300'
+                  }`}
+                />
+                {errors.cpf && <p className="text-[11px] text-rose-600 mt-1">{errors.cpf}</p>}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  RG / Órgão Emissor
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: 12.345.678-9 SSP"
+                  value={rg}
+                  onChange={(e) => setRg(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Data de Nascimento
+                </label>
+                <input
+                  type="date"
+                  value={birthDate}
+                  onChange={(e) => setBirthDate(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  WhatsApp / Celular *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={15}
+                  placeholder="(11) 98765-4321"
+                  value={phone}
+                  onChange={(e) => setPhone(formatPhone(e.target.value))}
+                  className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 ${
+                    errors.phone ? 'border-rose-400 bg-rose-50' : 'border-slate-300'
+                  }`}
+                />
+                {errors.phone && <p className="text-[11px] text-rose-600 mt-1">{errors.phone}</p>}
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  E-mail
+                </label>
+                <input
+                  type="email"
+                  placeholder="exemplo@email.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Seção 2: Endereço */}
+          <div>
+            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3">
+              2. Endereço Residencial
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Logradouro (Rua / Av) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Rua das Acácias"
+                  value={street}
+                  onChange={(e) => setStreet(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Número
+                </label>
+                <input
+                  type="text"
+                  placeholder="123"
+                  value={number}
+                  onChange={(e) => setNumber(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Bairro
+                </label>
+                <input
+                  type="text"
+                  placeholder="Centro"
+                  value={neighborhood}
+                  onChange={(e) => setNeighborhood(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Cidade
+                </label>
+                <input
+                  type="text"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  CEP
+                </label>
+                <input
+                  type="text"
+                  maxLength={9}
+                  placeholder="00000-000"
+                  value={cep}
+                  onChange={(e) => setCep(formatCEP(e.target.value))}
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Seção 3: Modalidade de Cadastro (Conveniado ou Particular) */}
+          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3.5">
+            <div>
+              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                3. Modalidade de Cadastro
+              </h4>
+              <p className="text-[11px] text-slate-500">
+                Selecione se o cliente contratará um plano mensal conveniado ou se fará atendimentos particulares avulsos.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div
+                onClick={() => setClientType('conveniado')}
+                className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
+                  clientType === 'conveniado'
+                    ? 'border-sky-600 bg-sky-50/70 shadow-xs'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center gap-2">
+                    <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                      clientType === 'conveniado' ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-600'
+                    }`}>
+                      <ShieldCheck className="w-4 h-4" />
+                    </div>
+                    <span className="font-bold text-xs text-slate-900">Conveniado</span>
+                  </div>
+                  {clientType === 'conveniado' && (
+                    <span className="text-[10px] font-bold text-sky-700 bg-sky-100 px-2 py-0.5 rounded-full">
+                      Selecionado
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  Possui plano com mensalidade recorrente, carências contratuais e emissão de carteirinha de convênio.
+                </p>
+              </div>
+
+              <div
+                onClick={() => setClientType('particular')}
+                className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
+                  clientType === 'particular'
+                    ? 'border-amber-600 bg-amber-50/70 shadow-xs'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center gap-2">
+                    <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                      clientType === 'particular' ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-600'
+                    }`}>
+                      <UserCheck className="w-4 h-4" />
+                    </div>
+                    <span className="font-bold text-xs text-slate-900">Particular (Avulso)</span>
+                  </div>
+                  {clientType === 'particular' && (
+                    <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">
+                      Selecionado
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  Sem mensalidades nem boletos. Paga avulso por guia emitida. Gera código de identificação sem carteirinha.
+                </p>
+              </div>
+            </div>
+
+            {/* Caso Particular seja escolhido: aviso explicativo e oculta plano */}
+            {clientType === 'particular' ? (
+              <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-lg flex items-start gap-2.5 text-xs text-amber-900">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Cliente Particular Selecionado</p>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    Não haverá cobrança de mensalidade e não serão gerados boletos recorrentes. O cliente poderá emitir guias particulares para si e seus dependentes. Você poderá migrá-lo para conveniado posteriormente com cálculo proporcional.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              /* Caso Conveniado: Exibe seleção de plano e vencimento */
+              <div className="space-y-3 pt-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-800">
+                    Selecione o Plano de Saúde para Adesão:
+                  </label>
+                </div>
+
+                {activePlans.length === 0 ? (
+                  <div className="p-3 mb-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">
+                    Nenhum plano está ativo para novas vendas no momento. Ative um plano no menu Sistema antes de cadastrar clientes.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+                    {activePlans.map((p) => {
+                      const isSelected = p.id === selectedPlanId;
+                      return (
+                        <div
+                          key={p.id}
+                          onClick={() => setSelectedPlanId(p.id)}
+                          className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                            isSelected
+                              ? 'border-sky-600 bg-sky-50/50 ring-1 ring-sky-600'
+                              : 'border-slate-200 hover:border-slate-300 bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="font-bold text-xs text-slate-900">{p.name}</span>
+                            {p.popular && (
+                              <span className="text-[10px] text-sky-700 font-semibold bg-sky-100 px-1.5 py-0.5 rounded">
+                                Popular
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono text-sm font-bold text-sky-700 tabular-nums">
+                            {formatCurrency(p.basePrice)} <span className="text-[11px] font-normal text-slate-500">/mês</span>
+                          </div>
+
+                          <div className="text-[10px] text-slate-500 mt-1">
+                            + {formatCurrency(p.pricePerDependent)} /dependente adicional
+                          </div>
+
+                          {/* Destaque de dependentes isentos */}
+                          <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10px]">
+                            {p.includedDependentsCount && p.includedDependentsCount > 0 ? (
+                              <span className="inline-flex items-center gap-1 font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
+                                <Gift className="w-3 h-3 text-amber-600" />
+                                <span>Inclui {p.includedDependentsCount} dep. isento(s)</span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Sem dependentes isentos</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {errors.plan && (
+                  <p className="text-[11px] text-rose-600 font-semibold mb-3">{errors.plan}</p>
+                )}
+
+                <div className="flex items-center gap-3 pt-2">
+                  <label className="text-xs font-semibold text-slate-700 whitespace-nowrap">
+                    Melhor Dia de Vencimento da Mensalidade:
+                  </label>
+                  <div className="flex gap-2">
+                    {[5, 10, 15, 20, 25, 28].map((day) => (
+                      <button
+                        type="button"
+                        key={day}
+                        onClick={() => setDueDay(day)}
+                        className={`w-9 h-8 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                          dueDay === day
+                            ? 'bg-sky-600 text-white border-sky-600'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        {day}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Seção 4: Cadastro de Dependentes com Isenção */}
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                  <Users className="w-4 h-4 text-sky-600" />
+                  <span>4. Dependentes Vinculados ({dependents.length})</span>
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  {selectedPlan.includedDependentsCount > 0
+                    ? `O plano ${selectedPlan.name} concede até ${selectedPlan.includedDependentsCount} dependente(s) isento(s). Excedentes: ${formatCurrency(selectedPlan.pricePerDependent)}/mês.`
+                    : `Taxa de dependente: ${formatCurrency(selectedPlan.pricePerDependent)}/mês (ou marque isenção manual personalizada).`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddDependent}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Adicionar Dependente</span>
+              </button>
+            </div>
+
+            {dependents.length === 0 ? (
+              <div className="p-4 border border-dashed border-slate-300 rounded-xl text-center text-xs text-slate-500 bg-slate-50">
+                Nenhum dependente adicionado. O titular terá plano individual. Clique acima para incluir familiares.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {dependents.map((dep, idx) => {
+                  // Determina se este dependente é isento pelo plano automaticamente
+                  const isPlanExempt = !dep.isExempt && idx < (selectedPlan.includedDependentsCount || 0);
+
+                  return (
+                    <div key={idx} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-slate-800">
+                            Dependente #{idx + 1}
+                          </span>
+                          {dep.isExempt ? (
+                            <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-sm">
+                              Isenção Manual / Cortesia
+                            </span>
+                          ) : isPlanExempt ? (
+                            <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-sm">
+                              Incluso no Plano (R$ 0,00)
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-semibold text-slate-600 bg-slate-200 px-2 py-0.5 rounded-sm font-mono">
+                              +{formatCurrency(selectedPlan.pricePerDependent)}/mês
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDependent(idx)}
+                          className="text-slate-400 hover:text-rose-600 p-1 rounded-md transition-colors cursor-pointer"
+                          title="Remover dependente"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Nome do Dependente *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Nome completo"
+                            value={dep.name}
+                            onChange={(e) => handleDependentChange(idx, 'name', e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Parentesco
+                          </label>
+                          <select
+                            value={dep.relationship}
+                            onChange={(e) => handleDependentChange(idx, 'relationship', e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500 cursor-pointer"
+                          >
+                            <option value="spouse">Cônjuge</option>
+                            <option value="child">Filho(a)</option>
+                            <option value="parent">Pai/Mãe</option>
+                            <option value="other">Outro Dependente</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            CPF do Dependente
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={14}
+                            placeholder="000.000.000-00"
+                            value={dep.cpf}
+                            onChange={(e) => handleDependentChange(idx, 'cpf', e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Data de Nascimento
+                          </label>
+                          <input
+                            type="date"
+                            value={dep.birthDate}
+                            onChange={(e) => handleDependentChange(idx, 'birthDate', e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Opção de Isenção Individual / Personalizada */}
+                      <div className="pt-2 border-t border-slate-200/70 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            id={`dep-exempt-${idx}`}
+                            checked={dep.isExempt || false}
+                            onChange={(e) => handleDependentChange(idx, 'isExempt', e.target.checked)}
+                            className="w-3.5 h-3.5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
+                          />
+                          <label
+                            htmlFor={`dep-exempt-${idx}`}
+                            className="text-[11px] font-semibold text-slate-700 cursor-pointer"
+                          >
+                            Isentar mensalidade deste dependente (Cortesia / Acordo Comercial)
+                          </label>
+                        </div>
+
+                        {dep.isExempt && (
+                          <input
+                            type="text"
+                            placeholder="Motivo da isenção (ex: Promocional)"
+                            value={dep.exemptionReason || ''}
+                            onChange={(e) => handleDependentChange(idx, 'exemptionReason', e.target.value)}
+                            className="px-2 py-1 text-[11px] bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-emerald-500 w-full sm:w-56"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </form>
+
+        {/* Rodapé fixo com Resumo do Valor Total e Botões */}
+        <div className="pt-4 border-t border-slate-200 shrink-0 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="text-xs">
+            {clientType === 'particular' ? (
+              <div>
+                <div className="font-semibold text-amber-800 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                  <span>Cliente Particular (Avulso)</span>
+                </div>
+                <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5 mt-0.5">
+                  <span>Mensalidade:</span>
+                  <span className="font-mono text-emerald-700 tabular-nums font-bold text-base">
+                    R$ 0,00
+                  </span>
+                  <span className="text-slate-500 text-xs font-normal">
+                    (Sem boletos mensais • {dependents.length} dependente(s) avulso(s))
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <div className="text-slate-500">
+                  Titular ({formatCurrency(selectedPlan.basePrice)}) + {billing.totalCount} dep. ({billing.exemptCount} isento(s), {billing.chargeableCount} cobrado(s): {formatCurrency(billing.totalDependentsAmount)})
+                </div>
+                <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                  <span>Mensalidade Total:</span>
+                  <span className="font-mono text-sky-700 tabular-nums font-bold text-base">
+                    {formatCurrency(totalMonthlyAmount)}
+                  </span>
+                  <span className="text-slate-500 text-xs font-normal">/mês (vence dia {dueDay})</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 sm:flex-none px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+            >
+              Cancelar
+            </button>
+            {clientType === 'particular' ? (
+              <button
+                onClick={handleSubmit}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+              >
+                <UserCheck className="w-4 h-4" />
+                <span>Cadastrar Cliente Particular</span>
+              </button>
+            ) : (
+              <button
+                onClick={handleSubmit}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Emitir Cartão & Cadastrar</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

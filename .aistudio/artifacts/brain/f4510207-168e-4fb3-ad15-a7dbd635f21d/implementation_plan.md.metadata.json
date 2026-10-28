@@ -1,0 +1,6 @@
+{
+  "summary":  "Plano detalhado para implementação da diferenciação entre Clientes Conveniados e Particulares, isolamento na emissão de guias, migração de Particular para Conveniado com cálculo de primeira mensalidade proporcional e registro de data de adesão.",
+  "updatedAt":  "2026-10-25T00:38:53.914168349Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}
