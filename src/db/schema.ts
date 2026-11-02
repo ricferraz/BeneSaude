@@ -116,7 +116,9 @@ export const dependentsTable = pgTable('dependents', {
   birthDate: varchar('birth_date', { length: 15 }).notNull(),
   cardNumber: varchar('card_number', { length: 40 }).notNull(),
   createdAt: varchar('created_at', { length: 30 }).notNull(),
-  isExempt: boolean('is_exempt').default(false),
+  isPcd: boolean('is_pcd').default(false),
+  promotedToClientId: varchar('promoted_to_client_id', { length: 64 }),
+  isExempt: boolean('is_exempt').default(true),
   exemptionReason: text('exemption_reason'),
 });
 

@@ -1,6 +1,6 @@
 {
-  "summary":  "Plano detalhado para implementação da diferenciação entre Clientes Conveniados e Particulares, isolamento na emissão de guias, migração de Particular para Conveniado com cálculo de primeira mensalidade proporcional e registro de data de adesão.",
-  "updatedAt":  "2026-10-25T00:38:53.914168349Z",
+  "summary":  "Plano de implementação para atualização das regras de negócios de dependentes: isenção universal de dependentes (remoção de referências a valor adicional e composição do valor), limite de 21 anos com alertas aos 90 dias, permanência ilimitada para PCD e novo relatório dedicado ordenado por dias restantes.",
+  "updatedAt":  "2026-11-01T20:30:25.298356002Z",
   "requestFeedback":  true,
   "userFacing":  true
 }

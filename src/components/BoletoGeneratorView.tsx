@@ -633,7 +633,6 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
                   <th className="px-4 py-3 font-semibold">Cliente Titular</th>
                   <th className="px-4 py-3 font-semibold">Competência</th>
                   <th className="px-4 py-3 font-semibold">Data de Vencimento</th>
-                  <th className="px-4 py-3 font-semibold">Composição do Valor</th>
                   <th className="px-4 py-3 font-semibold">Valor Total</th>
                   <th className="px-4 py-3 font-semibold">Status / Origem</th>
                   <th className="px-4 py-3 font-semibold text-right">Ação Individual</th>
@@ -677,13 +676,6 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
 
                       <td className="px-4 py-3 font-mono tabular-nums text-slate-700">
                         {formatDateBR(inv.dueDate)}
-                      </td>
-
-                      <td className="px-4 py-3 text-slate-500 text-[11px]">
-                        Titular {formatCurrency(inv.baseAmount)} + {inv.dependentsCount} dep ({formatCurrency(inv.dependentsAmount)})
-                        {inv.exemptDependentsCount && inv.exemptDependentsCount > 0 ? (
-                          <span className="text-emerald-600 ml-1">({inv.exemptDependentsCount} isento)</span>
-                        ) : null}
                       </td>
 
                       <td className="px-4 py-3 font-mono font-bold text-slate-900 tabular-nums">

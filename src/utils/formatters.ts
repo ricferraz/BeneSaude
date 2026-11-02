@@ -175,37 +175,142 @@ export const createWhatsAppBillingUrl = (
 };
 
 /**
- * Calcula a cobrança de dependentes considerando:
- * 1. Isenções manuais marcadas no dependente
- * 2. Quantidade de dependentes inclusos/isentos na franquia do plano contratado
+ * Regra de Negócio BeneSaúde: Todos os dependentes são 100% isentos em qualquer plano.
+ * O valor adicional por dependente é sempre R$ 0,00.
  */
 export const calculateDependentsBilling = (
-  dependents: Dependent[],
-  plan: Plan
+  dependents: Dependent[] = [],
+  _plan?: Plan
 ): {
   totalCount: number;
   chargeableCount: number;
   exemptCount: number;
   totalDependentsAmount: number;
 } => {
-  const totalCount = dependents.length;
-  // Dependentes com isenção manual
-  const manualExemptCount = dependents.filter((d) => d.isExempt).length;
-  const nonManualDependents = dependents.filter((d) => !d.isExempt);
-
-  // Isenção concedida pela franquia do plano (ex: plano com 1 ou 2 dependentes inclusos)
-  const planIncludedLimit = plan.includedDependentsCount || 0;
-  const planFreeCount = Math.min(planIncludedLimit, nonManualDependents.length);
-
-  const chargeableCount = Math.max(0, nonManualDependents.length - planFreeCount);
-  const exemptCount = manualExemptCount + planFreeCount;
-  const totalDependentsAmount = chargeableCount * plan.pricePerDependent;
-
+  const totalCount = dependents ? dependents.length : 0;
   return {
     totalCount,
-    chargeableCount,
-    exemptCount,
-    totalDependentsAmount,
+    chargeableCount: 0,
+    exemptCount: totalCount,
+    totalDependentsAmount: 0,
+  };
+};
+
+export interface DependentAgeStatus {
+  age: number;
+  birthDateFormatted: string;
+  limitDate: string;
+  limitDateIso: string;
+  daysRemaining: number;
+  isPcd: boolean;
+  status: 'pcd_unlimited' | 'expired' | 'warning_90' | 'active';
+  label: string;
+  badgeClass: string;
+}
+
+/**
+ * Calcula a situação de limite de 21 anos de dependente e condição PCD
+ */
+export const calculateDependentAgeStatus = (birthDate: string, isPcd: boolean = false): DependentAgeStatus => {
+  if (!birthDate) {
+    return {
+      age: 0,
+      birthDateFormatted: '-',
+      limitDate: '-',
+      limitDateIso: '',
+      daysRemaining: 999999,
+      isPcd: Boolean(isPcd),
+      status: isPcd ? 'pcd_unlimited' : 'active',
+      label: isPcd ? 'PCD (Permanência Ilimitada)' : 'Regular',
+      badgeClass: isPcd ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-slate-50 text-slate-700 border-slate-200',
+    };
+  }
+
+  let y = 2000, m = 1, d = 1;
+  if (birthDate.includes('-')) {
+    const parts = birthDate.split('-');
+    y = parseInt(parts[0], 10) || 2000;
+    m = parseInt(parts[1], 10) || 1;
+    d = parseInt(parts[2], 10) || 1;
+  } else if (birthDate.includes('/')) {
+    const parts = birthDate.split('/');
+    d = parseInt(parts[0], 10) || 1;
+    m = parseInt(parts[1], 10) || 1;
+    y = parseInt(parts[2], 10) || 2000;
+  }
+
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  let age = now.getFullYear() - y;
+  const monthDiff = now.getMonth() - (m - 1);
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < d)) {
+    age--;
+  }
+
+  const limitYear = y + 21;
+  const limitDateObj = new Date(limitYear, m - 1, d);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const limitDate = `${pad(d)}/${pad(m)}/${limitYear}`;
+  const limitDateIso = `${limitYear}-${pad(m)}-${pad(d)}`;
+  const birthDateFormatted = `${pad(d)}/${pad(m)}/${y}`;
+
+  if (isPcd) {
+    return {
+      age,
+      birthDateFormatted,
+      limitDate: 'Sem limite (PCD)',
+      limitDateIso: '',
+      daysRemaining: 999999,
+      isPcd: true,
+      status: 'pcd_unlimited',
+      label: 'PCD • Permanência Ilimitada',
+      badgeClass: 'bg-sky-50 text-sky-800 border-sky-200 font-bold',
+    };
+  }
+
+  const diffTime = limitDateObj.getTime() - today.getTime();
+  const daysRemaining = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+  if (daysRemaining < 0) {
+    const daysAgo = Math.abs(daysRemaining);
+    return {
+      age,
+      birthDateFormatted,
+      limitDate,
+      limitDateIso,
+      daysRemaining,
+      isPcd: false,
+      status: 'expired',
+      label: daysAgo === 0 ? 'Completou 21 anos hoje' : `21 anos atingidos há ${daysAgo} dia(s)`,
+      badgeClass: 'bg-rose-50 text-rose-700 border-rose-200 font-bold',
+    };
+  }
+
+  if (daysRemaining <= 90) {
+    return {
+      age,
+      birthDateFormatted,
+      limitDate,
+      limitDateIso,
+      daysRemaining,
+      isPcd: false,
+      status: 'warning_90',
+      label: daysRemaining === 0 ? 'Completa 21 anos hoje' : `Faltam ${daysRemaining} dia(s) para 21 anos`,
+      badgeClass: 'bg-amber-50 text-amber-800 border-amber-200 font-bold',
+    };
+  }
+
+  return {
+    age,
+    birthDateFormatted,
+    limitDate,
+    limitDateIso,
+    daysRemaining,
+    isPcd: false,
+    status: 'active',
+    label: `${age} anos (Ativo)`,
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   };
 };
 
@@ -362,6 +467,36 @@ export const formatDateTimeBR = (dateInput?: string | Date | null): string => {
   } catch {
     return String(dateInput);
   }
+};
+
+/**
+ * Retorna valor no formato YYYY-MM-DDTHH:mm para input type="datetime-local"
+ */
+export const getLocalDateTimeInputValue = (date: Date = new Date()): string => {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const year = date.getFullYear();
+  const month = pad(date.getMonth() + 1);
+  const day = pad(date.getDate());
+  const hours = pad(date.getHours());
+  const minutes = pad(date.getMinutes());
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+};
+
+/**
+ * Converte valor de input datetime-local (YYYY-MM-DDTHH:mm) para padrão BR (DD/MM/AAAA HH:mm:ss)
+ */
+export const formatInputDateTimeToBR = (val: string): string => {
+  if (!val) return getCurrentDateTimeBR();
+  if (val.includes('T')) {
+    const [datePart, timePart] = val.split('T');
+    const [y, m, d] = datePart.split('-');
+    const parts = timePart.split(':');
+    const hour = parts[0] || '00';
+    const min = parts[1] || '00';
+    const sec = parts[2] || '00';
+    return `${d}/${m}/${y} ${hour}:${min}:${sec}`;
+  }
+  return val;
 };
 
 /**

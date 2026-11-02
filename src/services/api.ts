@@ -31,6 +31,12 @@ export interface DatabaseStatus {
     clients: number;
     invoices: number;
   };
+  security?: {
+    rlsEnabled: boolean;
+    securedTables: string[];
+    totalTables: number;
+    status: string;
+  };
 }
 
 export interface BootstrapData {
@@ -104,19 +110,83 @@ export async function loadInitialData(): Promise<BootstrapData> {
   };
 }
 
+export interface LoginApiResponse {
+  success: boolean;
+  user?: User;
+  token?: string;
+  message?: string;
+  lockedOut?: boolean;
+  lockoutSeconds?: number;
+  remainingAttempts?: number;
+}
+
+// Armazenamento em memória e persistência do token de sessão criptográfico
+let memoryAuthToken: string | null =
+  (typeof window !== 'undefined'
+    ? localStorage.getItem('benesaude_auth_token') || sessionStorage.getItem('benesaude_auth_token')
+    : null);
+
+export function setAuthToken(token: string | null, rememberMe: boolean = true) {
+  memoryAuthToken = token;
+  if (typeof window === 'undefined') return;
+  if (token) {
+    if (rememberMe) {
+      localStorage.setItem('benesaude_auth_token', token);
+    } else {
+      sessionStorage.setItem('benesaude_auth_token', token);
+    }
+  } else {
+    localStorage.removeItem('benesaude_auth_token');
+    sessionStorage.removeItem('benesaude_auth_token');
+  }
+}
+
+export function getAuthToken(): string | null {
+  if (memoryAuthToken) return memoryAuthToken;
+  if (typeof window !== 'undefined') {
+    return localStorage.getItem('benesaude_auth_token') || sessionStorage.getItem('benesaude_auth_token');
+  }
+  return null;
+}
+
 /**
- * Autenticação de Usuário
+ * Retorna os headers de requisição incluindo o Bearer Token assinado contra acesso lateral (OWASP A01)
  */
-export async function loginApi(username: string, password: string): Promise<{ success: boolean; user?: User; message?: string }> {
+export function getAuthHeaders(requesterRole?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const token = getAuthToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  if (requesterRole) {
+    headers['x-user-role'] = requesterRole;
+  }
+  return headers;
+}
+
+/**
+ * Autenticação de Usuário com Proteção contra Força Bruta e Emissão de Token Seguro
+ */
+export async function loginApi(
+  username: string,
+  password: string,
+  rememberMe: boolean = true
+): Promise<LoginApiResponse> {
   try {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
     });
-    return await res.json();
+    const data: LoginApiResponse = await res.json();
+    if (data.success && data.token) {
+      setAuthToken(data.token, rememberMe);
+    }
+    return data;
   } catch (err: any) {
-    return { success: false, message: 'Falha de comunicação com o servidor.' };
+    return { success: false, message: 'Falha de comunicação com o servidor de autenticação.' };
   }
 }
 
@@ -130,7 +200,7 @@ export async function verifySupervisorApi(
   try {
     const res = await fetch('/api/auth/verify-supervisor', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({ username, password }),
     });
     return await res.json();
@@ -140,27 +210,38 @@ export async function verifySupervisorApi(
 }
 
 /**
- * Cria ou atualiza um usuário no sistema (RBAC)
+ * Cria ou atualiza um usuário no sistema (RBAC protegido por Bearer Token)
  */
-export async function saveUserApi(user: User, isNew: boolean): Promise<boolean> {
+export async function saveUserApi(
+  user: User,
+  isNew: boolean,
+  requesterRole?: string
+): Promise<{ success: boolean; message?: string }> {
   try {
     const url = isNew ? '/api/users' : `/api/users/${user.id}`;
     const method = isNew ? 'POST' : 'PUT';
     const res = await fetch(url, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(requesterRole),
       body: JSON.stringify(user),
     });
-    return res.ok;
-  } catch (err) {
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { success: false, message: data.error || data.message || 'Erro ao salvar usuário no servidor.' };
+    }
+    return { success: true };
+  } catch (err: any) {
     console.warn('Falha na sincronização do usuário com PostgreSQL:', err);
-    return false;
+    return { success: false, message: err.message || 'Erro de comunicação ao salvar usuário.' };
   }
 }
 
-export async function deleteUserApi(userId: string): Promise<boolean> {
+export async function deleteUserApi(userId: string, requesterRole?: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/users/${userId}`, { method: 'DELETE' });
+    const res = await fetch(`/api/users/${userId}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(requesterRole),
+    });
     return res.ok;
   } catch {
     return false;
@@ -176,7 +257,7 @@ export async function saveClientApi(client: Client, isNew: boolean): Promise<boo
     const method = isNew ? 'POST' : 'PUT';
     const res = await fetch(url, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(client),
     });
     return res.ok;
@@ -193,6 +274,7 @@ export async function deleteClientApi(clientId: string): Promise<boolean> {
   try {
     const res = await fetch(`/api/clients/${clientId}`, {
       method: 'DELETE',
+      headers: getAuthHeaders(),
     });
     return res.ok;
   } catch (err) {
@@ -210,7 +292,7 @@ export async function saveInvoiceApi(invoice: Invoice, isNew: boolean = false): 
     const method = isNew ? 'POST' : 'PUT';
     const res = await fetch(url, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(invoice),
     });
     return res.ok;
@@ -227,7 +309,7 @@ export async function saveInvoicesBatchApi(invoices: Invoice[]): Promise<boolean
   try {
     const res = await fetch('/api/invoices/batch', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({ invoices }),
     });
     return res.ok;
@@ -252,7 +334,7 @@ export async function settleInvoiceApi(
   try {
     const res = await fetch(`/api/invoices/${invoiceId}/settle`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(data),
     });
     return res.ok;
@@ -271,7 +353,7 @@ export async function savePartnerApi(partner: Partner, isNew: boolean): Promise<
     const method = isNew ? 'POST' : 'PUT';
     const res = await fetch(url, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(partner),
     });
     return res.ok;
@@ -283,9 +365,47 @@ export async function savePartnerApi(partner: Partner, isNew: boolean): Promise<
 
 export async function deletePartnerApi(partnerId: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/partners/${partnerId}`, { method: 'DELETE' });
+    const res = await fetch(`/api/partners/${partnerId}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
     return res.ok;
   } catch {
+    return false;
+  }
+}
+
+/**
+ * Cria ou atualiza um plano de benefícios no PostgreSQL
+ */
+export async function savePlanApi(plan: Plan, isNew: boolean): Promise<boolean> {
+  try {
+    const url = isNew ? '/api/plans' : `/api/plans/${plan.id}`;
+    const method = isNew ? 'POST' : 'PUT';
+    const res = await fetch(url, {
+      method,
+      headers: getAuthHeaders(),
+      body: JSON.stringify(plan),
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn('Falha ao salvar plano no PostgreSQL:', err);
+    return false;
+  }
+}
+
+/**
+ * Exclui um plano de benefícios no PostgreSQL
+ */
+export async function deletePlanApi(planId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/plans/${planId}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn('Falha ao excluir plano no PostgreSQL:', err);
     return false;
   }
 }
@@ -300,7 +420,7 @@ export async function saveMedicalGuideApi(
   try {
     const res = await fetch('/api/guides', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({ guide, invoice }),
     });
     return await res.json();
@@ -313,7 +433,7 @@ export async function updateMedicalGuideApi(guide: MedicalGuide): Promise<boolea
   try {
     const res = await fetch(`/api/guides/${guide.id}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(guide),
     });
     return res.ok;
@@ -329,7 +449,7 @@ export async function saveSettingsApi(settings: CompanySettings): Promise<boolea
   try {
     const res = await fetch('/api/settings', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(settings),
     });
     return res.ok;
@@ -409,3 +529,53 @@ export async function saveDatabaseConfigApi(params: {
     };
   }
 }
+
+/**
+ * Realiza o download do Dump Completo do Banco de Dados (.sql ou .json)
+ * Baixa do host na nuvem para o PC local do operador/programador.
+ */
+export async function downloadDatabaseDumpApi(
+  format: 'sql' | 'json' = 'sql',
+  fallbackData?: any
+): Promise<{ success: boolean; filename: string; sizeBytes?: number; error?: string }> {
+  const filenameDate = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const filename = format === 'sql' ? `dump_benesaude_${filenameDate}.sql` : `backup_benesaude_${filenameDate}.json`;
+
+  try {
+    const res = await fetch(`/api/db/dump-${format}`);
+    if (res.ok) {
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+      return { success: true, filename, sizeBytes: blob.size };
+    }
+  } catch (err) {
+    console.warn('Falha no download via API, usando fallback local:', err);
+  }
+
+  // Fallback se o servidor estiver operando isolado
+  if (fallbackData) {
+    const { generateSqlDump, generateJsonDump } = await import('../utils/dbDump');
+    const content = format === 'sql' ? generateSqlDump(fallbackData) : generateJsonDump(fallbackData);
+    const mimeType = format === 'sql' ? 'application/sql;charset=utf-8' : 'application/json;charset=utf-8';
+    const blob = new Blob([content], { type: mimeType });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+    return { success: true, filename, sizeBytes: blob.size };
+  }
+
+  return { success: false, filename, error: 'Falha ao gerar e transferir dump.' };
+}
+

@@ -7,7 +7,7 @@ export type Relationship = 'spouse' | 'child' | 'parent' | 'other';
 /**
  * Perfis e Permissões Granulares de Acesso (RBAC)
  */
-export type UserRole = 'admin' | 'supervisor' | 'attendant';
+export type UserRole = 'admin' | 'supervisor' | 'attendant' | 'developer';
 
 export interface UserPermissions {
   dashboardView: boolean;         // Visualizar Painel Geral e métricas
@@ -21,6 +21,7 @@ export interface UserPermissions {
   guidesCreate: boolean;           // Emitir guias de atendimento
   guidesAuthorizeOverdue: boolean; // Autorizar emissão com senha para inadimplentes
   cardsView: boolean;              // Visualizar e imprimir carteirinhas
+  reportsView: boolean;            // Visualizar relatórios gerenciais e analíticos
   partnersManage: boolean;         // Cadastrar e gerenciar parceiros e tabelas de preço
   plansManage: boolean;            // Gerenciar planos e valores
   systemSettings: boolean;         // Configurações da empresa, logotipo e banco
@@ -40,7 +41,27 @@ export interface User {
   createdAt: string;
   lastLoginAt?: string;
   permissions: UserPermissions;
+  token?: string;
 }
+
+export const DEFAULT_DEVELOPER_PERMISSIONS: UserPermissions = {
+  dashboardView: true,
+  clientsView: true,
+  clientsCreateEdit: true,
+  clientsDelete: true,
+  billingView: true,
+  billingGenerate: true,
+  billingSettle: true,
+  guidesView: true,
+  guidesCreate: true,
+  guidesAuthorizeOverdue: true,
+  cardsView: true,
+  reportsView: true,
+  partnersManage: true,
+  plansManage: true,
+  systemSettings: true,
+  usersManage: true,
+};
 
 export const DEFAULT_ADMIN_PERMISSIONS: UserPermissions = {
   dashboardView: true,
@@ -54,6 +75,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: UserPermissions = {
   guidesCreate: true,
   guidesAuthorizeOverdue: true,
   cardsView: true,
+  reportsView: true,
   partnersManage: true,
   plansManage: true,
   systemSettings: true,
@@ -72,6 +94,7 @@ export const DEFAULT_SUPERVISOR_PERMISSIONS: UserPermissions = {
   guidesCreate: true,
   guidesAuthorizeOverdue: true, // Supervisor tem poder de liberação com sua senha pessoal
   cardsView: true,
+  reportsView: true,
   partnersManage: true,
   plansManage: false,
   systemSettings: false,
@@ -90,6 +113,7 @@ export const DEFAULT_ATTENDANT_PERMISSIONS: UserPermissions = {
   guidesCreate: true,
   guidesAuthorizeOverdue: false, // Atendente necessita de liberação de supervisor
   cardsView: true,
+  reportsView: false,
   partnersManage: false,
   plansManage: false,
   systemSettings: false,
@@ -116,8 +140,10 @@ export interface Dependent {
   birthDate: string;
   cardNumber: string;
   createdAt: string;
-  isExempt?: boolean; // Isenção manual de mensalidade específica deste dependente
-  exemptionReason?: string; // Motivo da isenção (ex: "Incluso no Plano", "Campanha Promocional", "Filho menor de 2 anos")
+  isPcd?: boolean; // Pessoa com Deficiência: permanência contínua e isenta sem limite de 21 anos
+  promotedToClientId?: string; // ID do novo cliente titular caso tenha sido migrado para plano individual
+  isExempt?: boolean; // Isenção universal (mantido opcional para compatibilidade)
+  exemptionReason?: string;
 }
 
 export interface Address {

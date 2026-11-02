@@ -297,7 +297,7 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
                         {/* Discriminação rápida */}
                         <div className="text-[10px] text-slate-500 flex justify-between px-1">
                           <span>
-                            Titular ({formatCurrency(inv.baseAmount)}) + {inv.dependentsCount} dependente(s) ({formatCurrency(inv.dependentsAmount)})
+                            Plano: {plan?.name || systemName} {inv.dependentsCount > 0 ? `· ${inv.dependentsCount} dependente(s) isento(s)` : ''}
                           </span>
                           <span className="text-emerald-700 font-medium">Liberação imediata na rede após Pix</span>
                         </div>
@@ -402,22 +402,15 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
                         </div>
 
                         {/* Detalhamento do Plano */}
-                        <div className="p-3 bg-white rounded-lg border border-slate-200 space-y-1.5 text-[11px]">
+                        <div className="p-3 bg-white rounded-lg border border-slate-200 space-y-1 text-[11px]">
                           <div className="font-semibold text-slate-800 flex items-center justify-between">
-                            <span>Plano Contratado: {plan?.name || systemName}</span>
-                            <span className="font-mono text-slate-700">{formatCurrency(inv.baseAmount)}</span>
+                            <span>Mensalidade ({plan?.name || systemName}):</span>
+                            <span className="font-mono font-bold text-slate-900">{formatCurrency(inv.totalAmount)}</span>
                           </div>
 
-                          <div className="text-slate-500 flex items-center justify-between">
-                            <span>
-                              Taxa de Dependentes ({inv.dependentsCount} cadastrado{inv.dependentsCount !== 1 ? 's' : ''}):
-                            </span>
-                            <span className="font-mono text-slate-700">+{formatCurrency(inv.dependentsAmount)}</span>
-                          </div>
-
-                          {inv.exemptDependentsCount && inv.exemptDependentsCount > 0 ? (
+                          {inv.dependentsCount > 0 ? (
                             <div className="text-[10px] text-emerald-700 font-medium">
-                              ✓ {inv.exemptDependentsCount} dependente(s) com isenção de mensalidade aplicada.
+                              ✓ {inv.dependentsCount} dependente(s) vinculado(s) com isenção integral de mensalidade.
                             </div>
                           ) : null}
                         </div>

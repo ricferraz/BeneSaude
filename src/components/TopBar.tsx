@@ -1,6 +1,6 @@
 import React from 'react';
 import { CompanySettings, User } from '../types';
-import { ShieldCheck, Plus, AlertCircle, Settings, Database, Stethoscope, UserCheck, LogOut, ArrowRightLeft } from 'lucide-react';
+import { ShieldCheck, Plus, Settings, Stethoscope, UserCheck, LogOut, ArrowRightLeft, FileBarChart2 } from 'lucide-react';
 
 interface TopBarProps {
   currentTab: string;
@@ -29,6 +29,16 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const systemName = settings?.systemName || 'BeneSaúde Card';
   const logoUrl = settings?.logoUrl;
+
+  const isDeveloper = currentUser?.role === 'developer';
+  const canAccessReports = Boolean(isDeveloper || currentUser?.permissions?.reportsView);
+  const canAccessSystem = Boolean(
+    isDeveloper ||
+    currentUser?.permissions?.systemSettings ||
+    currentUser?.permissions?.usersManage ||
+    currentUser?.permissions?.plansManage ||
+    currentUser?.permissions?.partnersManage
+  );
 
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between gap-6 px-6 py-2.5 bg-white border-b border-slate-200">
@@ -99,11 +109,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           }`}
         >
           <span>Cobranças & Boletos</span>
-          {overdueCount > 0 && (
-            <span className="ml-1.5 inline-flex items-center text-xs font-semibold text-rose-600">
-              ({overdueCount})
-            </span>
-          )}
         </button>
 
         <button
@@ -117,57 +122,37 @@ export const TopBar: React.FC<TopBarProps> = ({
           Carteirinhas
         </button>
 
-        <button
-          onClick={() => onSelectTab('cadastros')}
-          className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 flex items-center gap-1.5 ${
-            currentTab === 'cadastros'
-              ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          <Settings className="w-3.5 h-3.5 text-slate-400" />
-          <span>Sistema</span>
-        </button>
-
-        <button
-          onClick={() => onSelectTab('usages')}
-          className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-            currentTab === 'usages'
-              ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          Extrato de Uso
-        </button>
-      </nav>
-
-      {/* Zone 3: Ação Primária, Status DB & Controle do Operador */}
-      <div className="flex items-center gap-2.5 shrink-0">
-        <button
-          type="button"
-          onClick={() => onSelectTab('cadastros')}
-          className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-            dbConnected
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-              : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-          }`}
-          title={dbConnected ? 'PostgreSQL conectado e ativo' : 'Operando em modo local. Clique para ver instruções.'}
-        >
-          <Database className={`w-3.5 h-3.5 ${dbConnected ? 'text-emerald-600' : 'text-amber-600'}`} />
-          <span>{dbConnected ? 'PostgreSQL Ativo' : 'Modo Local'}</span>
-        </button>
-
-        {overdueCount > 0 && (
+        {canAccessReports && (
           <button
-            onClick={() => onSelectTab('billing')}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Ver mensalidades em atraso para cobrança imediata"
+            onClick={() => onSelectTab('reports')}
+            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 flex items-center gap-1.5 ${
+              currentTab === 'reports'
+                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
+                : 'hover:text-slate-900'
+            }`}
           >
-            <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
-            <span>{overdueCount} em Atraso</span>
+            <FileBarChart2 className="w-3.5 h-3.5 text-slate-400" />
+            <span>Relatórios</span>
           </button>
         )}
 
+        {canAccessSystem && (
+          <button
+            onClick={() => onSelectTab('cadastros')}
+            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 flex items-center gap-1.5 ${
+              currentTab === 'cadastros'
+                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5 text-slate-400" />
+            <span>Sistema</span>
+          </button>
+        )}
+      </nav>
+
+      {/* Zone 3: Ação Primária & Controle do Operador */}
+      <div className="flex items-center gap-2.5 shrink-0">
         {/* Badge do Usuário / Operador Logado */}
         {currentUser && (
           <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200">
@@ -184,7 +169,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   {currentUser.name.split(' ')[0]}
                 </span>
                 <span className="text-[9px] text-slate-500 font-semibold uppercase leading-tight">
-                  {currentUser.role}
+                  {currentUser.role === 'developer' ? 'Dev' : currentUser.role}
                 </span>
               </div>
               <ArrowRightLeft className="w-3 h-3 text-slate-400" />

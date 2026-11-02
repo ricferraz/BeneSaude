@@ -13,6 +13,7 @@ import { X, Plus, Trash2, Users, User, ShieldCheck, Gift, CheckCircle, UserCheck
 
 interface NewClientModalProps {
   plans: Plan[];
+  initialData?: Partial<Client> | null;
   onClose: () => void;
   onSaveClient: (client: Client) => void;
 }
@@ -22,41 +23,43 @@ interface DependentForm {
   cpf: string;
   relationship: Relationship;
   birthDate: string;
-  isExempt?: boolean;
-  exemptionReason?: string;
+  isPcd?: boolean;
 }
 
 export const NewClientModal: React.FC<NewClientModalProps> = ({
   plans,
+  initialData,
   onClose,
   onSaveClient,
 }) => {
   // Modalidade de Cadastro: Conveniado ou Particular
-  const [clientType, setClientType] = useState<ClientType>('conveniado');
+  const [clientType, setClientType] = useState<ClientType>(initialData?.clientType || 'conveniado');
 
-  // Dados do Titular
-  const [name, setName] = useState('');
-  const [cpf, setCpf] = useState('');
-  const [rg, setRg] = useState('');
-  const [birthDate, setBirthDate] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
+  // Dados do Titular (com suporte a dados pré-preenchidos na transição de dependente)
+  const [name, setName] = useState(initialData?.name || '');
+  const [cpf, setCpf] = useState(initialData?.cpf || '');
+  const [rg, setRg] = useState(initialData?.rg || '');
+  const [birthDate, setBirthDate] = useState(initialData?.birthDate || '');
+  const [email, setEmail] = useState(initialData?.email || '');
+  const [phone, setPhone] = useState(initialData?.phone || '');
 
   // Endereço
-  const [street, setStreet] = useState('');
-  const [number, setNumber] = useState('');
-  const [complement, setComplement] = useState('');
-  const [neighborhood, setNeighborhood] = useState('');
-  const [city, setCity] = useState('São Paulo');
-  const [state, setState] = useState('SP');
-  const [cep, setCep] = useState('');
+  const [street, setStreet] = useState(initialData?.address?.street || '');
+  const [number, setNumber] = useState(initialData?.address?.number || '');
+  const [complement, setComplement] = useState(initialData?.address?.complement || '');
+  const [neighborhood, setNeighborhood] = useState(initialData?.address?.neighborhood || '');
+  const [city, setCity] = useState(initialData?.address?.city || 'São Paulo');
+  const [state, setState] = useState(initialData?.address?.state || 'SP');
+  const [cep, setCep] = useState(initialData?.address?.cep || '');
 
   // Planos ativos para comercialização
   const activePlans = plans.filter((p) => p.active !== false);
 
   // Plano e Vencimento
-  const [selectedPlanId, setSelectedPlanId] = useState<string>(activePlans[0]?.id || plans[0]?.id || '');
-  const [dueDay, setDueDay] = useState<number>(10);
+  const [selectedPlanId, setSelectedPlanId] = useState<string>(
+    initialData?.planId || activePlans[0]?.id || plans[0]?.id || ''
+  );
+  const [dueDay, setDueDay] = useState<number>(initialData?.dueDay || 10);
 
   // Dependentes
   const [dependents, setDependents] = useState<DependentForm[]>([]);
@@ -66,22 +69,8 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
 
   const selectedPlan = activePlans.find((p) => p.id === selectedPlanId) || activePlans[0] || plans[0];
 
-  // Cálculo de isenção de dependentes (tanto manual quanto inclusos no plano)
-  const dependentsAsMock: Dependent[] = dependents.map((d, i) => ({
-    id: `temp_${i}`,
-    clientId: 'temp',
-    name: d.name,
-    cpf: d.cpf,
-    relationship: d.relationship,
-    birthDate: d.birthDate,
-    cardNumber: '',
-    createdAt: '',
-    isExempt: d.isExempt,
-    exemptionReason: d.exemptionReason,
-  }));
-
-  const billing = calculateDependentsBilling(dependentsAsMock, selectedPlan);
-  const totalMonthlyAmount = selectedPlan.basePrice + billing.totalDependentsAmount;
+  // Regra de Negócio: Todos os dependentes são 100% isentos de cobrança adicional
+  const totalMonthlyAmount = selectedPlan ? selectedPlan.basePrice : 0;
 
   const handleAddDependent = () => {
     setDependents([
@@ -91,8 +80,7 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
         cpf: '',
         relationship: 'child',
         birthDate: '',
-        isExempt: false,
-        exemptionReason: '',
+        isPcd: false,
       },
     ]);
   };
@@ -158,12 +146,9 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
         ? `PART-DEP-${idx + 1}`
         : generateCardNumber('5040'),
       createdAt: today,
-      isExempt: isParticular ? true : dep.isExempt,
-      exemptionReason: isParticular
-        ? 'Cliente Particular'
-        : dep.isExempt
-        ? (dep.exemptionReason || 'Isenção Manual/Promocional')
-        : undefined,
+      isPcd: Boolean(dep.isPcd),
+      isExempt: true,
+      exemptionReason: isParticular ? 'Cliente Particular' : (dep.isPcd ? 'Isenção PCD (Vitalícia)' : 'Isenção Geral de Dependentes'),
     }));
 
     const newClient: Client = {
@@ -225,6 +210,21 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
 
         {/* Formulário com rolagem */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto py-4 space-y-6 pr-1">
+          {/* Banner de Transição de Dependente Expirado para Titular */}
+          {initialData?.name && (
+            <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl flex items-start gap-3">
+              <UserCheck className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+              <div className="text-xs">
+                <div className="font-bold text-indigo-950">
+                  Transição de Dependente para Plano Individual
+                </div>
+                <div className="text-indigo-800 text-[11px] mt-0.5 leading-relaxed">
+                  Os dados cadastrais de <strong className="font-semibold">{initialData.name}</strong> foram pré-carregados automaticamente. Revise as informações, selecione o plano e conclua a ativação do novo titular.
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Seção 1: Dados Pessoais do Titular */}
           <div>
             <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3">
@@ -517,20 +517,11 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                             {formatCurrency(p.basePrice)} <span className="text-[11px] font-normal text-slate-500">/mês</span>
                           </div>
 
-                          <div className="text-[10px] text-slate-500 mt-1">
-                            + {formatCurrency(p.pricePerDependent)} /dependente adicional
-                          </div>
-
-                          {/* Destaque de dependentes isentos */}
                           <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10px]">
-                            {p.includedDependentsCount && p.includedDependentsCount > 0 ? (
-                              <span className="inline-flex items-center gap-1 font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
-                                <Gift className="w-3 h-3 text-amber-600" />
-                                <span>Inclui {p.includedDependentsCount} dep. isento(s)</span>
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">Sem dependentes isentos</span>
-                            )}
+                            <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                              <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                              <span>Dependentes 100% Isentos</span>
+                            </span>
                           </div>
                         </div>
                       );
@@ -575,9 +566,7 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                   <span>4. Dependentes Vinculados ({dependents.length})</span>
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  {selectedPlan.includedDependentsCount > 0
-                    ? `O plano ${selectedPlan.name} concede até ${selectedPlan.includedDependentsCount} dependente(s) isento(s). Excedentes: ${formatCurrency(selectedPlan.pricePerDependent)}/mês.`
-                    : `Taxa de dependente: ${formatCurrency(selectedPlan.pricePerDependent)}/mês (ou marque isenção manual personalizada).`}
+                  Todos os dependentes são 100% isentos até os 21 anos. Dependentes com deficiência (PCD) não possuem limite de idade.
                 </p>
               </div>
               <button
@@ -597,9 +586,6 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
             ) : (
               <div className="space-y-3">
                 {dependents.map((dep, idx) => {
-                  // Determina se este dependente é isento pelo plano automaticamente
-                  const isPlanExempt = !dep.isExempt && idx < (selectedPlan.includedDependentsCount || 0);
-
                   return (
                     <div key={idx} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
                       <div className="flex items-center justify-between">
@@ -607,17 +593,13 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                           <span className="text-xs font-bold text-slate-800">
                             Dependente #{idx + 1}
                           </span>
-                          {dep.isExempt ? (
-                            <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-sm">
-                              Isenção Manual / Cortesia
-                            </span>
-                          ) : isPlanExempt ? (
-                            <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-sm">
-                              Incluso no Plano (R$ 0,00)
+                          {dep.isPcd ? (
+                            <span className="text-[10px] font-bold text-indigo-800 bg-indigo-100 px-2 py-0.5 rounded-sm">
+                              PCD (Permanência Vitalícia)
                             </span>
                           ) : (
-                            <span className="text-[10px] font-semibold text-slate-600 bg-slate-200 px-2 py-0.5 rounded-sm font-mono">
-                              +{formatCurrency(selectedPlan.pricePerDependent)}/mês
+                            <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-sm">
+                              100% Isento (até 21 anos)
                             </span>
                           )}
                         </div>
@@ -689,33 +671,26 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Opção de Isenção Individual / Personalizada */}
-                      <div className="pt-2 border-t border-slate-200/70 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                      {/* Condição Especial: Pessoa com Deficiência (PCD) */}
+                      <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <input
                             type="checkbox"
-                            id={`dep-exempt-${idx}`}
-                            checked={dep.isExempt || false}
-                            onChange={(e) => handleDependentChange(idx, 'isExempt', e.target.checked)}
-                            className="w-3.5 h-3.5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
+                            id={`dep-pcd-${idx}`}
+                            checked={dep.isPcd || false}
+                            onChange={(e) => handleDependentChange(idx, 'isPcd', e.target.checked)}
+                            className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500 cursor-pointer"
                           />
                           <label
-                            htmlFor={`dep-exempt-${idx}`}
-                            className="text-[11px] font-semibold text-slate-700 cursor-pointer"
+                            htmlFor={`dep-pcd-${idx}`}
+                            className="text-[11px] font-semibold text-slate-700 cursor-pointer flex items-center gap-1.5"
                           >
-                            Isentar mensalidade deste dependente (Cortesia / Acordo Comercial)
+                            <span className="font-bold text-indigo-800">Pessoa com Deficiência (PCD)</span>
+                            <span className="text-slate-500 text-[10.5px]">
+                              — sem limite de 21 anos, permanência indeterminada
+                            </span>
                           </label>
                         </div>
-
-                        {dep.isExempt && (
-                          <input
-                            type="text"
-                            placeholder="Motivo da isenção (ex: Promocional)"
-                            value={dep.exemptionReason || ''}
-                            onChange={(e) => handleDependentChange(idx, 'exemptionReason', e.target.value)}
-                            className="px-2 py-1 text-[11px] bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-emerald-500 w-full sm:w-56"
-                          />
-                        )}
                       </div>
                     </div>
                   );
@@ -747,7 +722,7 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
             ) : (
               <div>
                 <div className="text-slate-500">
-                  Titular ({formatCurrency(selectedPlan.basePrice)}) + {billing.totalCount} dep. ({billing.exemptCount} isento(s), {billing.chargeableCount} cobrado(s): {formatCurrency(billing.totalDependentsAmount)})
+                  Titular ({formatCurrency(selectedPlan.basePrice)}) • {dependents.length} dependente(s) 100% isento(s)
                 </div>
                 <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
                   <span>Mensalidade Total:</span>

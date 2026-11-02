@@ -7,6 +7,7 @@ import {
   formatDateBR,
   generateCardNumber,
   calculateDependentsBilling,
+  calculateDependentAgeStatus,
   generateFutureCompetences,
   buildInvoiceForCompetence,
   CompetenceOption,
@@ -23,7 +24,7 @@ import {
   Calendar, Phone, Mail, MapPin, AlertCircle, CheckCircle, Smartphone,
   Gift, Check, Edit3, Printer, CheckSquare, Square, FileText, Sparkles,
   CalendarDays, Save, CheckCheck, UserX, UserCheck, ShieldAlert, ShieldCheck,
-  ArrowRight, Calculator
+  ArrowRight, Calculator, Clock
 } from 'lucide-react';
 
 interface ClientDetailModalProps {
@@ -31,7 +32,6 @@ interface ClientDetailModalProps {
   plan: Plan;
   allPlans?: Plan[];
   invoices: Invoice[];
-  usages: BenefitUsage[];
   settings?: CompanySettings;
   onClose: () => void;
   onUpdateClient: (updatedClient: Client) => void;
@@ -39,6 +39,7 @@ interface ClientDetailModalProps {
   onOpenPixModal: (invoice: Invoice) => void;
   onOpenBoletoPrint?: (invoices: Invoice[]) => void;
   onBatchGenerateInvoices?: (invoices: Invoice[], andPrint?: boolean) => void;
+  onPromoteDependent?: (dependent: Dependent, titularClient: Client) => void;
 }
 
 export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
@@ -46,7 +47,6 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   plan,
   allPlans = [],
   invoices,
-  usages,
   settings,
   onClose,
   onUpdateClient,
@@ -54,8 +54,9 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   onOpenPixModal,
   onOpenBoletoPrint,
   onBatchGenerateInvoices,
+  onPromoteDependent,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'card' | 'invoices' | 'boletos' | 'usages'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'card' | 'invoices' | 'boletos'>('overview');
 
   // Competências futuras para carnê
   const availableFutureMonths = useMemo<CompetenceOption[]>(() => {
@@ -77,8 +78,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const [newDepCpf, setNewDepCpf] = useState('');
   const [newDepRel, setNewDepRel] = useState<Relationship>('child');
   const [newDepBirth, setNewDepBirth] = useState('');
-  const [newDepIsExempt, setNewDepIsExempt] = useState(false);
-  const [newDepExemptReason, setNewDepExemptReason] = useState('');
+  const [newDepIsPcd, setNewDepIsPcd] = useState(false);
 
   // Identificação do tipo de cliente
   const isParticular = client.clientType === 'particular';
@@ -123,8 +123,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const [editDepCpf, setEditDepCpf] = useState('');
   const [editDepRel, setEditDepRel] = useState<Relationship>('child');
   const [editDepBirth, setEditDepBirth] = useState('');
-  const [editDepIsExempt, setEditDepIsExempt] = useState(false);
-  const [editDepExemptReason, setEditDepExemptReason] = useState('');
+  const [editDepIsPcd, setEditDepIsPcd] = useState(false);
 
   // Notificação de alteração de vencimento
   const [dueDayNotice, setDueDayNotice] = useState<string | null>(null);
@@ -187,9 +186,6 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       return (a.dueDate || '').localeCompare(b.dueDate || '');
     });
   }, [clientInvoices]);
-
-  const clientUsages = usages.filter((u) => u.clientId === client.id);
-  const totalSavings = clientUsages.reduce((acc, curr) => acc + curr.savings, 0);
 
   const isOverdue = client.status === 'overdue' || client.status === 'blocked';
 
@@ -254,8 +250,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     setEditDepCpf(dep.cpf === 'Não informado' ? '' : dep.cpf);
     setEditDepRel(dep.relationship);
     setEditDepBirth(dep.birthDate);
-    setEditDepIsExempt(Boolean(dep.isExempt));
-    setEditDepExemptReason(dep.exemptionReason || '');
+    setEditDepIsPcd(Boolean(dep.isPcd));
   };
 
   const handleSaveEditDependent = (depId: string) => {
@@ -269,8 +264,9 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           cpf: editDepCpf.trim() || 'Não informado',
           relationship: editDepRel,
           birthDate: editDepBirth || d.birthDate,
-          isExempt: editDepIsExempt,
-          exemptionReason: editDepIsExempt ? (editDepExemptReason || 'Isenção Manual') : undefined,
+          isPcd: editDepIsPcd,
+          isExempt: true,
+          exemptionReason: editDepIsPcd ? 'Isenção PCD (Sem Limite)' : 'Isenção Integral de Dependentes',
         };
       }
       return d;
@@ -357,8 +353,9 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       birthDate: newDepBirth || '2000-01-01',
       cardNumber: generateCardNumber('5040'),
       createdAt: new Date().toISOString().split('T')[0],
-      isExempt: newDepIsExempt,
-      exemptionReason: newDepIsExempt ? (newDepExemptReason || 'Isenção Manual/Promocional') : undefined,
+      isPcd: newDepIsPcd,
+      isExempt: true,
+      exemptionReason: newDepIsPcd ? 'Isenção PCD (Sem Limite)' : 'Isenção Integral de Dependentes',
     };
 
     const updated = {
@@ -370,28 +367,8 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     setNewDepName('');
     setNewDepCpf('');
     setNewDepBirth('');
-    setNewDepIsExempt(false);
-    setNewDepExemptReason('');
+    setNewDepIsPcd(false);
     setShowAddDep(false);
-  };
-
-  const handleToggleDependentExemption = (depId: string) => {
-    const updatedDependents = client.dependents.map((dep) => {
-      if (dep.id === depId) {
-        const nextState = !dep.isExempt;
-        return {
-          ...dep,
-          isExempt: nextState,
-          exemptionReason: nextState ? 'Isenção Concedida pelo Administrador' : undefined,
-        };
-      }
-      return dep;
-    });
-
-    onUpdateClient({
-      ...client,
-      dependents: updatedDependents,
-    });
   };
 
   const handleRemoveDependent = (depId: string) => {
@@ -685,18 +662,6 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
             <Printer className="w-4 h-4" />
             <span>Emissão de Boletos</span>
           </button>
-
-          <button
-            onClick={() => setActiveTab('usages')}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
-              activeTab === 'usages'
-                ? 'border-sky-600 text-sky-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Activity className="w-4 h-4" />
-            <span>Uso & Economia ({clientUsages.length})</span>
-          </button>
         </div>
 
         {/* Conteúdo das Abas */}
@@ -719,6 +684,78 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                   >
                     Ver Fatura & Cobrar
                   </button>
+                </div>
+              )}
+
+              {/* Alertas de Limite de Idade de Dependentes (21 anos / 90 dias) */}
+              {client.dependents && client.dependents.length > 0 && (
+                <div className="space-y-2">
+                  {client.dependents.map((dep) => {
+                    const status = calculateDependentAgeStatus(dep.birthDate, dep.isPcd);
+                    if (status.status === 'expired') {
+                      return (
+                        <div
+                          key={`dep-alert-${dep.id}`}
+                          className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-rose-900"
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                            <div>
+                              <div className="font-bold flex items-center gap-1.5 flex-wrap">
+                                <span>Limite Atingido (21 anos): {dep.name}</span>
+                                <span className="text-[10px] bg-rose-200/80 text-rose-900 px-1.5 py-0.2 rounded font-semibold">
+                                  Expirado há {Math.abs(status.daysRemaining)} dia(s)
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-rose-800 mt-0.5">
+                                Completou 21 anos em <strong>{status.limitDate}</strong> e não possui mais cobertura como dependente isento. O titular deve contratar um plano individual para manter os benefícios.
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onPromoteDependent?.(dep, client)}
+                            className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 font-bold text-xs text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>Contratar Plano Individual</span>
+                          </button>
+                        </div>
+                      );
+                    }
+                    if (status.status === 'warning_90') {
+                      return (
+                        <div
+                          key={`dep-alert-${dep.id}`}
+                          className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-950"
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                            <div>
+                              <div className="font-bold flex items-center gap-1.5 flex-wrap">
+                                <span>Aviso de Limite Próximo (Faltam {status.daysRemaining} dias): {dep.name}</span>
+                                <span className="text-[10px] bg-amber-200/80 text-amber-900 px-1.5 py-0.2 rounded font-semibold">
+                                  Menos de 90 dias
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-amber-800 mt-0.5">
+                                Este dependente completará 21 anos em <strong>{status.limitDate}</strong>. Antecipe a contratação do plano individual para manter a cobertura ativa.
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onPromoteDependent?.(dep, client)}
+                            className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 font-bold text-xs text-amber-950 bg-amber-200 hover:bg-amber-300 border border-amber-300 rounded-lg shadow-xs transition-colors cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-amber-800" />
+                            <span>Antecipar Plano Individual</span>
+                          </button>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })}
                 </div>
               )}
 
@@ -1005,7 +1042,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
                       {client.membershipDate && (
                         <div className="text-[11px] text-sky-800 bg-sky-50 px-2.5 py-1 rounded-md border border-sky-200 flex items-center justify-between">
-                          <span className="font-semibold">Data Oficial de Adesão:</span>
+                          <span className="font-semibold">Data de Adesão:</span>
                           <span className="font-mono font-bold text-sky-900">{client.membershipDate}</span>
                         </div>
                       )}
@@ -1075,13 +1112,9 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                       ) : (
                         <div>
                           <div className="text-slate-800 font-bold text-sm">{plan.name}</div>
-                          <div className="text-[11px] text-amber-700 mt-0.5 flex items-center gap-1">
-                            <Gift className="w-3 h-3" />
-                            <span>
-                              {plan.includedDependentsCount > 0
-                                ? `Inclui até ${plan.includedDependentsCount} dependente(s) isentos`
-                                : 'Nenhum dependente isento na franquia base'}
-                            </span>
+                          <div className="text-[11px] text-emerald-700 mt-0.5 flex items-center gap-1 font-medium">
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Dependentes 100% isentos até 21 anos (ou PCD sem limite)</span>
                           </div>
                         </div>
                       )}
@@ -1116,13 +1149,13 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                       </div>
 
                       <div className="text-slate-700 flex items-center justify-between">
-                        <span>Mensalidade Atual:</span>
+                        <span>Mensalidade do Plano:</span>
                         <span className="font-mono font-bold text-sky-700 text-sm">
-                          {formatCurrency(totalMonthlyCalculated)} /mês
+                          {formatCurrency(plan.basePrice)} /mês
                         </span>
                       </div>
                       <div className="text-[10px] text-slate-400">
-                        Base {formatCurrency(plan.basePrice)} + {billing.chargeableCount} dep cobrado(s) ({billing.exemptCount} isento(s))
+                        Titular ({formatCurrency(plan.basePrice)}) • {client.dependents.length} dependente(s) isento(s)
                       </div>
                     </div>
                   )}
@@ -1280,29 +1313,20 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                    <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <input
                           type="checkbox"
-                          id="inline-new-exempt"
-                          checked={newDepIsExempt}
-                          onChange={(e) => setNewDepIsExempt(e.target.checked)}
-                          className="w-3.5 h-3.5 text-emerald-600 rounded cursor-pointer"
+                          id="inline-new-pcd"
+                          checked={newDepIsPcd}
+                          onChange={(e) => setNewDepIsPcd(e.target.checked)}
+                          className="w-4 h-4 text-indigo-600 rounded cursor-pointer"
                         />
-                        <label htmlFor="inline-new-exempt" className="text-[11px] font-semibold text-slate-700 cursor-pointer">
-                          Isentar mensalidade deste dependente (Cortesia / Acordo)
+                        <label htmlFor="inline-new-pcd" className="text-[11px] font-semibold text-slate-700 cursor-pointer flex items-center gap-1.5">
+                          <span className="font-bold text-indigo-800">Pessoa com Deficiência (PCD)</span>
+                          <span className="text-slate-500 text-[10.5px]">(sem limite de 21 anos, permanência indeterminada)</span>
                         </label>
                       </div>
-
-                      {newDepIsExempt && (
-                        <input
-                          type="text"
-                          placeholder="Motivo da isenção..."
-                          value={newDepExemptReason}
-                          onChange={(e) => setNewDepExemptReason(e.target.value)}
-                          className="px-2 py-1 text-[11px] bg-white border border-slate-300 rounded-md w-full sm:w-52"
-                        />
-                      )}
                     </div>
 
                     <div className="flex justify-end gap-2 pt-2">
@@ -1322,7 +1346,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                   </div>
                 )}
 
-                {/* Tabela de Dependentes com status de isenção e alternância */}
+                {/* Tabela de Dependentes com status de isenção e data limite de idade */}
                 {client.dependents.length === 0 ? (
                   <div className="p-4 border border-slate-200 rounded-xl text-center text-xs text-slate-500 bg-slate-50">
                     Nenhum dependente cadastrado ainda.
@@ -1334,14 +1358,14 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         <tr>
                           <th className="px-3.5 py-2.5 font-semibold">Nome do Dependente</th>
                           <th className="px-3.5 py-2.5 font-semibold">Parentesco</th>
-                          <th className="px-3.5 py-2.5 font-semibold">CPF</th>
-                          <th className="px-3.5 py-2.5 font-semibold">Regra de Mensalidade</th>
+                          <th className="px-3.5 py-2.5 font-semibold">CPF & Idade</th>
+                          <th className="px-3.5 py-2.5 font-semibold">Condição & Limite 21 Anos</th>
                           <th className="px-3.5 py-2.5 font-semibold text-right">Ações</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {client.dependents.map((dep, idx) => {
-                          const isPlanExempt = !dep.isExempt && idx < (plan.includedDependentsCount || 0);
+                        {client.dependents.map((dep) => {
+                          const ageStatus = calculateDependentAgeStatus(dep.birthDate, dep.isPcd);
 
                           // Se estiver editando este dependente
                           if (editingDependentId === dep.id) {
@@ -1423,13 +1447,14 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                       <div className="flex items-center gap-2 pt-4">
                                         <input
                                           type="checkbox"
-                                          id={`edit-dep-exempt-${dep.id}`}
-                                          checked={editDepIsExempt}
-                                          onChange={(e) => setEditDepIsExempt(e.target.checked)}
-                                          className="w-4 h-4 text-emerald-600 rounded cursor-pointer"
+                                          id={`edit-dep-pcd-${dep.id}`}
+                                          checked={editDepIsPcd}
+                                          onChange={(e) => setEditDepIsPcd(e.target.checked)}
+                                          className="w-4 h-4 text-indigo-600 rounded cursor-pointer"
                                         />
-                                        <label htmlFor={`edit-dep-exempt-${dep.id}`} className="text-[11px] font-semibold text-slate-700 cursor-pointer">
-                                          Isentar mensalidade deste dependente (Cortesia / Acordo)
+                                        <label htmlFor={`edit-dep-pcd-${dep.id}`} className="text-[11px] font-semibold text-slate-700 cursor-pointer flex items-center gap-1.5">
+                                          <span className="font-bold text-indigo-800">Pessoa com Deficiência (PCD)</span>
+                                          <span className="text-slate-500 text-[10.5px]">(sem limite de 21 anos)</span>
                                         </label>
                                       </div>
                                     </div>
@@ -1447,40 +1472,67 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                               <td className="px-3.5 py-2.5 text-slate-600">
                                 {formatRelationshipBR(dep.relationship)}
                               </td>
-                              <td className="px-3.5 py-2.5 font-mono tabular-nums text-slate-600">
-                                {dep.cpf}
+                              <td className="px-3.5 py-2.5 text-slate-600">
+                                <div className="font-mono text-xs tabular-nums">{dep.cpf}</div>
+                                <div className="text-[10px] text-slate-400 mt-0.5">
+                                  {ageStatus.age !== null ? `${ageStatus.age} anos` : 'Idade não informada'}
+                                </div>
                               </td>
                               <td className="px-3.5 py-2.5">
-                                {dep.isExempt ? (
+                                {ageStatus.isPcd ? (
                                   <div>
-                                    <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-sm">
-                                      Isento (Manual/Cortesia)
+                                    <span className="text-[10px] font-bold text-indigo-800 bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-sm inline-flex items-center gap-1">
+                                      <span>PCD (Sem Limite de Idade)</span>
                                     </span>
-                                    {dep.exemptionReason && (
-                                      <div className="text-[10px] text-slate-400 mt-0.5">
-                                        {dep.exemptionReason}
-                                      </div>
-                                    )}
+                                    <div className="text-[10px] text-indigo-600 mt-0.5 font-medium">
+                                      Permanência vitalícia assegurada
+                                    </div>
                                   </div>
-                                ) : isPlanExempt ? (
+                                ) : ageStatus.status === 'expired' ? (
                                   <div>
-                                    <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-sm">
-                                      Isento (Incluso no Plano)
+                                    <span className="text-[10px] font-bold text-rose-800 bg-rose-100 border border-rose-200 px-2 py-0.5 rounded-sm inline-flex items-center gap-1">
+                                      <AlertCircle className="w-3 h-3 text-rose-600" />
+                                      <span>Limite 21 Anos Atingido</span>
                                     </span>
-                                    <div className="text-[10px] text-slate-400 mt-0.5">
-                                      Franquia do {plan.name}
+                                    <div className="text-[10px] text-rose-700 font-medium mt-0.5">
+                                      Expirou em {ageStatus.limitDate}
+                                    </div>
+                                  </div>
+                                ) : ageStatus.status === 'warning_90' ? (
+                                  <div>
+                                    <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-sm inline-flex items-center gap-1">
+                                      <Clock className="w-3 h-3 text-amber-600" />
+                                      <span>Restam {ageStatus.daysRemaining} dias</span>
+                                    </span>
+                                    <div className="text-[10px] text-amber-800 mt-0.5 font-semibold">
+                                      Limite: {ageStatus.limitDate}
                                     </div>
                                   </div>
                                 ) : (
                                   <div>
-                                    <span className="text-[10px] font-semibold text-slate-700 font-mono">
-                                      Cobrado (+ {formatCurrency(plan.pricePerDependent)}/mês)
+                                    <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-sm">
+                                      100% Isento (até 21 anos)
                                     </span>
+                                    <div className="text-[10px] text-slate-400 mt-0.5">
+                                      Limite: {ageStatus.limitDate} ({ageStatus.daysRemaining} dias)
+                                    </div>
                                   </div>
                                 )}
                               </td>
                               <td className="px-3.5 py-2.5 text-right">
-                                <div className="flex items-center justify-end gap-1.5">
+                                <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                                  {(ageStatus.status === 'expired' || ageStatus.status === 'warning_90') && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onPromoteDependent?.(dep, client)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-md shadow-xs transition-colors cursor-pointer"
+                                      title="Contratar plano individual reaproveitando os dados preenchidos"
+                                    >
+                                      <Sparkles className="w-3 h-3" />
+                                      <span>Plano Individual</span>
+                                    </button>
+                                  )}
+
                                   <button
                                     onClick={() => handleStartEditDependent(dep)}
                                     className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-md transition-colors cursor-pointer"
@@ -1488,18 +1540,6 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   >
                                     <Edit3 className="w-3 h-3" />
                                     <span>Editar</span>
-                                  </button>
-
-                                  <button
-                                    onClick={() => handleToggleDependentExemption(dep.id)}
-                                    className={`px-2 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
-                                      dep.isExempt
-                                        ? 'text-slate-600 bg-slate-100 hover:bg-slate-200'
-                                        : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200'
-                                    }`}
-                                    title={dep.isExempt ? 'Cobrar mensalidade deste dependente' : 'Isentar mensalidade deste dependente'}
-                                  >
-                                    {dep.isExempt ? 'Cobrar' : 'Isentar'}
                                   </button>
 
                                   <button
@@ -2144,72 +2184,8 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               })()}
               </div>
             </div>
-          ))}
-
-          {/* ABA 4: HISTÓRICO DE USO & ECONOMIA */}
-          {activeTab === 'usages' && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-gradient-to-r from-sky-500/10 via-emerald-500/10 to-transparent border border-sky-200 flex items-center justify-between">
-                <div>
-                  <div className="text-xs font-semibold text-slate-600">
-                    Economia Real Acumulada pela Família:
-                  </div>
-                  <div className="text-xl font-mono font-extrabold text-emerald-700 tabular-nums">
-                    {formatCurrency(totalSavings)}
-                  </div>
-                </div>
-                <div className="text-xs text-slate-500 text-right">
-                  {clientUsages.length} procedimento(s) realizados
-                </div>
-              </div>
-
-              {clientUsages.length === 0 ? (
-                <div className="p-4 border border-slate-200 rounded-xl text-center text-xs text-slate-500 bg-slate-50">
-                  Nenhum atendimento ou uso registrado para esta família até o momento.
-                </div>
-              ) : (
-                <div className="overflow-hidden border border-slate-200 rounded-xl">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                      <tr>
-                        <th className="px-3.5 py-2.5 font-semibold">Data</th>
-                        <th className="px-3.5 py-2.5 font-semibold">Beneficiário</th>
-                        <th className="px-3.5 py-2.5 font-semibold">Procedimento & Parceiro</th>
-                        <th className="px-3.5 py-2.5 font-semibold text-right">Particular</th>
-                        <th className="px-3.5 py-2.5 font-semibold text-right">Com Cartão</th>
-                        <th className="px-3.5 py-2.5 font-semibold text-right text-emerald-700">Economia</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {clientUsages.map((usage) => (
-                        <tr key={usage.id} className="hover:bg-slate-50/50">
-                          <td className="px-3.5 py-2.5 font-mono tabular-nums text-slate-600">
-                            {formatDateBR(usage.date)}
-                          </td>
-                          <td className="px-3.5 py-2.5 font-medium text-slate-900">
-                            {usage.patientName} <span className="text-slate-400 font-normal">({usage.patientRole})</span>
-                          </td>
-                          <td className="px-3.5 py-2.5">
-                            <div className="font-medium text-slate-800">{usage.serviceName}</div>
-                            <div className="text-slate-500 text-[11px]">{usage.partnerName}</div>
-                          </td>
-                          <td className="px-3.5 py-2.5 font-mono tabular-nums text-right text-slate-500 line-through">
-                            {formatCurrency(usage.standardPrice)}
-                          </td>
-                          <td className="px-3.5 py-2.5 font-mono tabular-nums text-right font-bold text-slate-900">
-                            {formatCurrency(usage.benefitPrice)}
-                          </td>
-                          <td className="px-3.5 py-2.5 font-mono tabular-nums text-right font-bold text-emerald-600">
-                            +{formatCurrency(usage.savings)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
+          )
+        )}
         </div>
 
         {/* Rodapé */}

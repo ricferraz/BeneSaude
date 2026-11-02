@@ -1,4 +1,5 @@
 import { getDb, getPool, ensureDatabaseTables } from './index';
+import { hashPassword, isHashedPassword } from '../utils/security';
 import {
   companySettingsTable,
   plansTable,
@@ -36,15 +37,17 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
   try {
     await ensureDatabaseTables();
 
-    // 0. Usuários e Permissões do Sistema (RBAC)
+    // 0. Usuários e Permissões do Sistema (RBAC) com senhas criptografadas (scrypt)
     const existingUsers = await db.select().from(usersTable);
     if (existingUsers.length === 0) {
       for (const u of INITIAL_USERS) {
+        const rawPassword = u.password || '123456';
+        const hashedPassword = await hashPassword(rawPassword);
         await db.insert(usersTable).values({
           id: u.id,
           name: u.name,
           username: u.username,
-          password: u.password || '123456',
+          password: hashedPassword,
           role: u.role,
           email: u.email || '',
           phone: u.phone || '',
@@ -52,6 +55,35 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
           avatarUrl: u.avatarUrl || '',
           permissions: u.permissions,
         });
+      }
+    } else {
+      // Migração automática transparente de senhas em texto puro já gravadas
+      for (const u of existingUsers) {
+        if (!isHashedPassword(u.password)) {
+          const hashedPassword = await hashPassword(u.password || '123456');
+          await db.update(usersTable).set({ password: hashedPassword }).where(eq(usersTable.id, u.id));
+        }
+      }
+
+      // Garante que o usuário programador/desenvolvedor exista
+      const hasDev = existingUsers.some((u) => u.username === 'dev');
+      if (!hasDev) {
+        const devUser = INITIAL_USERS.find((u) => u.username === 'dev');
+        if (devUser) {
+          const hashedPassword = await hashPassword(devUser.password || 'dev123');
+          await db.insert(usersTable).values({
+            id: devUser.id,
+            name: devUser.name,
+            username: devUser.username,
+            password: hashedPassword,
+            role: devUser.role,
+            email: devUser.email || '',
+            phone: devUser.phone || '',
+            active: true,
+            avatarUrl: devUser.avatarUrl || '',
+            permissions: devUser.permissions,
+          });
+        }
       }
     }
 
@@ -217,12 +249,17 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
           privatePrice: g.privatePrice,
           chargedAmount: g.chargedAmount,
           savings: g.savings,
+          items: g.items || [],
           invoiceId: g.invoiceId || '',
           paymentStatus: g.paymentStatus,
           paymentMethod: g.paymentMethod || 'pix',
           issuedAt: g.issuedAt,
           validUntil: g.validUntil,
           hasOverdueAlert: g.hasOverdueAlert || false,
+          authorizedByUserId: g.authorizedByUserId || null,
+          authorizedByUserName: g.authorizedByUserName || null,
+          authorizedAt: g.authorizedAt || null,
+          overrideJustification: g.overrideJustification || null,
           receivedByUserId: g.receivedByUserId || null,
           receivedByUserName: g.receivedByUserName || null,
           paidAt: g.paidAt || null,

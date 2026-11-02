@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Plan, Partner, Client, CompanySettings, User } from '../types';
+import { Plan, Partner, Client, CompanySettings, User, Invoice, MedicalGuide, BenefitUsage } from '../types';
 import { PlansView } from './PlansView';
 import { PartnersView } from './PartnersView';
 import { CompanySettingsView } from './CompanySettingsView';
 import { UsersManagementView } from './UsersManagementView';
-import { Layers, Building2, Settings, Users } from 'lucide-react';
+import { DatabaseSettingsView } from './DatabaseSettingsView';
+import { Layers, Building2, Settings, Users, ShieldAlert, Database } from 'lucide-react';
 import { DatabaseStatus } from '../services/api';
 
 interface CadastrosViewProps {
@@ -26,6 +27,9 @@ interface CadastrosViewProps {
   onDeletePartner: (partnerId: string) => void;
   dbStatus?: DatabaseStatus | null;
   onRefreshDbStatus?: () => void;
+  invoices?: Invoice[];
+  guides?: MedicalGuide[];
+  usages?: BenefitUsage[];
 }
 
 export const CadastrosView: React.FC<CadastrosViewProps> = ({
@@ -47,8 +51,42 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
   onDeletePartner,
   dbStatus,
   onRefreshDbStatus,
+  invoices,
+  guides,
+  usages,
 }) => {
-  const [activeTab, setActiveTab] = useState<'settings' | 'plans' | 'partners' | 'users'>('settings');
+  const isDeveloper = currentUser?.role === 'developer';
+  const canSettings = Boolean(isDeveloper || currentUser?.permissions?.systemSettings);
+  const canUsers = Boolean(isDeveloper || currentUser?.permissions?.usersManage);
+  const canPlans = Boolean(isDeveloper || currentUser?.permissions?.plansManage);
+  const canPartners = Boolean(isDeveloper || currentUser?.permissions?.partnersManage);
+
+  const getInitialTab = (): 'settings' | 'plans' | 'partners' | 'users' | 'database' => {
+    if (canSettings) return 'settings';
+    if (canUsers) return 'users';
+    if (canPlans) return 'plans';
+    if (canPartners) return 'partners';
+    if (isDeveloper) return 'database';
+    return 'settings';
+  };
+
+  const [activeTab, setActiveTab] = useState<'settings' | 'plans' | 'partners' | 'users' | 'database'>(getInitialTab);
+
+  const hasAnyPermission = canSettings || canUsers || canPlans || canPartners || isDeveloper;
+
+  if (!hasAnyPermission) {
+    return (
+      <div className="my-12 max-w-md mx-auto rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-xs">
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+          <ShieldAlert className="h-6 w-6" />
+        </div>
+        <h3 className="mb-1 text-base font-bold text-slate-900">Acesso Restrito ao Sistema</h3>
+        <p className="text-xs leading-relaxed text-slate-500">
+          Seu perfil não possui permissões administrativas para visualizar ou editar nenhum módulo do sistema.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -64,70 +102,93 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
           </p>
         </div>
 
-        {/* Segmented Control das Sub-Abas do Sistema */}
+        {/* Segmented Control das Sub-Abas do Sistema filtradas por Permissão */}
         <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl flex-wrap">
-          <button
-            onClick={() => setActiveTab('settings')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-              activeTab === 'settings'
-                ? 'bg-white text-sky-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Settings className="w-3.5 h-3.5" />
-            <span>Configurações</span>
-          </button>
+          {canSettings && (
+            <button
+              onClick={() => setActiveTab('settings')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                activeTab === 'settings'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Configurações</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab('users')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-              activeTab === 'users'
-                ? 'bg-white text-sky-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>Usuários & Acessos ({users.length})</span>
-          </button>
+          {canUsers && (
+            <button
+              onClick={() => setActiveTab('users')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                activeTab === 'users'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Usuários & Acessos ({users.length})</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab('plans')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-              activeTab === 'plans'
-                ? 'bg-white text-sky-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Planos ({plans.length})</span>
-          </button>
+          {canPlans && (
+            <button
+              onClick={() => setActiveTab('plans')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                activeTab === 'plans'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Planos ({plans.length})</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab('partners')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-              activeTab === 'partners'
-                ? 'bg-white text-sky-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Building2 className="w-3.5 h-3.5" />
-            <span>Parceiros Credenciados ({partners.length})</span>
-          </button>
+          {canPartners && (
+            <button
+              onClick={() => setActiveTab('partners')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                activeTab === 'partners'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>Parceiros Credenciados ({partners.length})</span>
+            </button>
+          )}
+
+          {isDeveloper && (
+            <button
+              onClick={() => setActiveTab('database')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                activeTab === 'database'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-emerald-700 hover:text-emerald-950 hover:bg-emerald-50'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Banco de Dados</span>
+              <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 bg-emerald-900/20 rounded text-emerald-800">
+                Dev
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Renderização do Conteúdo Selecionado */}
-      {activeTab === 'settings' && (
+      {/* Renderização do Conteúdo Selecionado com Proteção Individual */}
+      {activeTab === 'settings' && canSettings && (
         <CompanySettingsView
           settings={settings}
           onSaveSettings={onSaveSettings}
           onResetDefaults={onResetSettings}
-          dbStatus={dbStatus}
-          onRefreshDbStatus={onRefreshDbStatus}
         />
       )}
 
-      {activeTab === 'users' && (
+      {activeTab === 'users' && canUsers && (
         <UsersManagementView
           users={users}
           currentUser={currentUser}
@@ -136,7 +197,7 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
         />
       )}
 
-      {activeTab === 'plans' && (
+      {activeTab === 'plans' && canPlans && (
         <PlansView
           plans={plans}
           clients={clients}
@@ -146,12 +207,30 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
         />
       )}
 
-      {activeTab === 'partners' && (
+      {activeTab === 'partners' && canPartners && (
         <PartnersView
           partners={partners}
           onOpenNewPartner={onOpenNewPartner}
           onEditPartner={onEditPartner}
           onDeletePartner={onDeletePartner}
+        />
+      )}
+
+      {activeTab === 'database' && isDeveloper && (
+        <DatabaseSettingsView
+          dbStatus={dbStatus}
+          onRefreshDbStatus={onRefreshDbStatus}
+          showToast={showToast}
+          fallbackData={{
+            settings,
+            plans,
+            partners,
+            clients,
+            invoices: invoices || [],
+            guides: guides || [],
+            users,
+            usages: usages || [],
+          }}
         />
       )}
     </div>

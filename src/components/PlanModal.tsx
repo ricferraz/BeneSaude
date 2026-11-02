@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Plan } from '../types';
 import { formatCurrency } from '../utils/formatters';
-import { X, Layers, Users, Check, Gift } from 'lucide-react';
+import { X, Layers, Users, Check, ShieldCheck } from 'lucide-react';
 
 interface PlanModalProps {
   plan?: Plan | null;
@@ -19,8 +19,6 @@ export const PlanModal: React.FC<PlanModalProps> = ({
   const [name, setName] = useState(plan?.name || '');
   const [description, setDescription] = useState(plan?.description || '');
   const [basePrice, setBasePrice] = useState<number>(plan?.basePrice || 49.90);
-  const [pricePerDependent, setPricePerDependent] = useState<number>(plan?.pricePerDependent || 19.90);
-  const [includedDependentsCount, setIncludedDependentsCount] = useState<number>(plan?.includedDependentsCount ?? 0);
   const [popular, setPopular] = useState<boolean>(plan?.popular || false);
   const [active, setActive] = useState<boolean>(plan ? plan.active !== false : true);
 
@@ -33,8 +31,8 @@ export const PlanModal: React.FC<PlanModalProps> = ({
       name,
       description,
       basePrice,
-      pricePerDependent,
-      includedDependentsCount,
+      pricePerDependent: 0,
+      includedDependentsCount: 999,
       popular,
       active,
     };
@@ -56,7 +54,7 @@ export const PlanModal: React.FC<PlanModalProps> = ({
                 {isEditing ? 'Editar Plano de Benefícios' : 'Criar Novo Plano'}
               </h3>
               <p className="text-xs text-slate-500">
-                Configure valores, dependentes inclusos/isentos e características comerciais.
+                Configure o valor da mensalidade e características comerciais do plano.
               </p>
             </div>
           </div>
@@ -96,60 +94,26 @@ export const PlanModal: React.FC<PlanModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Valor Base do Titular (R$/mês) *
-              </label>
-              <input
-                type="number"
-                min={0}
-                step={0.10}
-                required
-                value={basePrice}
-                onChange={(e) => setBasePrice(Number(e.target.value))}
-                className="w-full px-3 py-2 font-mono font-bold text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Valor por Dependente Adicional (R$/mês) *
-              </label>
-              <input
-                type="number"
-                min={0}
-                step={0.10}
-                required
-                value={pricePerDependent}
-                onChange={(e) => setPricePerDependent(Number(e.target.value))}
-                className="w-full px-3 py-2 font-mono font-bold text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
-            </div>
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Valor da Mensalidade do Titular (R$/mês) *
+            </label>
+            <input
+              type="number"
+              min={0}
+              step={0.10}
+              required
+              value={basePrice}
+              onChange={(e) => setBasePrice(Number(e.target.value))}
+              className="w-full px-3 py-2 font-mono font-bold text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 text-sm"
+            />
           </div>
 
-          {/* Destaque de Regra de Isenção de Dependentes */}
-          <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
-            <div className="flex items-center gap-2">
-              <Gift className="w-4 h-4 text-amber-600 shrink-0" />
-              <label className="font-bold text-amber-950">
-                Dependentes Inclusos / Isentos Sem Custo Extra:
-              </label>
-            </div>
-            <div className="flex items-center gap-3">
-              <input
-                type="number"
-                min={0}
-                max={10}
-                value={includedDependentsCount}
-                onChange={(e) => setIncludedDependentsCount(Number(e.target.value))}
-                className="w-20 px-3 py-1.5 font-mono font-bold text-center border border-amber-300 bg-white rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
-              <span className="text-slate-600 text-[11px]">
-                {includedDependentsCount === 0
-                  ? 'Nenhum dependente isento (todos pagam o valor adicional).'
-                  : `Os primeiros ${includedDependentsCount} dependente(s) cadastrados são 100% ISENTOS de mensalidade extra!`}
-              </span>
+          {/* Destaque de Regra Universal de Isenção de Dependentes */}
+          <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200 text-emerald-900 flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <div className="text-[11px] leading-relaxed">
+              <span className="font-bold">Dependentes 100% Isentos:</span> Todos os dependentes cadastrados são 100% isentos de taxa ou cobrança de mensalidade adicional até completarem 21 anos de idade (ou sem limite de idade no caso de pessoas PCD).
             </div>
           </div>
 

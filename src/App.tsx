@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from "react";
 import {
   Client,
   Invoice,
@@ -9,7 +9,8 @@ import {
   CompanySettings,
   User,
   MedicalGuide,
-} from './types';
+  Dependent,
+} from "./types";
 import {
   INITIAL_PLANS,
   INITIAL_PARTNERS,
@@ -21,38 +22,48 @@ import {
   resetStoredData,
   getStoredCurrentUser,
   setStoredCurrentUser,
-} from './data/mockData';
+} from "./data/mockData";
 import {
   generatePixCode,
   calculateDependentsBilling,
   generateBoletoCode,
   getClientCode,
   getCurrentDateTimeBR,
-} from './utils/formatters';
+} from "./utils/formatters";
 
-import { TopBar } from './components/TopBar';
-import { DashboardView } from './components/DashboardView';
-import { ClientsListView } from './components/ClientsListView';
-import { BillingView } from './components/BillingView';
-import { CardsGalleryView } from './components/CardsGalleryView';
-import { UsageHistoryView } from './components/UsageHistoryView';
-import { CadastrosView } from './components/CadastrosView';
-import { MedicalGuideView } from './components/MedicalGuideView';
+import { TopBar } from "./components/TopBar";
+import { DashboardView } from "./components/DashboardView";
+import { ClientsListView } from "./components/ClientsListView";
+import { BillingView } from "./components/BillingView";
+import { CardsGalleryView } from "./components/CardsGalleryView";
+import { CadastrosView } from "./components/CadastrosView";
+import { MedicalGuideView } from "./components/MedicalGuideView";
 
-import { NewClientModal } from './components/NewClientModal';
-import { NewUsageModal } from './components/NewUsageModal';
-import { ClientDetailModal } from './components/ClientDetailModal';
-import { DigitalCardModal } from './components/DigitalCardModal';
-import { PixBillingModal } from './components/PixBillingModal';
-import { BoletoPrintModal } from './components/BoletoPrintModal';
-import { PartnerModal } from './components/PartnerModal';
-import { PlanModal } from './components/PlanModal';
-import { LoginModal } from './components/LoginModal';
+import { NewClientModal } from "./components/NewClientModal";
+import { ClientDetailModal } from "./components/ClientDetailModal";
+import { DigitalCardModal } from "./components/DigitalCardModal";
+import { PixBillingModal } from "./components/PixBillingModal";
+import { BoletoPrintModal } from "./components/BoletoPrintModal";
+import { PartnerModal } from "./components/PartnerModal";
+import { PlanModal } from "./components/PlanModal";
+import { LoginView } from "./components/LoginView";
+import { ReportsView, ReportModelType } from "./components/ReportsView";
 
 import {
-  LayoutDashboard, Users, CreditCard, Receipt, Activity,
-  RefreshCw, CheckCircle2, ShieldCheck, FolderCog, Stethoscope
-} from 'lucide-react';
+  LayoutDashboard,
+  Users,
+  CreditCard,
+  Receipt,
+  Activity,
+  RefreshCw,
+  CheckCircle2,
+  ShieldCheck,
+  FolderCog,
+  Stethoscope,
+  ShieldAlert,
+  Database,
+  FileBarChart2,
+} from "lucide-react";
 import {
   loadInitialData,
   fetchDatabaseStatus,
@@ -64,8 +75,11 @@ import {
   saveSettingsApi,
   savePartnerApi,
   deletePartnerApi,
+  savePlanApi,
+  deletePlanApi,
+  setAuthToken,
   DatabaseStatus,
-} from './services/api';
+} from "./services/api";
 
 export default function App() {
   // Estado principal carregado do storage com persistência
@@ -85,28 +99,54 @@ export default function App() {
 
   // Configurações do sistema e dados da empresa
   const [settings, setSettings] = useState<CompanySettings>(
-    () => data.settings || DEFAULT_COMPANY_SETTINGS
+    () => data.settings || DEFAULT_COMPANY_SETTINGS,
   );
 
   // Status da conexão com o banco de dados PostgreSQL
   const [dbStatus, setDbStatus] = useState<DatabaseStatus | null>(null);
 
-  // Sessão do Usuário Logado (RBAC)
+  // Sessão do Usuário Logado (RBAC) - inicia em null se não houver operador autenticado
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    return getStoredCurrentUser() || INITIAL_USERS[0];
+    return getStoredCurrentUser();
   });
   const [isSwitchUserModalOpen, setIsSwitchUserModalOpen] = useState(false);
 
   // Navegação
-  const [currentTab, setCurrentTab] = useState<string>('dashboard');
+  const [currentTab, setCurrentTab] = useState<string>("dashboard");
 
   // Modais de Clientes e Faturamento
   const [isNewClientModalOpen, setIsNewClientModalOpen] = useState(false);
-  const [isNewUsageModalOpen, setIsNewUsageModalOpen] = useState(false);
-  const [selectedClientForDetail, setSelectedClientForDetail] = useState<Client | null>(null);
-  const [selectedClientForCard, setSelectedClientForCard] = useState<Client | null>(null);
-  const [selectedInvoiceForPix, setSelectedInvoiceForPix] = useState<Invoice | null>(null);
-  const [selectedInvoicesForBoletoPrint, setSelectedInvoicesForBoletoPrint] = useState<Invoice[] | null>(null);
+  const [initialClientForNewModal, setInitialClientForNewModal] =
+    useState<Partial<Client> | null>(null);
+  const [reportsInitialModel, setReportsInitialModel] =
+    useState<ReportModelType>('clients');
+  const [selectedClientForDetail, setSelectedClientForDetail] =
+    useState<Client | null>(null);
+  const [selectedClientForCard, setSelectedClientForCard] =
+    useState<Client | null>(null);
+  const [selectedInvoiceForPix, setSelectedInvoiceForPix] =
+    useState<Invoice | null>(null);
+  const [selectedInvoicesForBoletoPrint, setSelectedInvoicesForBoletoPrint] =
+    useState<Invoice[] | null>(null);
+
+  // Atalho do operador: mover dependente com limite/expirado para plano individual
+  const handlePromoteDependent = (dependent: Dependent, titularClient: Client) => {
+    const initialData: Partial<Client> = {
+      clientType: titularClient.clientType || 'conveniado',
+      name: dependent.name,
+      cpf: dependent.cpf && dependent.cpf !== 'Não informado' ? dependent.cpf : '',
+      birthDate: dependent.birthDate,
+      phone: titularClient.phone,
+      email: titularClient.email,
+      address: titularClient.address ? { ...titularClient.address } : undefined,
+      planId: titularClient.planId,
+      dueDay: titularClient.dueDay || 10,
+    };
+    setInitialClientForNewModal(initialData);
+    setSelectedClientForDetail(null);
+    setIsNewClientModalOpen(true);
+    showToast(`Iniciando contratação de plano individual para ${dependent.name}.`);
+  };
 
   // Modais de Parceiros e Planos
   const [isPartnerModalOpen, setIsPartnerModalOpen] = useState(false);
@@ -141,8 +181,14 @@ export default function App() {
               plans: initData.plans,
               partners: initData.partners,
               settings: initData.settings,
-              users: initData.users && initData.users.length > 0 ? initData.users : INITIAL_USERS,
-              guides: initData.guides && initData.guides.length > 0 ? initData.guides : INITIAL_GUIDES,
+              users:
+                initData.users && initData.users.length > 0
+                  ? initData.users
+                  : INITIAL_USERS,
+              guides:
+                initData.guides && initData.guides.length > 0
+                  ? initData.guides
+                  : INITIAL_GUIDES,
             });
             if (initData.settings) {
               setSettings(initData.settings);
@@ -150,7 +196,7 @@ export default function App() {
           }
         }
       } catch (err) {
-        console.warn('Erro na carga remota:', err);
+        console.warn("Erro na carga remota:", err);
       }
     })();
     return () => {
@@ -165,16 +211,60 @@ export default function App() {
 
   // Persistir no storage local para redundância offline
   useEffect(() => {
-    persistAllData(clients, invoices, usages, plans, partners, settings, users, guides);
+    persistAllData(
+      clients,
+      invoices,
+      usages,
+      plans,
+      partners,
+      settings,
+      users,
+      guides,
+    );
   }, [clients, invoices, usages, plans, partners, settings, users, guides]);
 
   // Contagem de inadimplência
-  const overdueInvoicesCount = invoices.filter((i: Invoice) => i.status === 'overdue').length;
+  const overdueInvoicesCount = invoices.filter(
+    (i: Invoice) => i.status === "overdue",
+  ).length;
+
+  // Permissão de acesso ao menu Sistema (Configurações, Usuários, Planos, Parceiros, Banco de Dados)
+  // O dropdown 'Perfil base' serve apenas de rótulo; as permissões refletem 100% as opções granulares
+  const isDeveloper = currentUser?.role === "developer";
+  const canAccessSystem = Boolean(
+    isDeveloper ||
+      currentUser?.permissions?.systemSettings ||
+      currentUser?.permissions?.usersManage ||
+      currentUser?.permissions?.plansManage ||
+      currentUser?.permissions?.partnersManage,
+  );
+
+  // Permissão de acesso ao menu Relatórios Gerenciais
+  const canAccessReports = Boolean(
+    isDeveloper || currentUser?.permissions?.reportsView,
+  );
+
+  // Redireciona automaticamente para o dashboard caso o operador ativo não tenha permissão de Sistema
+  useEffect(() => {
+    if (currentUser && !canAccessSystem && currentTab === "cadastros") {
+      setCurrentTab("dashboard");
+    }
+  }, [currentUser, canAccessSystem, currentTab]);
+
+  // Redireciona automaticamente caso não tenha permissão de Relatórios
+  useEffect(() => {
+    if (currentUser && !canAccessReports && currentTab === "reports") {
+      setCurrentTab("dashboard");
+    }
+  }, [currentUser, canAccessReports, currentTab]);
 
   // Login & Troca de Operador
-  const handleLoginSuccess = (user: User) => {
+  const handleLoginSuccess = (user: User, rememberMe: boolean = true) => {
     setCurrentUser(user);
-    setStoredCurrentUser(user);
+    setStoredCurrentUser(user, rememberMe);
+    if (user.token) {
+      setAuthToken(user.token, rememberMe);
+    }
     setIsSwitchUserModalOpen(false);
     showToast(`Bem-vindo(a), ${user.name}! Sessão iniciada como ${user.role}.`);
   };
@@ -182,7 +272,8 @@ export default function App() {
   const handleLogout = () => {
     setCurrentUser(null);
     setStoredCurrentUser(null);
-    showToast('Sessão encerrada com sucesso.');
+    setAuthToken(null);
+    showToast("Sessão encerrada com sucesso.");
   };
 
   // Atualização da lista de guias
@@ -218,9 +309,12 @@ export default function App() {
     let clientCode = newClient.clientCode;
     if (!clientCode || !clientCode.trim()) {
       const existingCodes = clients
-        .map((c: Client) => parseInt(c.clientCode || '0', 10))
+        .map((c: Client) => parseInt(c.clientCode || "0", 10))
         .filter((n: number) => !isNaN(n) && n >= 1000);
-      const nextCodeNum = existingCodes.length > 0 ? Math.max(...existingCodes) + 1 : 1000 + clients.length + 1;
+      const nextCodeNum =
+        existingCodes.length > 0
+          ? Math.max(...existingCodes) + 1
+          : 1000 + clients.length + 1;
       clientCode = String(nextCodeNum);
     }
 
@@ -228,20 +322,22 @@ export default function App() {
       ...newClient,
       clientCode,
       cardNumber:
-        newClient.clientType === 'particular'
+        newClient.clientType === "particular"
           ? `PART-${clientCode}`
           : newClient.cardNumber,
     };
 
     // Clientes particulares não geram boletos ou faturas de mensalidade
-    if (finalizedClient.clientType === 'particular') {
+    if (finalizedClient.clientType === "particular") {
       setData((prev) => ({
         ...prev,
         clients: [finalizedClient, ...prev.clients],
       }));
 
       saveClientApi(finalizedClient, true);
-      showToast(`Cliente Particular ${finalizedClient.name} cadastrado com sucesso! Sem geração de mensalidades.`);
+      showToast(
+        `Cliente Particular ${finalizedClient.name} cadastrado com sucesso! Sem geração de mensalidades.`,
+      );
       setIsNewClientModalOpen(false);
       return;
     }
@@ -255,16 +351,22 @@ export default function App() {
       clientName: finalizedClient.name,
       clientCpf: finalizedClient.cpf,
       clientPhone: finalizedClient.phone,
-      referenceMonth: 'Adesão',
-      dueDate: new Date().toISOString().split('T')[0],
+      referenceMonth: "Adesão",
+      dueDate: new Date().toISOString().split("T")[0],
       baseAmount: plan.basePrice,
       dependentsCount: billing.totalCount,
       chargeableDependentsCount: billing.chargeableCount,
       exemptDependentsCount: billing.exemptCount,
       dependentsAmount: billing.totalDependentsAmount,
       totalAmount,
-      status: 'pending',
-      pixCode: generatePixCode(initialInvoiceId, totalAmount, clientCode, settings, boletoCode),
+      status: "pending",
+      pixCode: generatePixCode(
+        initialInvoiceId,
+        totalAmount,
+        clientCode,
+        settings,
+        boletoCode,
+      ),
     };
 
     setData((prev) => ({
@@ -276,14 +378,18 @@ export default function App() {
     saveClientApi(finalizedClient, true);
     saveInvoiceApi(initialInvoice, true);
 
-    showToast(`Cliente Conveniado ${finalizedClient.name} cadastrado com sucesso!`);
+    showToast(
+      `Cliente Conveniado ${finalizedClient.name} cadastrado com sucesso!`,
+    );
     setIsNewClientModalOpen(false);
   };
 
   const handleUpdateClient = (updatedClient: Client) => {
     setData((prev) => ({
       ...prev,
-      clients: prev.clients.map((c: Client) => (c.id === updatedClient.id ? updatedClient : c)),
+      clients: prev.clients.map((c: Client) =>
+        c.id === updatedClient.id ? updatedClient : c,
+      ),
     }));
     saveClientApi(updatedClient, false);
     showToast(`Dados de ${updatedClient.name} atualizados com sucesso.`);
@@ -298,31 +404,28 @@ export default function App() {
       usages: prev.usages.filter((u: BenefitUsage) => u.clientId !== clientId),
     }));
     deleteClientApi(clientId);
-    showToast('Cliente e histórico removidos com sucesso.');
+    showToast("Cliente e histórico removidos com sucesso.");
     setSelectedClientForDetail(null);
   };
 
-  const handleSaveUsage = (newUsage: BenefitUsage) => {
-    setData((prev) => ({
-      ...prev,
-      usages: [newUsage, ...prev.usages],
-    }));
-    showToast(`Benefício registrado! Economia de R$ ${newUsage.savings.toFixed(2)}.`);
-    setIsNewUsageModalOpen(false);
-  };
-
-  // Liquidação de fatura com registro obrigatório de data/hora GMT-3 e operador
-  const handleSettleInvoice = (invoiceId: string, method: PaymentMethod) => {
-    const paidAt = getCurrentDateTimeBR();
-    const operatorId = currentUser?.id || 'usr_operador';
-    const operatorName = currentUser?.name || 'Operador BeneSaúde';
+  // Liquidação de fatura com registro auditado de data/hora e operador
+  const handleSettleInvoice = (
+    invoiceId: string,
+    method: PaymentMethod,
+    customPaidAt?: string,
+    customOperatorId?: string,
+    customOperatorName?: string,
+  ) => {
+    const paidAt = customPaidAt || getCurrentDateTimeBR();
+    const operatorId = customOperatorId || currentUser?.id || "usr_operador";
+    const operatorName = customOperatorName || currentUser?.name || "Operador BeneSaúde";
 
     const targetInvoice = invoices.find((i: Invoice) => i.id === invoiceId);
     const updatedInvoices = invoices.map((inv: Invoice) => {
       if (inv.id === invoiceId) {
         return {
           ...inv,
-          status: 'paid' as const,
+          status: "paid" as const,
           paymentMethod: method,
           paidAt,
           receivedByUserId: operatorId,
@@ -333,14 +436,17 @@ export default function App() {
     });
 
     const clientStillHasOverdue = updatedInvoices.some(
-      (inv: Invoice) => inv.clientId === targetInvoice?.clientId && inv.status === 'overdue'
+      (inv: Invoice) =>
+        inv.clientId === targetInvoice?.clientId && inv.status === "overdue",
     );
 
     const updatedClients = clients.map((c: Client) => {
       if (c.id === targetInvoice?.clientId) {
         return {
           ...c,
-          status: clientStillHasOverdue ? ('overdue' as const) : ('active' as const),
+          status: clientStillHasOverdue
+            ? ("overdue" as const)
+            : ("active" as const),
         };
       }
       return c;
@@ -362,11 +468,14 @@ export default function App() {
     showToast(
       !clientStillHasOverdue
         ? `Pagamento confirmado por ${operatorName}! Cartão desbloqueado.`
-        : `Pagamento registrado por ${operatorName}.`
+        : `Pagamento registrado por ${operatorName}.`,
     );
   };
 
-  const handleBatchGenerateInvoices = (newInvoices: Invoice[], andPrint: boolean = true) => {
+  const handleBatchGenerateInvoices = (
+    newInvoices: Invoice[],
+    andPrint: boolean = true,
+  ) => {
     const existingMap = new Map<string, Invoice>();
     invoices.forEach((inv) => {
       existingMap.set(`${inv.clientId}_${inv.referenceMonth}`, inv);
@@ -402,7 +511,7 @@ export default function App() {
     showToast(
       newlyCreated.length > 0
         ? `${newlyCreated.length} boleto(s) gerado(s) e registrado(s) no sistema!`
-        : `${fullTargetList.length} boleto(s) selecionado(s) para impressão!`
+        : `${fullTargetList.length} boleto(s) selecionado(s) para impressão!`,
     );
   };
 
@@ -413,7 +522,7 @@ export default function App() {
 
     if (exists) {
       updatedPartners = partners.map((p: Partner) =>
-        p.id === partnerToSave.id ? partnerToSave : p
+        p.id === partnerToSave.id ? partnerToSave : p,
       );
       showToast(`Parceiro ${partnerToSave.name} atualizado com sucesso!`);
     } else {
@@ -435,7 +544,7 @@ export default function App() {
       partners: updatedPartners,
     }));
     deletePartnerApi(partnerId);
-    showToast('Parceiro credenciado removido.');
+    showToast("Parceiro credenciado removido.");
   };
 
   // Gestão de Planos
@@ -445,18 +554,31 @@ export default function App() {
 
     if (exists) {
       updatedPlans = plans.map((p: Plan) =>
-        p.id === planToSave.id ? planToSave : p
+        p.id === planToSave.id ? planToSave : p,
       );
       showToast(`Plano ${planToSave.name} atualizado com sucesso!`);
     } else {
       updatedPlans = [...plans, planToSave];
-      showToast(`Novo plano ${planToSave.name} criado e disponível para vendas!`);
+      showToast(
+        `Novo plano ${planToSave.name} criado e disponível para vendas!`,
+      );
     }
 
     setData((prev) => ({
       ...prev,
       plans: updatedPlans,
     }));
+    persistAllData(
+      clients,
+      invoices,
+      usages,
+      updatedPlans,
+      partners,
+      settings,
+      users,
+      guides,
+    );
+    savePlanApi(planToSave, !exists);
   };
 
   const handleDeletePlan = (planId: string) => {
@@ -465,20 +587,38 @@ export default function App() {
       ...prev,
       plans: updatedPlans,
     }));
-    showToast('Plano excluído com sucesso.');
+    persistAllData(
+      clients,
+      invoices,
+      usages,
+      updatedPlans,
+      partners,
+      settings,
+      users,
+      guides,
+    );
+    deletePlanApi(planId);
+    showToast("Plano excluído com sucesso.");
   };
 
   // Gestão das Configurações do Sistema e Empresa
   const handleSaveSettings = (updatedSettings: CompanySettings) => {
     const updatedInvoices = invoices.map((inv: Invoice) => {
-      if (inv.status === 'paid') return inv;
+      if (inv.status === "paid") return inv;
       const client = clients.find((c: Client) => c.id === inv.clientId);
       const clientCode = client?.clientCode || getClientCode(inv.clientId);
-      const boletoCode = inv.boletoCode || generateBoletoCode(clientCode, inv.id);
+      const boletoCode =
+        inv.boletoCode || generateBoletoCode(clientCode, inv.id);
       return {
         ...inv,
         boletoCode,
-        pixCode: generatePixCode(inv.id, inv.totalAmount, clientCode, updatedSettings, boletoCode),
+        pixCode: generatePixCode(
+          inv.id,
+          inv.totalAmount,
+          clientCode,
+          updatedSettings,
+          boletoCode,
+        ),
       };
     });
 
@@ -489,37 +629,50 @@ export default function App() {
       invoices: updatedInvoices,
     }));
     saveSettingsApi(updatedSettings);
-    persistAllData(clients, updatedInvoices, usages, plans, partners, updatedSettings, users, guides);
-    showToast('Configurações da empresa e chaves Pix salvas com sucesso!');
+    persistAllData(
+      clients,
+      updatedInvoices,
+      usages,
+      plans,
+      partners,
+      updatedSettings,
+      users,
+      guides,
+    );
+    showToast("Configurações da empresa e chaves Pix salvas com sucesso!");
   };
 
   const handleResetSettings = () => {
-    if (window.confirm('Deseja restaurar as configurações padrão da empresa e do sistema?')) {
+    if (
+      window.confirm(
+        "Deseja restaurar as configurações padrão da empresa e do sistema?",
+      )
+    ) {
       setSettings(DEFAULT_COMPANY_SETTINGS);
       setData((prev) => ({
         ...prev,
         settings: DEFAULT_COMPANY_SETTINGS,
       }));
       saveSettingsApi(DEFAULT_COMPANY_SETTINGS);
-      showToast('Configurações padrão restauradas.');
+      showToast("Configurações padrão restauradas.");
     }
   };
 
   const handleResetData = () => {
-    if (window.confirm('Atenção: Isso irá restaurar a base de demonstração inicial no navegador. Continuar?')) {
+    if (
+      window.confirm(
+        "Atenção: Isso irá restaurar a base de demonstração inicial no navegador. Continuar?",
+      )
+    ) {
       resetStoredData();
       window.location.reload();
     }
   };
 
-  // Se o operador não estiver logado, exibe tela de login inicial
+  // Se o operador não estiver logado, exibe tela inicial de login
   if (!currentUser) {
     return (
-      <LoginModal
-        systemName={settings.systemName}
-        logoUrl={settings.logoUrl}
-        onLoginSuccess={handleLoginSuccess}
-      />
+      <LoginView settings={settings} onLoginSuccess={handleLoginSuccess} />
     );
   }
 
@@ -537,7 +690,10 @@ export default function App() {
       <TopBar
         currentTab={currentTab}
         onSelectTab={setCurrentTab}
-        onOpenNewClient={() => setIsNewClientModalOpen(true)}
+        onOpenNewClient={() => {
+          setInitialClientForNewModal(null);
+          setIsNewClientModalOpen(true);
+        }}
         overdueCount={overdueInvoicesCount}
         guidesCount={guides.length}
         settings={settings}
@@ -550,94 +706,123 @@ export default function App() {
       {/* Sub-header móvel para navegação limpa em telas menores */}
       <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto px-4 py-2.5 bg-white border-b border-slate-200">
         <button
-          onClick={() => setCurrentTab('dashboard')}
+          onClick={() => setCurrentTab("dashboard")}
           className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-            currentTab === 'dashboard' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-600'
+            currentTab === "dashboard"
+              ? "bg-sky-600 text-white font-semibold"
+              : "text-slate-600"
           }`}
         >
           Painel
         </button>
         <button
-          onClick={() => setCurrentTab('clients')}
+          onClick={() => setCurrentTab("clients")}
           className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-            currentTab === 'clients' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-600'
+            currentTab === "clients"
+              ? "bg-sky-600 text-white font-semibold"
+              : "text-slate-600"
           }`}
         >
           Clientes & Família
         </button>
         <button
-          onClick={() => setCurrentTab('guides')}
+          onClick={() => setCurrentTab("guides")}
           className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer flex items-center gap-1 ${
-            currentTab === 'guides' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-600'
+            currentTab === "guides"
+              ? "bg-sky-600 text-white font-semibold"
+              : "text-slate-600"
           }`}
         >
           <Stethoscope className="w-3.5 h-3.5" />
           <span>Guias de Atendimento</span>
         </button>
         <button
-          onClick={() => setCurrentTab('billing')}
+          onClick={() => setCurrentTab("billing")}
           className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-            currentTab === 'billing' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-600'
+            currentTab === "billing"
+              ? "bg-sky-600 text-white font-semibold"
+              : "text-slate-600"
           }`}
         >
-          Cobranças {overdueInvoicesCount > 0 && `(${overdueInvoicesCount})`}
+          Cobranças
         </button>
         <button
-          onClick={() => setCurrentTab('cards')}
+          onClick={() => setCurrentTab("cards")}
           className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-            currentTab === 'cards' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-600'
+            currentTab === "cards"
+              ? "bg-sky-600 text-white font-semibold"
+              : "text-slate-600"
           }`}
         >
           Carteirinhas
         </button>
-        <button
-          onClick={() => setCurrentTab('cadastros')}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-            currentTab === 'cadastros' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-600'
-          }`}
-        >
-          Sistema
-        </button>
-        <button
-          onClick={() => setCurrentTab('usages')}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-            currentTab === 'usages' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-600'
-          }`}
-        >
-          Extrato de Uso
-        </button>
+        {canAccessReports && (
+          <button
+            onClick={() => setCurrentTab("reports")}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+              currentTab === "reports"
+                ? "bg-sky-600 text-white font-semibold"
+                : "text-slate-600"
+            }`}
+          >
+            <FileBarChart2 className="w-3.5 h-3.5" />
+            <span>Relatórios</span>
+          </button>
+        )}
+        {canAccessSystem && (
+          <button
+            onClick={() => setCurrentTab("cadastros")}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
+              currentTab === "cadastros"
+                ? "bg-sky-600 text-white font-semibold"
+                : "text-slate-600"
+            }`}
+          >
+            Sistema
+          </button>
+        )}
       </div>
 
       {/* Área Central de Conteúdo */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-        {currentTab === 'dashboard' && (
+        {currentTab === "dashboard" && (
           <DashboardView
             clients={clients}
             invoices={invoices}
-            usages={usages}
             plans={plans}
             settings={settings}
-            onSelectTab={setCurrentTab}
-            onOpenNewClient={() => setIsNewClientModalOpen(true)}
-            onOpenNewUsage={() => setIsNewUsageModalOpen(true)}
+            onSelectTab={(tab) => {
+              if (tab === "reports") {
+                setReportsInitialModel("dependents_age_limit");
+              }
+              setCurrentTab(tab);
+            }}
+            onOpenNewClient={() => {
+              setInitialClientForNewModal(null);
+              setIsNewClientModalOpen(true);
+            }}
             onSelectClient={(c) => setSelectedClientForDetail(c)}
             onOpenPixModal={(inv) => setSelectedInvoiceForPix(inv)}
+            onPromoteDependent={handlePromoteDependent}
           />
         )}
 
-        {currentTab === 'clients' && (
+        {currentTab === "clients" && (
           <ClientsListView
             clients={clients}
             plans={plans}
             invoices={invoices}
-            onOpenNewClient={() => setIsNewClientModalOpen(true)}
+            onOpenNewClient={() => {
+              setInitialClientForNewModal(null);
+              setIsNewClientModalOpen(true);
+            }}
             onSelectClient={(c) => setSelectedClientForDetail(c)}
             onOpenCardModal={(c) => setSelectedClientForCard(c)}
             onOpenPixModal={(inv) => setSelectedInvoiceForPix(inv)}
           />
         )}
 
-        {currentTab === 'guides' && (
+        {currentTab === "guides" && (
           <MedicalGuideView
             clients={clients}
             invoices={invoices}
@@ -652,21 +837,24 @@ export default function App() {
           />
         )}
 
-        {currentTab === 'billing' && (
+        {currentTab === "billing" && (
           <BillingView
             invoices={invoices}
             clients={clients}
             plans={plans}
             settings={settings}
             currentUser={currentUser}
+            users={users}
             onOpenPixModal={(inv) => setSelectedInvoiceForPix(inv)}
             onSettleInvoice={handleSettleInvoice}
-            onOpenBoletoPrint={(invs) => setSelectedInvoicesForBoletoPrint(invs)}
+            onOpenBoletoPrint={(invs) =>
+              setSelectedInvoicesForBoletoPrint(invs)
+            }
             onBatchGenerateInvoices={handleBatchGenerateInvoices}
           />
         )}
 
-        {currentTab === 'cards' && (
+        {currentTab === "cards" && (
           <CardsGalleryView
             clients={clients}
             plans={plans}
@@ -675,48 +863,109 @@ export default function App() {
           />
         )}
 
-        {currentTab === 'cadastros' && (
-          <CadastrosView
-            plans={plans}
-            partners={partners}
-            clients={clients}
-            settings={settings}
-            users={users}
-            currentUser={currentUser}
-            onUpdateUsers={handleUpdateUsers}
-            showToast={showToast}
-            onSaveSettings={handleSaveSettings}
-            onResetSettings={handleResetSettings}
-            onOpenNewPlan={() => {
-              setEditingPlan(null);
-              setIsPlanModalOpen(true);
-            }}
-            onEditPlan={(plan) => {
-              setEditingPlan(plan);
-              setIsPlanModalOpen(true);
-            }}
-            onDeletePlan={handleDeletePlan}
-            onOpenNewPartner={() => {
-              setEditingPartner(null);
-              setIsPartnerModalOpen(true);
-            }}
-            onEditPartner={(partner) => {
-              setEditingPartner(partner);
-              setIsPartnerModalOpen(true);
-            }}
-            onDeletePartner={handleDeletePartner}
-            dbStatus={dbStatus}
-            onRefreshDbStatus={handleRefreshDbStatus}
-          />
-        )}
+        {currentTab === "reports" &&
+          (canAccessReports ? (
+            <ReportsView
+              clients={clients}
+              invoices={invoices}
+              guides={guides}
+              partners={partners}
+              plans={plans}
+              settings={settings}
+              currentUser={currentUser}
+              users={users}
+              initialModel={reportsInitialModel}
+              onPromoteDependent={handlePromoteDependent}
+            />
+          ) : (
+            <div className="my-12 max-w-md mx-auto rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-xs">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <h3 className="mb-1 text-base font-bold text-slate-900">
+                Acesso Restrito aos Relatórios
+              </h3>
+              <p className="mb-6 text-xs leading-relaxed text-slate-500">
+                Seu perfil de{" "}
+                <strong>
+                  {currentUser.role === "attendant"
+                    ? "Atendente"
+                    : currentUser.role}
+                </strong>{" "}
+                não possui permissão para visualizar relatórios gerenciais e analíticos do sistema.
+              </p>
+              <button
+                onClick={() => setCurrentTab("dashboard")}
+                className="cursor-pointer rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-700"
+              >
+                Voltar ao Painel Geral
+              </button>
+            </div>
+          ))}
 
-        {currentTab === 'usages' && (
-          <UsageHistoryView
-            usages={usages}
-            partners={partners}
-            onOpenNewUsage={() => setIsNewUsageModalOpen(true)}
-          />
-        )}
+        {currentTab === "cadastros" &&
+          (canAccessSystem ? (
+            <CadastrosView
+              plans={plans}
+              partners={partners}
+              clients={clients}
+              settings={settings}
+              users={users}
+              currentUser={currentUser}
+              onUpdateUsers={handleUpdateUsers}
+              showToast={showToast}
+              onSaveSettings={handleSaveSettings}
+              onResetSettings={handleResetSettings}
+              onOpenNewPlan={() => {
+                setEditingPlan(null);
+                setIsPlanModalOpen(true);
+              }}
+              onEditPlan={(plan) => {
+                setEditingPlan(plan);
+                setIsPlanModalOpen(true);
+              }}
+              onDeletePlan={handleDeletePlan}
+              onOpenNewPartner={() => {
+                setEditingPartner(null);
+                setIsPartnerModalOpen(true);
+              }}
+              onEditPartner={(partner) => {
+                setEditingPartner(partner);
+                setIsPartnerModalOpen(true);
+              }}
+              onDeletePartner={handleDeletePartner}
+              dbStatus={dbStatus}
+              onRefreshDbStatus={handleRefreshDbStatus}
+              invoices={invoices}
+              guides={guides}
+              usages={usages}
+            />
+          ) : (
+            <div className="my-12 max-w-md mx-auto rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-xs">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <h3 className="mb-1 text-base font-bold text-slate-900">
+                Acesso Restrito ao Sistema
+              </h3>
+              <p className="mb-6 text-xs leading-relaxed text-slate-500">
+                Seu perfil de{" "}
+                <strong>
+                  {currentUser.role === "attendant"
+                    ? "Atendente"
+                    : currentUser.role}
+                </strong>{" "}
+                não possui permissões administrativas para gerenciar configurações,
+                usuários, planos ou parceiros do sistema.
+              </p>
+              <button
+                onClick={() => setCurrentTab("dashboard")}
+                className="cursor-pointer rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-700"
+              >
+                Voltar ao Painel Geral
+              </button>
+            </div>
+          ))}
       </main>
 
       {/* Rodapé Limpo e Dinâmico com Dados da Empresa */}
@@ -733,13 +982,22 @@ export default function App() {
               <ShieldCheck className="w-4 h-4 text-sky-600" />
             )}
             <span>
-              {settings.systemName} · {settings.companyName} · CNPJ: {settings.cnpj}
+              {settings.systemName} · {settings.companyName} · CNPJ:{" "}
+              {settings.cnpj}
             </span>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3.5 flex-wrap">
             <span className="text-slate-400">
-              Operador: <strong>{currentUser.name}</strong> ({currentUser.role})
+              Operador: <strong>{currentUser.name}</strong> (
+              {currentUser.role === "developer"
+                ? "Programador"
+                : currentUser.role === "admin"
+                ? "Administrador"
+                : currentUser.role === "supervisor"
+                ? "Supervisor"
+                : "Atendente"}
+              )
             </span>
             <span className="text-slate-300">|</span>
             <button
@@ -760,42 +1018,42 @@ export default function App() {
 
       {/* Modal Alternar Operador */}
       {isSwitchUserModalOpen && (
-        <LoginModal
-          systemName={settings.systemName}
-          logoUrl={settings.logoUrl}
-          isSwitchUser={true}
-          onLoginSuccess={handleLoginSuccess}
-          onCancelSwitch={() => setIsSwitchUserModalOpen(false)}
-        />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm overflow-y-auto">
+          <LoginView
+            settings={settings}
+            isSwitchUser={true}
+            onLoginSuccess={handleLoginSuccess}
+            onCancelSwitch={() => setIsSwitchUserModalOpen(false)}
+          />
+        </div>
       )}
 
       {/* Modal 1: Novo Cliente */}
       {isNewClientModalOpen && (
         <NewClientModal
           plans={plans}
-          onClose={() => setIsNewClientModalOpen(false)}
-          onSaveClient={handleSaveClient}
+          initialData={initialClientForNewModal}
+          onClose={() => {
+            setIsNewClientModalOpen(false);
+            setInitialClientForNewModal(null);
+          }}
+          onSaveClient={(newClient) => {
+            handleSaveClient(newClient);
+            setInitialClientForNewModal(null);
+          }}
         />
       )}
 
-      {/* Modal 2: Novo Uso de Benefício */}
-      {isNewUsageModalOpen && (
-        <NewUsageModal
-          clients={clients}
-          partners={partners}
-          onClose={() => setIsNewUsageModalOpen(false)}
-          onSaveUsage={handleSaveUsage}
-        />
-      )}
-
-      {/* Modal 3: Detalhes do Cliente */}
+      {/* Modal 2: Detalhes do Cliente */}
       {selectedClientForDetail && (
         <ClientDetailModal
           client={selectedClientForDetail}
-          plan={plans.find((p: Plan) => p.id === selectedClientForDetail.planId) || plans[0]}
+          plan={
+            plans.find((p: Plan) => p.id === selectedClientForDetail.planId) ||
+            plans[0]
+          }
           allPlans={plans}
           invoices={invoices}
-          usages={usages}
           settings={settings}
           onClose={() => setSelectedClientForDetail(null)}
           onUpdateClient={handleUpdateClient}
@@ -803,6 +1061,7 @@ export default function App() {
           onOpenPixModal={(inv) => setSelectedInvoiceForPix(inv)}
           onOpenBoletoPrint={(invs) => setSelectedInvoicesForBoletoPrint(invs)}
           onBatchGenerateInvoices={handleBatchGenerateInvoices}
+          onPromoteDependent={handlePromoteDependent}
         />
       )}
 
@@ -810,10 +1069,13 @@ export default function App() {
       {selectedClientForCard && (
         <DigitalCardModal
           client={selectedClientForCard}
-          plan={plans.find((p: Plan) => p.id === selectedClientForCard.planId) || plans[0]}
+          plan={
+            plans.find((p: Plan) => p.id === selectedClientForCard.planId) ||
+            plans[0]
+          }
           settings={settings}
           onClose={() => setSelectedClientForCard(null)}
-          onGoToBilling={() => setCurrentTab('billing')}
+          onGoToBilling={() => setCurrentTab("billing")}
         />
       )}
 
@@ -822,7 +1084,15 @@ export default function App() {
         <PixBillingModal
           invoice={selectedInvoiceForPix}
           settings={settings}
-          planName={plans.find((p: Plan) => p.id === clients.find((c: Client) => c.id === selectedInvoiceForPix.clientId)?.planId)?.name}
+          planName={
+            plans.find(
+              (p: Plan) =>
+                p.id ===
+                clients.find(
+                  (c: Client) => c.id === selectedInvoiceForPix.clientId,
+                )?.planId,
+            )?.name
+          }
           onClose={() => setSelectedInvoiceForPix(null)}
           onSettleInvoice={handleSettleInvoice}
         />

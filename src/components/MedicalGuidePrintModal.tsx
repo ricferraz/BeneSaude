@@ -236,13 +236,6 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
                     </tfoot>
                   </table>
 
-                  {guide.isMember && guide.savings > 0 && (
-                    <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-md text-[11px] text-emerald-900 flex justify-between items-center">
-                      <span>Desconto total do Cartão BeneSaúde aplicado sobre valor particular ({formatCurrency(guide.privatePrice)}):</span>
-                      <span className="font-bold text-emerald-800">Economia Total: {formatCurrency(guide.savings)}</span>
-                    </div>
-                  )}
-
                   {guide.notes && (
                     <div className="text-[11px] text-slate-600 italic pt-1">
                       <strong>Observações do encaminhamento:</strong> {guide.notes}
@@ -266,13 +259,6 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
                       </span>
                     </div>
                   </div>
-
-                  {guide.isMember && guide.savings > 0 && (
-                    <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-md text-[11px] text-emerald-900 flex justify-between items-center">
-                      <span>Desconto do Cartão BeneSaúde aplicado sobre valor particular ({formatCurrency(guide.privatePrice)}):</span>
-                      <span className="font-bold text-emerald-800">Economia: {formatCurrency(guide.savings)}</span>
-                    </div>
-                  )}
 
                   {guide.notes && (
                     <div className="text-[11px] text-slate-600 italic pt-1">

@@ -225,6 +225,7 @@ export async function ensureDatabaseTables(): Promise<boolean> {
         private_price DOUBLE PRECISION NOT NULL DEFAULT 0,
         charged_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
         savings DOUBLE PRECISION NOT NULL DEFAULT 0,
+        items JSONB DEFAULT '[]',
         invoice_id VARCHAR(64),
         payment_status VARCHAR(20) NOT NULL DEFAULT 'pending',
         payment_method VARCHAR(30),
@@ -266,6 +267,20 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       ALTER TABLE invoices ADD COLUMN IF NOT EXISTS guide_id VARCHAR(64);
       ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_by_user_id VARCHAR(64);
       ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_by_user_name TEXT;
+      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS chargeable_dependents_count INTEGER DEFAULT 0;
+      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exempt_dependents_count INTEGER DEFAULT 0;
+      ALTER TABLE medical_guides ADD COLUMN IF NOT EXISTS items JSONB DEFAULT '[]';
+      ALTER TABLE medical_guides ADD COLUMN IF NOT EXISTS authorized_by_user_id VARCHAR(64);
+      ALTER TABLE medical_guides ADD COLUMN IF NOT EXISTS authorized_by_user_name TEXT;
+      ALTER TABLE medical_guides ADD COLUMN IF NOT EXISTS authorized_at VARCHAR(35);
+      ALTER TABLE medical_guides ADD COLUMN IF NOT EXISTS override_justification TEXT;
+      ALTER TABLE medical_guides ADD COLUMN IF NOT EXISTS received_by_user_id VARCHAR(64);
+      ALTER TABLE medical_guides ADD COLUMN IF NOT EXISTS received_by_user_name TEXT;
+      ALTER TABLE medical_guides ADD COLUMN IF NOT EXISTS paid_at VARCHAR(35);
+      ALTER TABLE dependents ADD COLUMN IF NOT EXISTS is_exempt BOOLEAN DEFAULT FALSE;
+      ALTER TABLE dependents ADD COLUMN IF NOT EXISTS exemption_reason TEXT;
+      ALTER TABLE dependents ADD COLUMN IF NOT EXISTS is_pcd BOOLEAN DEFAULT FALSE;
+      ALTER TABLE dependents ADD COLUMN IF NOT EXISTS promoted_to_client_id VARCHAR(64);
 
       CREATE INDEX IF NOT EXISTS idx_clients_cpf ON clients (cpf);
       CREATE INDEX IF NOT EXISTS idx_clients_code ON clients (client_code);
@@ -275,6 +290,105 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       CREATE INDEX IF NOT EXISTS idx_guides_number ON medical_guides (guide_number);
       CREATE INDEX IF NOT EXISTS idx_guides_client ON medical_guides (client_id);
       CREATE INDEX IF NOT EXISTS idx_users_username ON users (username);
+
+      -- =====================================================================
+      -- Hardening de Segurança (Supabase RLS & Proteção de Dados Sensíveis)
+      -- =====================================================================
+      -- 1. Habilitar e forçar Row Level Security em todas as tabelas públicas
+      ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE clients ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE dependents ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE medical_guides ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE partners ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE plans ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE benefit_usages ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE company_settings ENABLE ROW LEVEL SECURITY;
+
+      ALTER TABLE users FORCE ROW LEVEL SECURITY;
+      ALTER TABLE clients FORCE ROW LEVEL SECURITY;
+      ALTER TABLE dependents FORCE ROW LEVEL SECURITY;
+      ALTER TABLE invoices FORCE ROW LEVEL SECURITY;
+      ALTER TABLE medical_guides FORCE ROW LEVEL SECURITY;
+      ALTER TABLE partners FORCE ROW LEVEL SECURITY;
+      ALTER TABLE plans FORCE ROW LEVEL SECURITY;
+      ALTER TABLE benefit_usages FORCE ROW LEVEL SECURITY;
+      ALTER TABLE company_settings FORCE ROW LEVEL SECURITY;
+
+      -- 2. Revogar privilégios das roles públicas do PostgREST (anon e authenticated)
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+          REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
+          REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon;
+          REVOKE ALL ON ALL ROUTINES IN SCHEMA public FROM anon;
+        END IF;
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+          REVOKE ALL ON ALL TABLES IN SCHEMA public FROM authenticated;
+          REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM authenticated;
+          REVOKE ALL ON ALL ROUTINES IN SCHEMA public FROM authenticated;
+        END IF;
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+          GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+          GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
+        END IF;
+      END
+      $$;
+
+      -- 3. Políticas RLS explícitas permitindo acesso apenas ao backend/service_role
+      DROP POLICY IF EXISTS "service_role_full_access_users" ON users;
+      CREATE POLICY "service_role_full_access_users" ON users
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      DROP POLICY IF EXISTS "service_role_full_access_clients" ON clients;
+      CREATE POLICY "service_role_full_access_clients" ON clients
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      DROP POLICY IF EXISTS "service_role_full_access_dependents" ON dependents;
+      CREATE POLICY "service_role_full_access_dependents" ON dependents
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      DROP POLICY IF EXISTS "service_role_full_access_invoices" ON invoices;
+      CREATE POLICY "service_role_full_access_invoices" ON invoices
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      DROP POLICY IF EXISTS "service_role_full_access_guides" ON medical_guides;
+      CREATE POLICY "service_role_full_access_guides" ON medical_guides
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      DROP POLICY IF EXISTS "service_role_full_access_partners" ON partners;
+      CREATE POLICY "service_role_full_access_partners" ON partners
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      DROP POLICY IF EXISTS "service_role_full_access_plans" ON plans;
+      CREATE POLICY "service_role_full_access_plans" ON plans
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      DROP POLICY IF EXISTS "service_role_full_access_usages" ON benefit_usages;
+      CREATE POLICY "service_role_full_access_usages" ON benefit_usages
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      DROP POLICY IF EXISTS "service_role_full_access_settings" ON company_settings;
+      CREATE POLICY "service_role_full_access_settings" ON company_settings
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
     `);
     return true;
   } catch (err) {
@@ -284,3 +398,33 @@ export async function ensureDatabaseTables(): Promise<boolean> {
     client.release();
   }
 }
+
+/**
+ * Verifica o status de ativação do Row-Level Security (RLS) nas tabelas públicas.
+ */
+export async function checkRlsStatus(): Promise<{ enabled: boolean; securedTables: string[]; totalTables: number }> {
+  if (!pool) return { enabled: false, securedTables: [], totalTables: 0 };
+  try {
+    const client = await pool.connect();
+    try {
+      const res = await client.query(`
+        SELECT tablename, rowsecurity 
+        FROM pg_tables 
+        WHERE schemaname = 'public'
+      `);
+      const securedTables = res.rows.filter((r) => r.rowsecurity === true).map((r) => r.tablename);
+      const totalTables = res.rows.length;
+      return {
+        enabled: totalTables > 0 && securedTables.length === totalTables,
+        securedTables,
+        totalTables,
+      };
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.warn('Erro ao consultar status do RLS:', err);
+    return { enabled: false, securedTables: [], totalTables: 0 };
+  }
+}
+

@@ -41,6 +41,8 @@ import {
   formatDateBR,
   generateGuideNumber,
   getCurrentDateTimeBR,
+  getLocalDateTimeInputValue,
+  formatInputDateTimeToBR,
   generatePixCode,
   generateBoletoCode,
   getClientCode,
@@ -127,7 +129,11 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
   // Modal de Confirmação de baixa / pagamento manual
   const [guideToSettle, setGuideToSettle] = useState<MedicalGuide | null>(null);
   const [settleMethod, setSettleMethod] = useState<PaymentMethod>('pix');
+  const [settleDateTime, setSettleDateTime] = useState<string>('');
+  const [settleOperatorId, setSettleOperatorId] = useState<string>('');
   const [isSettling, setIsSettling] = useState(false);
+
+  const isAdmin = currentUser?.role === 'admin';
 
   // Filtros do Histórico
   const [historySearch, setHistorySearch] = useState('');
@@ -446,6 +452,8 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
   const handleOpenSettleConfirmation = (guide: MedicalGuide) => {
     setGuideToSettle(guide);
     setSettleMethod(guide.paymentMethod || 'pix');
+    setSettleDateTime(getLocalDateTimeInputValue());
+    setSettleOperatorId(currentUser?.id || '');
   };
 
   // Executa a baixa com confirmação e registro do operador
@@ -453,14 +461,18 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
     if (!guideToSettle) return;
     setIsSettling(true);
 
-    const paidAt = getCurrentDateTimeBR();
+    const paidAt = formatInputDateTimeToBR(settleDateTime);
+    const selectedUser = users?.find((u) => u.id === settleOperatorId);
+    const finalOperatorId = isAdmin && selectedUser ? selectedUser.id : (currentUser?.id || 'usr_operador');
+    const finalOperatorName = isAdmin && selectedUser ? selectedUser.name : (currentUser?.name || 'Operador BeneSaúde');
+
     const updatedGuide: MedicalGuide = {
       ...guideToSettle,
       paymentStatus: 'paid',
       paymentMethod: settleMethod,
       paidAt,
-      receivedByUserId: currentUser.id,
-      receivedByUserName: currentUser.name,
+      receivedByUserId: finalOperatorId,
+      receivedByUserName: finalOperatorName,
     };
 
     const updatedGuides = guides.map((g) => (g.id === guideToSettle.id ? updatedGuide : g));
@@ -476,8 +488,8 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
               status: 'paid' as const,
               paymentMethod: settleMethod,
               paidAt,
-              receivedByUserId: currentUser.id,
-              receivedByUserName: currentUser.name,
+              receivedByUserId: finalOperatorId,
+              receivedByUserName: finalOperatorName,
             }
           : inv
       );
@@ -485,8 +497,8 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
       settleInvoiceApi(guideToSettle.invoiceId, {
         paidAt,
         paymentMethod: settleMethod,
-        receivedByUserId: currentUser.id,
-        receivedByUserName: currentUser.name,
+        receivedByUserId: finalOperatorId,
+        receivedByUserName: finalOperatorName,
       });
     }
 
@@ -510,7 +522,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
           ? 'Cartão de Crédito'
           : 'Boleto Bancário',
       paidAt,
-      receivedByUserName: currentUser.name,
+      receivedByUserName: finalOperatorName,
     });
 
     setIsSettling(false);
@@ -1183,19 +1195,12 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                 </div>
               )}
 
-              {/* Valores e Economia (sem Custo Repasse Médico para o atendente) */}
+              {/* Valores da Guia */}
               <div className="p-4 bg-sky-50/50 border border-sky-100 rounded-xl space-y-2">
                 <div className="flex justify-between text-xs text-slate-500">
                   <span>Preço Balcão Particular:</span>
                   <span className="font-mono">{formatCurrency(pricing.privatePrice)}</span>
                 </div>
-
-                {clientType === 'conveniado' && pricing.savings > 0 && (
-                  <div className="flex justify-between text-xs text-emerald-700 font-semibold">
-                    <span>Desconto do Convênio:</span>
-                    <span className="font-mono">- {formatCurrency(pricing.savings)}</span>
-                  </div>
-                )}
 
                 <div className="pt-2 border-t border-sky-200/60 flex justify-between items-baseline">
                   <span className="text-xs font-bold text-slate-800">Valor Total a Pagar:</span>
@@ -1225,7 +1230,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
               >
                 <Printer className="w-4 h-4" />
                 <span>
-                  Emitir e Imprimir Guia A4
+                  Gerar Guia
                   {selectedSpecialties.length > 1 ? ` (${selectedSpecialties.length} exames)` : ''}
                 </span>
               </button>
@@ -1467,11 +1472,6 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                     {formatCurrency(pricing.chargedAmount)}
                   </span>
                 </div>
-                {clientType === 'conveniado' && pricing.savings > 0 && (
-                  <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">
-                    Economia: {formatCurrency(pricing.savings)}
-                  </span>
-                )}
               </div>
 
               <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900 space-y-1">
@@ -1758,8 +1758,68 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                 </select>
               </div>
 
+              {/* Data e Hora da Baixa com ajuste manual */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Data e Hora da Baixa *</span>
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-normal">Ajuste manual permitido</span>
+                </label>
+                <input
+                  type="datetime-local"
+                  value={settleDateTime}
+                  onChange={(e) => setSettleDateTime(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono text-xs text-slate-800 cursor-pointer"
+                  required
+                />
+              </div>
+
+              {/* Funcionário Responsável pelo Recebimento */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <UserCheck className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Funcionário Responsável *</span>
+                  </span>
+                  {isAdmin ? (
+                    <span className="text-[10px] text-amber-700 font-semibold bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                      Administrador (Pode lançar por outros)
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-slate-500 font-normal">
+                      Exclusivo no próprio nome
+                    </span>
+                  )}
+                </label>
+
+                {isAdmin && users && users.length > 0 ? (
+                  <select
+                    value={settleOperatorId || currentUser?.id}
+                    onChange={(e) => setSettleOperatorId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs font-medium text-slate-800 cursor-pointer"
+                  >
+                    {users
+                      .filter((u) => u.active !== false)
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.role === 'admin' ? 'Administrador' : u.role === 'supervisor' ? 'Supervisor' : 'Atendente'})
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <div className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 flex items-center justify-between">
+                    <span>{currentUser?.name || 'Operador BeneSaúde'}</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
+                      {currentUser?.role === 'supervisor' ? 'Supervisor' : 'Atendente'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
               <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-emerald-900">
-                A baixa registrará a data/hora exata e seu usuário ({currentUser.name}) como operador recebedor.
+                A baixa registrará a data/hora exata e o operador para fins de conferência, caixa e emissão de relatórios gerenciais.
               </div>
             </div>
 
@@ -1842,12 +1902,10 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                     Data/Hora da Liberação: {selectedGuideForAudit.authorizedAt}
                   </div>
                   <div className="text-[11px] text-amber-900 font-medium pt-1">
-                    <strong>Justificativa confidencial registrada:</strong>{' '}
+                    <strong>Justificativa da liberação:</strong>{' '}
                     {selectedGuideForAudit.overrideJustification}
                   </div>
-                  <div className="text-[9px] text-amber-700 italic pt-1">
-                    * Esta justificativa é restrita a este relatório gerencial e não consta no documento entregue ao cliente.
-                  </div>
+                 
                 </div>
               )}
 

@@ -10,6 +10,7 @@ import {
   DEFAULT_ADMIN_PERMISSIONS,
   DEFAULT_SUPERVISOR_PERMISSIONS,
   DEFAULT_ATTENDANT_PERMISSIONS,
+  DEFAULT_DEVELOPER_PERMISSIONS,
 } from '../types';
 import { generatePixCode, generateBoletoCode, getClientCode } from '../utils/formatters';
 
@@ -94,35 +95,48 @@ export const INITIAL_USERS: User[] = [
     createdAt: '2026-03-10T10:00:00Z',
     permissions: DEFAULT_ATTENDANT_PERMISSIONS,
   },
+  {
+    id: 'usr_dev_01',
+    name: 'Desenvolvedor / Programador',
+    username: 'dev',
+    password: 'dev123',
+    role: 'developer',
+    email: 'dev@benesaude.com.br',
+    phone: '(11) 99111-2233',
+    active: true,
+    avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
+    createdAt: '2026-01-01T00:00:00Z',
+    permissions: DEFAULT_DEVELOPER_PERMISSIONS,
+  },
 ];
 
 export const INITIAL_PLANS: Plan[] = [
   {
     id: 'plan_essencial',
     name: 'Plano Bem-Estar Essencial',
-    description: 'Ideal para quem busca consultas com clínico geral e descontos em farmácias credenciadas.',
+    description: 'Ideal para quem busca consultas com clínico geral e descontos em farmácias credenciadas. Dependentes isentos até 21 anos.',
     basePrice: 39.90,
-    pricePerDependent: 19.90,
-    includedDependentsCount: 0,
+    pricePerDependent: 0,
+    includedDependentsCount: 999,
     active: true,
   },
   {
     id: 'plan_familia_plus',
     name: 'Plano Saúde Família Plus',
-    description: 'Mais popular. Ampla rede de clínicas, até 70% em exames e descontos especiais em odontologia. Inclui 1 dependente isento sem custo extra!',
+    description: 'Mais popular. Ampla rede de clínicas, até 70% em exames e descontos especiais em odontologia. Todos os dependentes 100% isentos.',
     basePrice: 59.90,
-    pricePerDependent: 19.90,
-    includedDependentsCount: 1,
+    pricePerDependent: 0,
+    includedDependentsCount: 999,
     popular: true,
     active: true,
   },
   {
     id: 'plan_ouro_vip',
     name: 'Plano Ouro VIP Especialidades',
-    description: 'Acesso prioritário a centros de diagnósticos por imagem, telemedicina 24h e farmácias nacionais. Inclui 2 dependentes 100% isentos!',
+    description: 'Acesso prioritário a centros de diagnósticos por imagem, telemedicina 24h e farmácias nacionais. Dependentes 100% isentos.',
     basePrice: 89.90,
-    pricePerDependent: 19.90,
-    includedDependentsCount: 2,
+    pricePerDependent: 0,
+    includedDependentsCount: 999,
     active: true,
   },
 ];
@@ -369,18 +383,28 @@ export const INITIAL_CLIENTS: Client[] = [
         cardNumber: '5040 2891 4401 9284',
         createdAt: '2025-01-10',
         isExempt: true,
-        exemptionReason: 'Incluso no Plano Família Plus',
       },
       {
         id: 'dep_1_2',
         clientId: 'cli_1',
-        name: 'Lucas Santos da Silva',
+        name: 'Gabriel Santos da Silva',
         cpf: '345.678.901-23',
         relationship: 'child',
-        birthDate: '2016-11-05',
+        birthDate: '2005-12-15',
         cardNumber: '5040 2891 4401 9285',
         createdAt: '2025-01-10',
-        isExempt: false,
+        isExempt: true,
+      },
+      {
+        id: 'dep_1_3',
+        clientId: 'cli_1',
+        name: 'Lucas Santos da Silva',
+        cpf: '456.123.789-01',
+        relationship: 'child',
+        birthDate: '2016-11-05',
+        cardNumber: '5040 2891 4401 9286',
+        createdAt: '2025-01-10',
+        isExempt: true,
       },
     ],
   },
@@ -442,11 +466,22 @@ export const INITIAL_CLIENTS: Client[] = [
         name: 'Clara Mendes de Oliveira',
         cpf: '678.901.234-56',
         relationship: 'child',
-        birthDate: '2010-05-14',
+        birthDate: '2004-06-10',
         cardNumber: '5040 6109 8234 4492',
         createdAt: '2025-03-15',
         isExempt: true,
-        exemptionReason: 'Incluso no Plano VIP (1º dependente)',
+      },
+      {
+        id: 'dep_3_2',
+        clientId: 'cli_3',
+        name: 'Matheus Mendes de Oliveira',
+        cpf: '789.234.567-89',
+        relationship: 'child',
+        birthDate: '2001-08-20',
+        cardNumber: '5040 6109 8234 4493',
+        createdAt: '2025-03-15',
+        isPcd: true,
+        isExempt: true,
       },
     ],
   },
@@ -858,18 +893,36 @@ export const persistAllData = (
 
 export const getStoredCurrentUser = (): User | null => {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
-    if (raw) return JSON.parse(raw);
+    // 1. Verifica sessão temporária (quando "Lembrar-me" não estava marcado)
+    const sessionRaw = sessionStorage.getItem(STORAGE_KEYS.CURRENT_USER);
+    if (sessionRaw) return JSON.parse(sessionRaw);
+
+    // 2. Se a opção Lembrar-me estava ativa, recupera do localStorage
+    const rememberMe = localStorage.getItem('benesaude_remember_me') === 'true';
+    if (rememberMe) {
+      const raw = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
+      if (raw) return JSON.parse(raw);
+    }
   } catch (_) {}
   return null;
 };
 
-export const setStoredCurrentUser = (user: User | null) => {
+export const setStoredCurrentUser = (user: User | null, rememberMe: boolean = true) => {
   try {
     if (user) {
-      localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(user));
+      if (rememberMe) {
+        localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(user));
+        localStorage.setItem('benesaude_remember_me', 'true');
+        sessionStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+      } else {
+        sessionStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(user));
+        localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+        localStorage.removeItem('benesaude_remember_me');
+      }
     } else {
       localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+      localStorage.removeItem('benesaude_remember_me');
+      sessionStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
     }
   } catch (_) {}
 };
