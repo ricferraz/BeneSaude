@@ -34,7 +34,21 @@ import {
   getEffectiveClientStatus,
   syncClientsAndInvoicesStatus,
   calculateOverdueSummary,
-  canViewAuditLogs,
+  hasUserPermission,
+  hasAnyUserPermission,
+  getPermittedTabs,
+  getFirstPermittedTab,
+  canViewDashboard,
+  canViewClients,
+  canCreateEditClients,
+  canDeleteClients,
+  canViewBilling,
+  canGenerateBilling,
+  canAccessGuidesModule,
+  canAccessBillingModule,
+  canViewCards,
+  canViewReports,
+  canAccessSystemModule,
   canSettlePayments,
   formatPaymentMethodLabel,
 } from "./utils/formatters";
@@ -69,23 +83,17 @@ import { OfflineIndicator } from "./components/OfflineIndicator";
 import { clearServiceWorkerCaches } from "./utils/pwa";
 
 import {
-  LayoutDashboard,
-  Users,
-  CreditCard,
-  Receipt,
-  Activity,
-  RefreshCw,
   CheckCircle2,
   ShieldCheck,
-  FolderCog,
   Stethoscope,
   ShieldAlert,
-  Database,
   FileBarChart2,
+  RefreshCw,
 } from "lucide-react";
 import {
   loadInitialData,
   fetchDatabaseStatus,
+  fetchCurrentSessionUserApi,
   saveClientApi,
   deleteClientApi,
   saveInvoiceApi,
@@ -138,8 +146,11 @@ export default function App() {
   });
   const [isSwitchUserModalOpen, setIsSwitchUserModalOpen] = useState(false);
 
-  // Navegação
-  const [currentTab, setCurrentTab] = useState<string>("dashboard");
+  // Navegação iniciada automaticamente na primeira aba autorizada do operador
+  const [currentTab, setCurrentTab] = useState<string>(() => {
+    const stored = getStoredCurrentUser();
+    return getFirstPermittedTab(stored) || "dashboard";
+  });
 
   // Modais de Clientes e Faturamento
   const [isNewClientModalOpen, setIsNewClientModalOpen] = useState(false);
@@ -164,6 +175,10 @@ export default function App() {
 
   // Atalho do operador: mover dependente com limite/expirado para plano individual
   const handlePromoteDependent = (dependent: Dependent, titularClient: Client) => {
+    if (!canCreateEditClients(liveCurrentUser || currentUser)) {
+      showToast("Seu usuário não possui permissão para cadastrar novos clientes.");
+      return;
+    }
     const initialData: Partial<Client> = {
       clientType: titularClient.clientType || 'conveniado',
       name: dependent.name,
@@ -195,6 +210,37 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  const applyBootstrapData = (initData: Awaited<ReturnType<typeof loadInitialData>>) => {
+    if (!initData) return;
+    const synced = syncClientsAndInvoicesStatus(
+      initData.clients || [],
+      initData.invoices || [],
+    );
+    setData({
+      clients: synced.clients,
+      invoices: synced.invoices,
+      usages: initData.usages || [],
+      plans: initData.plans || [],
+      partners: initData.partners || [],
+      settings: initData.settings,
+      users:
+        initData.users && initData.users.length > 0
+          ? initData.users
+          : initData.isPostgres
+          ? []
+          : INITIAL_USERS,
+      guides:
+        initData.guides && initData.guides.length > 0
+          ? initData.guides
+          : initData.isPostgres
+          ? []
+          : INITIAL_GUIDES,
+    });
+    if (initData.settings) {
+      setSettings(initData.settings);
+    }
+  };
+
   // Carregamento inicial via backend PostgreSQL com fallback
   useEffect(() => {
     let isMounted = true;
@@ -207,29 +253,7 @@ export default function App() {
         if (isMounted) {
           setDbStatus(status);
           if (initData && initData.clients) {
-            const synced = syncClientsAndInvoicesStatus(
-              initData.clients,
-              initData.invoices || [],
-            );
-            setData({
-              clients: synced.clients,
-              invoices: synced.invoices,
-              usages: initData.usages,
-              plans: initData.plans,
-              partners: initData.partners,
-              settings: initData.settings,
-              users:
-                initData.users && initData.users.length > 0
-                  ? initData.users
-                  : INITIAL_USERS,
-              guides:
-                initData.guides && initData.guides.length > 0
-                  ? initData.guides
-                  : INITIAL_GUIDES,
-            });
-            if (initData.settings) {
-              setSettings(initData.settings);
-            }
+            applyBootstrapData(initData);
           }
         }
       } catch (err) {
@@ -263,49 +287,165 @@ export default function App() {
   // Contagem de inadimplência ativa unificada (exclui clientes cancelados)
   const overdueInvoicesCount = calculateOverdueSummary(clients, invoices).overdueCount;
 
-  // Permissão de acesso ao menu Sistema (Configurações, Usuários, Planos, Parceiros, Banco de Dados)
+  // Permissão de acesso baseada 100% nas flags granulares do operador ativo
   // O dropdown 'Perfil base' serve apenas de rótulo; as permissões refletem 100% as opções granulares
   const liveCurrentUser = currentUser
     ? users.find((u) => u.id === currentUser.id) || currentUser
     : null;
-  const isDeveloper = liveCurrentUser?.role === "developer";
-  const canAccessSystem = Boolean(
-    isDeveloper ||
-      liveCurrentUser?.permissions?.systemSettings ||
-      liveCurrentUser?.permissions?.usersManage ||
-      liveCurrentUser?.permissions?.plansManage ||
-      liveCurrentUser?.permissions?.partnersManage ||
-      canViewAuditLogs(liveCurrentUser),
-  );
+  const effectiveUser = liveCurrentUser || currentUser;
+  const canAccessDashboard = canViewDashboard(effectiveUser);
+  const canAccessClients = canViewClients(effectiveUser);
+  const canCreateClients = canCreateEditClients(effectiveUser);
+  const canRemoveClients = canDeleteClients(effectiveUser);
+  const canAccessGuides = canAccessGuidesModule(effectiveUser);
+  const canAccessBilling = canAccessBillingModule(effectiveUser);
+  const canAccessCards = canViewCards(effectiveUser);
+  const canAccessReports = canViewReports(effectiveUser);
+  const canAccessSystem = canAccessSystemModule(effectiveUser);
+  const permittedTabs = getPermittedTabs(effectiveUser);
+  const firstPermittedTab = getFirstPermittedTab(effectiveUser);
 
-  // Permissão de acesso ao menu Relatórios Gerenciais
-  const canAccessReports = Boolean(
-    isDeveloper || liveCurrentUser?.permissions?.reportsView,
-  );
-
-  // Redireciona automaticamente para o dashboard caso o operador ativo não tenha permissão de Sistema
+  // Redireciona automaticamente caso a aba atual não seja permitida ao operador ou encerra sessão se inativo/sem permissões
   useEffect(() => {
-    if (currentUser && !canAccessSystem && currentTab === "cadastros") {
-      setCurrentTab("dashboard");
+    if (!currentUser || !effectiveUser) return;
+    if (effectiveUser.active === false || !hasAnyUserPermission(effectiveUser)) {
+      const reason =
+        effectiveUser.active === false
+          ? "Sua sessão foi encerrada porque seu usuário foi marcado como Inativo."
+          : "Sua sessão foi encerrada porque todas as suas permissões de acesso foram removidas.";
+      setCurrentUser(null);
+      setStoredCurrentUser(null);
+      setAuthToken(null);
+      showToast(reason);
+      return;
     }
-  }, [currentUser, canAccessSystem, currentTab]);
+    if (permittedTabs.length > 0 && !permittedTabs.includes(currentTab as any)) {
+      setCurrentTab(permittedTabs[0]);
+    }
+  }, [currentUser, effectiveUser, permittedTabs, currentTab]);
 
-  // Redireciona automaticamente caso não tenha permissão de Relatórios
+  // Sincronização em tempo real da sessão com o servidor (/api/auth/me)
+  // Garante bloqueio imediato quando o administrador altera permissões ou inativa um usuário já conectado
   useEffect(() => {
-    if (currentUser && !canAccessReports && currentTab === "reports") {
-      setCurrentTab("dashboard");
-    }
-  }, [currentUser, canAccessReports, currentTab]);
+    if (!currentUser?.id) return;
+    let isCancelled = false;
+
+    const syncLiveSession = async () => {
+      const sessionRes = await fetchCurrentSessionUserApi();
+      if (isCancelled) return;
+
+      if (sessionRes.revoked) {
+        setCurrentUser(null);
+        setStoredCurrentUser(null);
+        setAuthToken(null);
+        if (dbStatus?.connected) {
+          resetStoredData();
+        }
+        showToast(
+          sessionRes.message ||
+            "Sua sessão foi encerrada porque seu usuário foi inativado ou teve as permissões removidas.",
+        );
+        return;
+      }
+
+      if (sessionRes.success && sessionRes.user) {
+        const freshUser = sessionRes.user;
+        if (freshUser.active === false || !hasAnyUserPermission(freshUser)) {
+          setCurrentUser(null);
+          setStoredCurrentUser(null);
+          setAuthToken(null);
+          showToast(
+            freshUser.active === false
+              ? "Usuário inativado pelo administrador. Sessão encerrada."
+              : "Seu usuário não possui permissões de acesso habilitadas. Sessão encerrada.",
+          );
+          return;
+        }
+
+        const hasChanged =
+          freshUser.name !== currentUser.name ||
+          freshUser.role !== currentUser.role ||
+          freshUser.active !== currentUser.active ||
+          JSON.stringify(freshUser.permissions) !==
+            JSON.stringify(currentUser.permissions);
+
+        if (hasChanged) {
+          const mergedUser: User = {
+            ...freshUser,
+            token: currentUser.token,
+          };
+          const remember = Boolean(localStorage.getItem("benesaude_current_user"));
+          setCurrentUser(mergedUser);
+          setStoredCurrentUser(mergedUser, remember);
+          setData((prev) => {
+            const curUsers = prev.users || [];
+            const exists = curUsers.some((u) => u.id === freshUser.id);
+            return {
+              ...prev,
+              users: exists
+                ? curUsers.map((u) => (u.id === freshUser.id ? { ...u, ...freshUser } : u))
+                : [freshUser, ...curUsers],
+            };
+          });
+        }
+      }
+    };
+
+    syncLiveSession();
+
+    const handleFocus = () => {
+      syncLiveSession();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncLiveSession();
+      }
+    };
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    const intervalId = window.setInterval(syncLiveSession, 15000);
+
+    return () => {
+      isCancelled = true;
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(intervalId);
+    };
+  }, [currentUser?.id, dbStatus?.connected]);
 
   // Login & Troca de Operador
-  const handleLoginSuccess = (user: User, rememberMe: boolean = true) => {
-    setCurrentUser(user);
-    setStoredCurrentUser(user, rememberMe);
+  const handleLoginSuccess = async (user: User, rememberMe: boolean = true) => {
+    if (user.active === false) {
+      showToast("Usuário inativo. Contate o administrador do sistema.");
+      return;
+    }
+    if (!hasAnyUserPermission(user)) {
+      showToast(
+        "Seu usuário não possui nenhuma permissão de acesso configurada. Contate o administrador.",
+      );
+      return;
+    }
+
     if (user.token) {
       setAuthToken(user.token, rememberMe);
     }
+    setCurrentUser(user);
+    setStoredCurrentUser(user, rememberMe);
     setIsSwitchUserModalOpen(false);
-    showToast(`Bem-vindo(a), ${user.name}! Sessão iniciada como ${user.role}.`);
+    setCurrentTab(getFirstPermittedTab(user) || "dashboard");
+
+    // Reidrata os dados autorizados com o Bearer Token da sessão recém-autenticada
+    try {
+      const initData = await loadInitialData();
+      if (initData) {
+        applyBootstrapData(initData);
+      }
+    } catch (err) {
+      console.warn("Aviso ao carregar dados após login:", err);
+    }
+
+    showToast(`Bem-vindo(a), ${user.name}! Sessão iniciada.`);
   };
 
   const handleLogout = async () => {
@@ -360,6 +500,10 @@ export default function App() {
 
   // Salvar novo cliente
   const handleSaveClient = (newClient: Client) => {
+    if (!canCreateClients) {
+      showToast("Seu usuário não possui permissão para cadastrar ou editar clientes.");
+      return;
+    }
     const plan = plans.find((p: Plan) => p.id === newClient.planId) || plans[0];
     const billing = calculateDependentsBilling(newClient.dependents, plan);
     const totalAmount = plan.basePrice + billing.totalDependentsAmount;
@@ -449,6 +593,10 @@ export default function App() {
   };
 
   const handleUpdateClient = (updatedClient: Client) => {
+    if (!canCreateClients) {
+      showToast("Seu usuário não possui permissão para alterar dados de clientes.");
+      return;
+    }
     const syncedClient: Client = {
       ...updatedClient,
       status: getEffectiveClientStatus(updatedClient, invoices),
@@ -465,6 +613,10 @@ export default function App() {
   };
 
   const handleDeleteClient = (clientId: string) => {
+    if (!canRemoveClients) {
+      showToast("Seu usuário não possui permissão para excluir cadastros de clientes.");
+      return;
+    }
     setData((prev) => ({
       ...prev,
       clients: prev.clients.filter((c: Client) => c.id !== clientId),
@@ -681,6 +833,10 @@ export default function App() {
     newInvoices: Invoice[],
     andPrint: boolean = true,
   ) => {
+    if (!canGenerateBilling(effectiveUser)) {
+      showToast("Seu usuário não possui permissão para gerar lotes de cobranças ou boletos.");
+      return;
+    }
     const existingMap = new Map<string, Invoice>();
     invoices.forEach((inv) => {
       existingMap.set(`${inv.clientId}_${inv.referenceMonth}`, inv);
@@ -905,8 +1061,15 @@ export default function App() {
       {/* Top Bar Principal com Menus e Operador */}
       <TopBar
         currentTab={currentTab}
-        onSelectTab={setCurrentTab}
+        onSelectTab={(tab) => {
+          if (permittedTabs.includes(tab as any)) {
+            setCurrentTab(tab);
+          } else if (firstPermittedTab) {
+            setCurrentTab(firstPermittedTab);
+          }
+        }}
         onOpenNewClient={() => {
+          if (!canCreateClients) return;
           setInitialClientForNewModal(null);
           setIsNewClientModalOpen(true);
         }}
@@ -914,64 +1077,74 @@ export default function App() {
         guidesCount={guides.length}
         settings={settings}
         dbConnected={Boolean(dbStatus?.connected)}
-        currentUser={liveCurrentUser || currentUser}
+        currentUser={effectiveUser as User}
         onSwitchUser={() => setIsSwitchUserModalOpen(true)}
         onLogout={handleLogout}
       />
 
-      {/* Sub-header móvel para navegação limpa em telas menores */}
+      {/* Sub-header móvel para navegação limpa em telas menores (somente menus permitidos) */}
       <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto px-4 py-2.5 bg-white border-b border-slate-200">
-        <button
-          onClick={() => setCurrentTab("dashboard")}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-            currentTab === "dashboard"
-              ? "bg-sky-600 text-white font-semibold"
-              : "text-slate-600"
-          }`}
-        >
-          Painel
-        </button>
-        <button
-          onClick={() => setCurrentTab("clients")}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-            currentTab === "clients"
-              ? "bg-sky-600 text-white font-semibold"
-              : "text-slate-600"
-          }`}
-        >
-          Clientes & Família
-        </button>
-        <button
-          onClick={() => setCurrentTab("guides")}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer flex items-center gap-1 ${
-            currentTab === "guides"
-              ? "bg-sky-600 text-white font-semibold"
-              : "text-slate-600"
-          }`}
-        >
-          <Stethoscope className="w-3.5 h-3.5" />
-          <span>Guias de Atendimento</span>
-        </button>
-        <button
-          onClick={() => setCurrentTab("billing")}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-            currentTab === "billing"
-              ? "bg-sky-600 text-white font-semibold"
-              : "text-slate-600"
-          }`}
-        >
-          Cobranças
-        </button>
-        <button
-          onClick={() => setCurrentTab("cards")}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-            currentTab === "cards"
-              ? "bg-sky-600 text-white font-semibold"
-              : "text-slate-600"
-          }`}
-        >
-          Carteirinhas
-        </button>
+        {canAccessDashboard && (
+          <button
+            onClick={() => setCurrentTab("dashboard")}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
+              currentTab === "dashboard"
+                ? "bg-sky-600 text-white font-semibold"
+                : "text-slate-600"
+            }`}
+          >
+            Painel
+          </button>
+        )}
+        {canAccessClients && (
+          <button
+            onClick={() => setCurrentTab("clients")}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
+              currentTab === "clients"
+                ? "bg-sky-600 text-white font-semibold"
+                : "text-slate-600"
+            }`}
+          >
+            Clientes & Família
+          </button>
+        )}
+        {canAccessGuides && (
+          <button
+            onClick={() => setCurrentTab("guides")}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+              currentTab === "guides"
+                ? "bg-sky-600 text-white font-semibold"
+                : "text-slate-600"
+            }`}
+          >
+            <Stethoscope className="w-3.5 h-3.5" />
+            <span>Guias de Atendimento</span>
+          </button>
+        )}
+        {canAccessBilling && (
+          <button
+            onClick={() => setCurrentTab("billing")}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
+              currentTab === "billing"
+                ? "bg-sky-600 text-white font-semibold"
+                : "text-slate-600"
+            }`}
+          >
+            Cobranças
+          </button>
+        )}
+        {canAccessCards && (
+          <button
+            onClick={() => setCurrentTab("cards")}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
+              currentTab === "cards"
+                ? "bg-sky-600 text-white font-semibold"
+                : "text-slate-600"
+            }`}
+          >
+            Carteirinhas
+          </button>
+        )}
         {canAccessReports && (
           <button
             onClick={() => setCurrentTab("reports")}
@@ -1001,51 +1174,87 @@ export default function App() {
 
       {/* Área Central de Conteúdo */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-        {currentTab === "dashboard" && (
+        {permittedTabs.length === 0 ? (
+          <div className="my-12 max-w-md mx-auto rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-xs">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+              <ShieldAlert className="h-6 w-6" />
+            </div>
+            <h3 className="mb-1 text-base font-bold text-slate-900">
+              Nenhuma Permissão Habilitada
+            </h3>
+            <p className="mb-6 text-xs leading-relaxed text-slate-500">
+              Seu usuário não possui nenhuma permissão de módulo habilitada no sistema. Contate o administrador para liberar seu acesso.
+            </p>
+            <button
+              onClick={handleLogout}
+              className="cursor-pointer rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-rose-700"
+            >
+              Sair da Conta
+            </button>
+          </div>
+        ) : null}
+
+        {currentTab === "dashboard" && canAccessDashboard && (
           <DashboardView
             clients={clients}
             invoices={invoices}
             plans={plans}
             settings={settings}
-            currentUser={users.find((u) => u.id === currentUser.id) || currentUser}
+            currentUser={effectiveUser}
             onSelectTab={(tab) => {
+              if (!permittedTabs.includes(tab as any)) return;
               if (tab === "reports") {
                 setReportsInitialModel("dependents_age_limit");
               }
               setCurrentTab(tab);
             }}
             onOpenNewClient={() => {
+              if (!canCreateClients) return;
               setInitialClientForNewModal(null);
               setIsNewClientModalOpen(true);
             }}
-            onSelectClient={(c) => setSelectedClientForDetail(c)}
-            onOpenPixModal={(inv) => setSelectedInvoiceForPix(inv)}
+            onSelectClient={(c) => {
+              if (canAccessClients) setSelectedClientForDetail(c);
+            }}
+            onOpenPixModal={(inv) => {
+              if (canViewBilling(effectiveUser) || canSettlePayments(effectiveUser)) {
+                setSelectedInvoiceForPix(inv);
+              }
+            }}
             onPromoteDependent={handlePromoteDependent}
           />
         )}
 
-        {currentTab === "clients" && (
+        {currentTab === "clients" && canAccessClients && (
           <ClientsListView
             clients={clients}
             plans={plans}
             invoices={invoices}
+            currentUser={effectiveUser}
             onOpenNewClient={() => {
+              if (!canCreateClients) return;
               setInitialClientForNewModal(null);
               setIsNewClientModalOpen(true);
             }}
             onSelectClient={(c) => setSelectedClientForDetail(c)}
-            onOpenCardModal={(c) => setSelectedClientForCard(c)}
-            onOpenPixModal={(inv) => setSelectedInvoiceForPix(inv)}
+            onOpenCardModal={(c) => {
+              if (canAccessCards) setSelectedClientForCard(c);
+            }}
+            onOpenPixModal={(inv) => {
+              if (canViewBilling(effectiveUser) || canSettlePayments(effectiveUser)) {
+                setSelectedInvoiceForPix(inv);
+              }
+            }}
           />
         )}
 
-        {currentTab === "guides" && (
+        {currentTab === "guides" && canAccessGuides && (
           <MedicalGuideView
             clients={clients}
             invoices={invoices}
             partners={partners}
             guides={guides}
-            currentUser={liveCurrentUser || currentUser}
+            currentUser={effectiveUser as User}
             users={users}
             settings={settings}
             onUpdateGuides={handleUpdateGuides}
@@ -1056,16 +1265,20 @@ export default function App() {
           />
         )}
 
-        {currentTab === "billing" && (
+        {currentTab === "billing" && canAccessBilling && (
           <BillingView
             invoices={invoices}
             guides={guides}
             clients={clients}
             plans={plans}
             settings={settings}
-            currentUser={liveCurrentUser || currentUser}
+            currentUser={effectiveUser as User}
             users={users}
-            onOpenPixModal={(inv) => setSelectedInvoiceForPix(inv)}
+            onOpenPixModal={(inv) => {
+              if (canViewBilling(effectiveUser) || canSettlePayments(effectiveUser)) {
+                setSelectedInvoiceForPix(inv);
+              }
+            }}
             onRequestSettlePayment={handleRequestSettlePayment}
             onOpenReceipt={setSelectedPaymentReceipt}
             onOpenBoletoPrint={(invs) =>
@@ -1076,7 +1289,7 @@ export default function App() {
           />
         )}
 
-        {currentTab === "cards" && (
+        {currentTab === "cards" && canAccessCards && (
           <CardsGalleryView
             clients={clients}
             plans={plans}
@@ -1251,7 +1464,7 @@ export default function App() {
       )}
 
       {/* Modal 1: Novo Cliente */}
-      {isNewClientModalOpen && (
+      {isNewClientModalOpen && canCreateClients && (
         <NewClientModal
           plans={plans}
           initialData={initialClientForNewModal}
@@ -1267,7 +1480,7 @@ export default function App() {
       )}
 
       {/* Modal 2: Detalhes do Cliente */}
-      {selectedClientForDetail && (
+      {selectedClientForDetail && canAccessClients && (
         <ClientDetailModal
           client={selectedClientForDetail}
           plan={
@@ -1277,10 +1490,15 @@ export default function App() {
           allPlans={plans}
           invoices={invoices}
           settings={settings}
+          currentUser={effectiveUser}
           onClose={() => setSelectedClientForDetail(null)}
           onUpdateClient={handleUpdateClient}
           onDeleteClient={handleDeleteClient}
-          onOpenPixModal={(inv) => setSelectedInvoiceForPix(inv)}
+          onOpenPixModal={(inv) => {
+            if (canViewBilling(effectiveUser) || canSettlePayments(effectiveUser)) {
+              setSelectedInvoiceForPix(inv);
+            }
+          }}
           onOpenBoletoPrint={(invs) => setSelectedInvoicesForBoletoPrint(invs)}
           onBatchGenerateInvoices={handleBatchGenerateInvoices}
           onPromoteDependent={handlePromoteDependent}
@@ -1288,7 +1506,7 @@ export default function App() {
       )}
 
       {/* Modal 4: Carteirinha Digital */}
-      {selectedClientForCard && (
+      {selectedClientForCard && canAccessCards && (
         <DigitalCardModal
           client={selectedClientForCard}
           plan={
@@ -1296,13 +1514,16 @@ export default function App() {
             plans[0]
           }
           settings={settings}
+          currentUser={effectiveUser}
           onClose={() => setSelectedClientForCard(null)}
-          onGoToBilling={() => setCurrentTab("billing")}
+          onGoToBilling={() => {
+            if (canAccessBilling) setCurrentTab("billing");
+          }}
         />
       )}
 
       {/* Modal 5: Cobrança Pix & WhatsApp */}
-      {selectedInvoiceForPix && (
+      {selectedInvoiceForPix && (canViewBilling(effectiveUser) || canSettlePayments(effectiveUser)) && (
         <PixBillingModal
           invoice={selectedInvoiceForPix}
           settings={settings}
@@ -1315,14 +1536,14 @@ export default function App() {
                 )?.planId,
             )?.name
           }
-          canSettle={canSettlePayments(liveCurrentUser || currentUser)}
+          canSettle={canSettlePayments(effectiveUser)}
           onClose={() => setSelectedInvoiceForPix(null)}
           onRequestSettlePayment={handleRequestSettlePayment}
         />
       )}
 
       {/* Modal 6: Impressão / Visualização de Boletos com QR Code Pix */}
-      {selectedInvoicesForBoletoPrint && (
+      {selectedInvoicesForBoletoPrint && (canViewBilling(effectiveUser) || canGenerateBilling(effectiveUser)) && (
         <BoletoPrintModal
           invoices={selectedInvoicesForBoletoPrint}
           clients={clients}
@@ -1333,7 +1554,7 @@ export default function App() {
       )}
 
       {/* Modal 7: Criação/Edição de Parceiro Credenciado */}
-      {isPartnerModalOpen && (
+      {isPartnerModalOpen && hasUserPermission(effectiveUser, 'partnersManage') && (
         <PartnerModal
           partner={editingPartner}
           onClose={() => {
@@ -1345,7 +1566,7 @@ export default function App() {
       )}
 
       {/* Modal 8: Criação/Edição de Plano */}
-      {isPlanModalOpen && (
+      {isPlanModalOpen && hasUserPermission(effectiveUser, 'plansManage') && (
         <PlanModal
           plan={editingPlan}
           onClose={() => {

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Invoice, Client, Plan, CompanySettings } from '../types';
+import { Invoice, Client, Plan, CompanySettings, User as UserType } from '../types';
 import {
   formatCurrency,
   formatDateBR,
@@ -8,6 +8,7 @@ import {
   CompetenceOption,
   isInvoiceOverdue,
   getEffectiveInvoiceStatus,
+  canGenerateBilling,
 } from '../utils/formatters';
 import {
   FileText, Search, Filter, Printer, CheckSquare, Square,
@@ -21,6 +22,7 @@ interface BoletoGeneratorViewProps {
   clients: Client[];
   plans: Plan[];
   settings?: CompanySettings;
+  currentUser?: UserType | null;
   onOpenBoletoPrint: (selectedInvoices: Invoice[]) => void;
   onOpenPixModal: (invoice: Invoice) => void;
   onBatchGenerateInvoices?: (newInvoices: Invoice[], andPrint?: boolean) => void;
@@ -31,10 +33,12 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
   clients,
   plans,
   settings,
+  currentUser,
   onOpenBoletoPrint,
   onOpenPixModal,
   onBatchGenerateInvoices,
 }) => {
+  const canGenerate = !currentUser || canGenerateBilling(currentUser);
   // Modo de Escopo dos Clientes: 'all_clients' | 'selected_clients' | 'existing_invoices'
   const [targetScope, setTargetScope] = useState<'all_clients' | 'selected_clients' | 'existing_invoices'>('all_clients');
 
@@ -186,6 +190,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
 
   // Ação principal: Gerar Faturas e Abrir Impressão do Carnê
   const handleGenerateAndPrintCarnet = () => {
+    if (!canGenerate) return;
     const payableInvoices = generatedFutureInvoices.filter((i) => i.status !== 'paid');
     if (payableInvoices.length === 0) return;
 
@@ -198,6 +203,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
   };
 
   const handlePrintSelectedTableItems = () => {
+    if (!canGenerate) return;
     const listToPrint = selectedInvoicesList.length > 0
       ? selectedInvoicesList
       : generatedFutureInvoices.filter((i) => i.status !== 'paid');

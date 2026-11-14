@@ -1,4 +1,5 @@
 import express, { Request, Response } from 'express';
+import http from 'http';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -74,6 +75,8 @@ import {
   canViewAuditLogs,
   canViewCashClosingGeneral,
   canDelegatePaymentOperator,
+  hasUserPermission,
+  hasAnyUserPermission,
   computeCashClosingBreakdown,
   formatDateBR,
   formatDateTimeBR,
@@ -159,9 +162,10 @@ async function syncClientStatusInDb(db: any, clientId?: string | null) {
 }
 
 /**
- * Middleware de Autenticação por Token HMAC-SHA256 (OWASP A01 / Broken Access Control)
+ * Middleware de Autenticação por Token HMAC-SHA256 com validação ao vivo no banco (OWASP A01 / RBAC)
  */
-function authenticateToken(req: Request, res: Response, next: () => void) {
+async function authenticateToken(req: Request, res: Response, next: () => void) {
+  const db = getDb();
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : null;
 
@@ -170,37 +174,81 @@ function authenticateToken(req: Request, res: Response, next: () => void) {
     if (!verified.valid || !verified.payload) {
       return res.status(401).json({
         success: false,
+        revoked: true,
+        code: 'SESSION_INVALID',
         error: verified.error || 'Token de autenticação inválido ou expirado.',
       });
     }
-    (req as any).user = verified.payload;
-    return next();
-  }
 
-  // Fallback controlado para transição interna
-  const legacyRole = req.headers['x-user-role'] as string;
-  if (legacyRole && (legacyRole === 'admin' || legacyRole === 'supervisor' || legacyRole === 'attendant' || legacyRole === 'developer')) {
+    const liveUser = await resolveEffectiveSessionUser(db, verified.payload);
+    if (!liveUser || liveUser.notFound) {
+      return res.status(401).json({
+        success: false,
+        revoked: true,
+        code: 'SESSION_INVALID',
+        error: 'Usuário da sessão não encontrado. Faça login novamente.',
+      });
+    }
+
+    if (liveUser.active === false) {
+      return res.status(403).json({
+        success: false,
+        revoked: true,
+        code: 'USER_INACTIVE',
+        error: 'Usuário inativo. Contate o administrador do sistema.',
+      });
+    }
+
+    if (!hasAnyUserPermission(liveUser)) {
+      return res.status(403).json({
+        success: false,
+        revoked: true,
+        code: 'NO_PERMISSIONS',
+        error: 'Seu usuário não possui nenhuma permissão de acesso configurada. Contate o administrador.',
+      });
+    }
+
     (req as any).user = {
-      userId: 'legacy_session',
-      name: 'Operador',
-      username: 'legacy',
-      role: legacyRole,
-      permissions:
-        legacyRole === 'developer'
-          ? DEFAULT_DEVELOPER_PERMISSIONS
-          : legacyRole === 'admin'
-          ? DEFAULT_ADMIN_PERMISSIONS
-          : legacyRole === 'supervisor'
-          ? DEFAULT_SUPERVISOR_PERMISSIONS
-          : DEFAULT_ATTENDANT_PERMISSIONS,
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + 3600000,
+      ...verified.payload,
+      userId: liveUser.userId,
+      name: liveUser.name,
+      username: liveUser.username,
+      role: liveUser.role,
+      permissions: liveUser.permissions,
+      active: liveUser.active,
     };
     return next();
   }
 
+  // Fallback controlado apenas quando operando sem banco PostgreSQL conectado
+  if (!db) {
+    const legacyRole = req.headers['x-user-role'] as string;
+    if (legacyRole && (legacyRole === 'admin' || legacyRole === 'supervisor' || legacyRole === 'attendant' || legacyRole === 'developer')) {
+      (req as any).user = {
+        userId: 'legacy_session',
+        name: 'Operador',
+        username: 'legacy',
+        role: legacyRole,
+        active: true,
+        permissions:
+          legacyRole === 'developer'
+            ? DEFAULT_DEVELOPER_PERMISSIONS
+            : legacyRole === 'admin'
+            ? DEFAULT_ADMIN_PERMISSIONS
+            : legacyRole === 'supervisor'
+            ? DEFAULT_SUPERVISOR_PERMISSIONS
+            : DEFAULT_ATTENDANT_PERMISSIONS,
+        issuedAt: Date.now(),
+        expiresAt: Date.now() + 3600000,
+      };
+      return next();
+    }
+  }
+
   return res.status(401).json({
     success: false,
+    revoked: true,
+    code: 'SESSION_MISSING',
     error: 'Acesso negado. Token de sessão seguro não informado.',
   });
 }
@@ -210,9 +258,12 @@ function authenticateToken(req: Request, res: Response, next: () => void) {
  */
 function requireRole(...roles: string[]) {
   return (req: Request, res: Response, next: () => void) => {
-    const user = (req as any).user as SessionTokenPayload | undefined;
+    const user = (req as any).user as (SessionTokenPayload & { active?: boolean }) | undefined;
     if (!user) {
       return res.status(401).json({ success: false, error: 'Usuário não autenticado.' });
+    }
+    if (user.active === false) {
+      return res.status(403).json({ success: false, revoked: true, code: 'USER_INACTIVE', error: 'Usuário inativo.' });
     }
     // O desenvolvedor tem passe livre para todas as rotas administrativas
     if (user.role === 'developer' || roles.includes(user.role)) {
@@ -220,6 +271,7 @@ function requireRole(...roles: string[]) {
     }
     return res.status(403).json({
       success: false,
+      code: 'PERMISSION_DENIED',
       error: `Acesso negado: esta operação é restrita para o perfil ${roles.join(' ou ')}.`,
     });
   };
@@ -230,21 +282,53 @@ function requireRole(...roles: string[]) {
  */
 function requirePermission(permKey: keyof UserPermissions) {
   return (req: Request, res: Response, next: () => void) => {
-    const user = (req as any).user as SessionTokenPayload | undefined;
+    const user = (req as any).user as (SessionTokenPayload & { active?: boolean }) | undefined;
     if (!user) {
       return res.status(401).json({ success: false, error: 'Usuário não autenticado.' });
     }
-    // O desenvolvedor tem passe livre para depuração e testes
-    if (user.role === 'developer') {
-      return next();
+    if (user.active === false) {
+      return res.status(403).json({
+        success: false,
+        revoked: true,
+        code: 'USER_INACTIVE',
+        error: 'Usuário inativo. Contate o administrador do sistema.',
+      });
     }
-    // Todas as outras funções dependem 100% da permissão granular selecionada
-    if (user.permissions && user.permissions[permKey] === true) {
+    if (hasUserPermission(user, permKey)) {
       return next();
     }
     return res.status(403).json({
       success: false,
+      code: 'PERMISSION_DENIED',
       error: `Acesso negado: seu usuário não possui a permissão '${permKey}' habilitada.`,
+    });
+  };
+}
+
+/**
+ * Middleware para validar ao menos uma permissão granular dentre as informadas
+ */
+function requireAnyPermission(...permKeys: Array<keyof UserPermissions>) {
+  return (req: Request, res: Response, next: () => void) => {
+    const user = (req as any).user as (SessionTokenPayload & { active?: boolean }) | undefined;
+    if (!user) {
+      return res.status(401).json({ success: false, error: 'Usuário não autenticado.' });
+    }
+    if (user.active === false) {
+      return res.status(403).json({
+        success: false,
+        revoked: true,
+        code: 'USER_INACTIVE',
+        error: 'Usuário inativo. Contate o administrador do sistema.',
+      });
+    }
+    if (user.role === 'developer' || permKeys.some((k) => hasUserPermission(user, k))) {
+      return next();
+    }
+    return res.status(403).json({
+      success: false,
+      code: 'PERMISSION_DENIED',
+      error: 'Acesso negado: seu usuário não possui permissão para acessar este recurso.',
     });
   };
 }
@@ -660,51 +744,156 @@ app.get('/api/db/dump-json', async (_req: Request, res: Response) => {
   }
 });
 
-app.get('/api/bootstrap', async (_req: Request, res: Response) => {
+app.get('/api/bootstrap', async (req: Request, res: Response) => {
   const db = getDb();
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : null;
+  let sessionUser: { userId: string; name: string; username: string; role: string; permissions?: UserPermissions; active: boolean; notFound?: boolean } | null = null;
+
+  if (token) {
+    const verified = verifySessionToken(token);
+    if (verified.valid && verified.payload) {
+      const resolved = await resolveEffectiveSessionUser(db, verified.payload);
+      if (resolved && !resolved.notFound && resolved.active !== false && hasAnyUserPermission(resolved)) {
+        sessionUser = resolved;
+      }
+    }
+  }
+
+  const canReadClients = Boolean(
+    sessionUser &&
+      (sessionUser.role === 'developer' ||
+        hasUserPermission(sessionUser, 'dashboardView') ||
+        hasUserPermission(sessionUser, 'clientsView') ||
+        hasUserPermission(sessionUser, 'billingView') ||
+        hasUserPermission(sessionUser, 'billingGenerate') ||
+        hasUserPermission(sessionUser, 'billingSettle') ||
+        hasUserPermission(sessionUser, 'guidesView') ||
+        hasUserPermission(sessionUser, 'guidesCreate') ||
+        hasUserPermission(sessionUser, 'cardsView') ||
+        hasUserPermission(sessionUser, 'reportsView'))
+  );
+  const canReadInvoices = Boolean(
+    sessionUser &&
+      (sessionUser.role === 'developer' ||
+        hasUserPermission(sessionUser, 'dashboardView') ||
+        hasUserPermission(sessionUser, 'clientsView') ||
+        hasUserPermission(sessionUser, 'billingView') ||
+        hasUserPermission(sessionUser, 'billingGenerate') ||
+        hasUserPermission(sessionUser, 'billingSettle') ||
+        hasUserPermission(sessionUser, 'cashClosingGeneralView') ||
+        hasUserPermission(sessionUser, 'guidesCreate') ||
+        hasUserPermission(sessionUser, 'reportsView'))
+  );
+  const canReadGuides = Boolean(
+    sessionUser &&
+      (sessionUser.role === 'developer' ||
+        hasUserPermission(sessionUser, 'guidesView') ||
+        hasUserPermission(sessionUser, 'guidesCreate') ||
+        hasUserPermission(sessionUser, 'billingView') ||
+        hasUserPermission(sessionUser, 'billingSettle') ||
+        hasUserPermission(sessionUser, 'cashClosingGeneralView') ||
+        hasUserPermission(sessionUser, 'reportsView'))
+  );
+  const canReadPlans = Boolean(
+    sessionUser &&
+      (sessionUser.role === 'developer' ||
+        hasUserPermission(sessionUser, 'dashboardView') ||
+        hasUserPermission(sessionUser, 'clientsView') ||
+        hasUserPermission(sessionUser, 'billingView') ||
+        hasUserPermission(sessionUser, 'billingGenerate') ||
+        hasUserPermission(sessionUser, 'cardsView') ||
+        hasUserPermission(sessionUser, 'plansManage') ||
+        hasUserPermission(sessionUser, 'reportsView'))
+  );
+  const canReadPartners = Boolean(
+    sessionUser &&
+      (sessionUser.role === 'developer' ||
+        hasUserPermission(sessionUser, 'dashboardView') ||
+        hasUserPermission(sessionUser, 'guidesView') ||
+        hasUserPermission(sessionUser, 'guidesCreate') ||
+        hasUserPermission(sessionUser, 'partnersManage') ||
+        hasUserPermission(sessionUser, 'reportsView'))
+  );
+  const canReadAllUsers = Boolean(
+    sessionUser &&
+      (sessionUser.role === 'developer' ||
+        sessionUser.role === 'admin' ||
+        hasUserPermission(sessionUser, 'usersManage') ||
+        hasUserPermission(sessionUser, 'cashClosingGeneralView'))
+  );
 
   if (!db) {
     const syncedFallback = syncClientsAndInvoicesStatus(INITIAL_CLIENTS, INITIAL_INVOICES);
+    if (!sessionUser) {
+      return res.json({
+        isPostgres: false,
+        clients: [],
+        invoices: [],
+        usages: [],
+        plans: [],
+        partners: [],
+        settings: DEFAULT_COMPANY_SETTINGS,
+        users: [],
+        guides: [],
+      });
+    }
+    const sanitizedFallbackUsers = sanitizeUsers(INITIAL_USERS);
     return res.json({
       isPostgres: false,
-      clients: syncedFallback.clients,
-      invoices: syncedFallback.invoices,
-      usages: INITIAL_USAGES,
-      plans: INITIAL_PLANS,
-      partners: INITIAL_PARTNERS,
+      clients: canReadClients ? syncedFallback.clients : [],
+      invoices: canReadInvoices ? syncedFallback.invoices : [],
+      usages: canReadClients ? INITIAL_USAGES : [],
+      plans: canReadPlans ? INITIAL_PLANS : [],
+      partners: canReadPartners ? INITIAL_PARTNERS : [],
       settings: DEFAULT_COMPANY_SETTINGS,
-      users: sanitizeUsers(INITIAL_USERS),
-      guides: INITIAL_GUIDES,
+      users: canReadAllUsers
+        ? sanitizedFallbackUsers
+        : sanitizedFallbackUsers.filter((u) => u.id === sessionUser!.userId),
+      guides: canReadGuides ? INITIAL_GUIDES : [],
     });
   }
 
   try {
-    const [rawClients, rawDependents, rawInvoices, rawUsages, rawPlans, rawPartners, rawSettings, rawUsers, rawGuides] =
+    const rawSettings = await db.select().from(companySettingsTable).limit(1);
+
+    // Sem sessão válida/ativa/autorizada: retorna apenas configurações públicas da tela de login
+    if (!sessionUser) {
+      return res.json({
+        isPostgres: true,
+        clients: [],
+        invoices: [],
+        usages: [],
+        plans: [],
+        partners: [],
+        settings: rawSettings[0] || DEFAULT_COMPANY_SETTINGS,
+        users: [],
+        guides: [],
+      });
+    }
+
+    const [rawClients, rawDependents, rawInvoices, rawUsages, rawPlans, rawPartners, rawUsers, rawGuides] =
       await Promise.all([
-        db.select().from(clientsTable),
-        db.select().from(dependentsTable),
-        db.select().from(invoicesTable),
-        db.select().from(benefitUsagesTable),
-        db.select().from(plansTable),
-        db.select().from(partnersTable),
-        db.select().from(companySettingsTable).limit(1),
+        canReadClients ? db.select().from(clientsTable) : Promise.resolve([]),
+        canReadClients ? db.select().from(dependentsTable) : Promise.resolve([]),
+        canReadInvoices ? db.select().from(invoicesTable) : Promise.resolve([]),
+        canReadClients ? db.select().from(benefitUsagesTable) : Promise.resolve([]),
+        canReadPlans ? db.select().from(plansTable) : Promise.resolve([]),
+        canReadPartners ? db.select().from(partnersTable) : Promise.resolve([]),
         db.select().from(usersTable),
-        db.select().from(medicalGuidesTable),
+        canReadGuides ? db.select().from(medicalGuidesTable) : Promise.resolve([]),
       ]);
 
-    // Reagrupa dependentes nos clientes
     const clients = rawClients.map((c) => ({
       ...c,
       dependents: rawDependents.filter((d) => d.clientId === c.id),
     }));
 
-    const baseClients = clients.length > 0 ? clients : INITIAL_CLIENTS;
-    const baseInvoices = rawInvoices.length > 0 ? rawInvoices : INITIAL_INVOICES;
-    const syncedData = syncClientsAndInvoicesStatus(baseClients as any[], baseInvoices as any[]);
+    const syncedData = syncClientsAndInvoicesStatus(clients as any[], rawInvoices as any[]);
 
     // Persiste eventuais status de cliente divergentes no PostgreSQL de forma silenciosa
     if (clients.length > 0) {
-      const staleClients = syncedData.clients.filter((sc, idx) => sc.status !== baseClients[idx]?.status);
+      const staleClients = syncedData.clients.filter((sc, idx) => sc.status !== clients[idx]?.status);
       if (staleClients.length > 0) {
         Promise.all(
           staleClients.map((sc) =>
@@ -714,32 +903,24 @@ app.get('/api/bootstrap', async (_req: Request, res: Response) => {
       }
     }
 
+    const sanitizedDbUsers = sanitizeUsers(rawUsers as any[]);
+
     res.json({
       isPostgres: true,
-      clients: syncedData.clients,
-      invoices: syncedData.invoices,
-      usages: rawUsages.length > 0 ? rawUsages : INITIAL_USAGES,
-      plans: rawPlans.length > 0 ? rawPlans : INITIAL_PLANS,
-      partners: rawPartners.length > 0 ? rawPartners : INITIAL_PARTNERS,
+      clients: canReadClients ? syncedData.clients : [],
+      invoices: canReadInvoices ? syncedData.invoices : [],
+      usages: canReadClients ? rawUsages : [],
+      plans: canReadPlans ? rawPlans : [],
+      partners: canReadPartners ? rawPartners : [],
       settings: rawSettings[0] || DEFAULT_COMPANY_SETTINGS,
-      users: sanitizeUsers((rawUsers.length > 0 ? rawUsers : INITIAL_USERS) as any[]),
-      guides: rawGuides.length > 0 ? rawGuides : INITIAL_GUIDES,
+      users: canReadAllUsers
+        ? sanitizedDbUsers
+        : sanitizedDbUsers.filter((u) => u.id === sessionUser!.userId),
+      guides: canReadGuides ? rawGuides : [],
     });
   } catch (err) {
     console.error('Erro no bootstrap do PostgreSQL:', err);
-    const syncedFallback = syncClientsAndInvoicesStatus(INITIAL_CLIENTS, INITIAL_INVOICES);
-    res.json({
-      isPostgres: false,
-      error: String(err),
-      clients: syncedFallback.clients,
-      invoices: syncedFallback.invoices,
-      usages: INITIAL_USAGES,
-      plans: INITIAL_PLANS,
-      partners: INITIAL_PARTNERS,
-      settings: DEFAULT_COMPANY_SETTINGS,
-      users: INITIAL_USERS,
-      guides: INITIAL_GUIDES,
-    });
+    return sendSafeError(res, 500, err, 'Falha ao carregar dados iniciais do servidor.');
   }
 });
 
@@ -747,26 +928,31 @@ app.get('/api/bootstrap', async (_req: Request, res: Response) => {
 // Rotas de Clientes e Dependentes
 // ---------------------------------------------------------------------------
 
-app.get('/api/clients', async (_req: Request, res: Response) => {
-  const db = getDb();
-  if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+app.get(
+  '/api/clients',
+  authenticateToken,
+  requirePermission('clientsView'),
+  async (_req: Request, res: Response) => {
+    const db = getDb();
+    if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
 
-  try {
-    const [rawClients, rawDependents] = await Promise.all([
-      db.select().from(clientsTable),
-      db.select().from(dependentsTable),
-    ]);
+    try {
+      const [rawClients, rawDependents] = await Promise.all([
+        db.select().from(clientsTable),
+        db.select().from(dependentsTable),
+      ]);
 
-    const clients = rawClients.map((c) => ({
-      ...c,
-      dependents: rawDependents.filter((d) => d.clientId === c.id),
-    }));
+      const clients = rawClients.map((c) => ({
+        ...c,
+        dependents: rawDependents.filter((d) => d.clientId === c.id),
+      }));
 
-    res.json(clients);
-  } catch (err) {
-    return sendSafeError(res, 500, err, 'Falha ao consultar clientes no banco.');
+      res.json(clients);
+    } catch (err) {
+      return sendSafeError(res, 500, err, 'Falha ao consultar clientes no banco.');
+    }
   }
-});
+);
 
 app.post('/api/clients', authenticateToken, requirePermission('clientsCreateEdit'), async (req: Request, res: Response) => {
   const db = getDb();
@@ -950,17 +1136,27 @@ app.delete('/api/clients/:id', authenticateToken, requirePermission('clientsDele
 // Rotas de Faturas e Boletos
 // ---------------------------------------------------------------------------
 
-app.get('/api/invoices', async (_req: Request, res: Response) => {
-  const db = getDb();
-  if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+app.get(
+  '/api/invoices',
+  authenticateToken,
+  requireAnyPermission(
+    'billingView',
+    'billingGenerate',
+    'billingSettle',
+    'cashClosingGeneralView'
+  ),
+  async (_req: Request, res: Response) => {
+    const db = getDb();
+    if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
 
-  try {
-    const invoices = await db.select().from(invoicesTable);
-    res.json(invoices);
-  } catch (err) {
-    return sendSafeError(res, 500, err, 'Falha ao consultar faturas.');
+    try {
+      const invoices = await db.select().from(invoicesTable);
+      res.json(invoices);
+    } catch (err) {
+      return sendSafeError(res, 500, err, 'Falha ao consultar faturas.');
+    }
   }
-});
+);
 
 app.post('/api/invoices', authenticateToken, requirePermission('billingGenerate'), async (req: Request, res: Response) => {
   const db = getDb();
@@ -1431,8 +1627,20 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
       return res.status(statusCode).json({ success: false, ...failure });
     }
 
-    if (user.active === false) {
-      return res.status(403).json({ success: false, message: 'Usuário inativo. Contate o administrador do sistema.' });
+    if (user.active === false || String(user.active) === 'false') {
+      return res.status(403).json({
+        success: false,
+        code: 'USER_INACTIVE',
+        message: 'Usuário inativo. Contate o administrador do sistema.',
+      });
+    }
+
+    if (!hasAnyUserPermission(user)) {
+      return res.status(403).json({
+        success: false,
+        code: 'NO_PERMISSIONS',
+        message: 'Seu usuário não possui nenhuma permissão de acesso configurada. Contate o administrador do sistema.',
+      });
     }
 
     // Sucesso na autenticação: limpa tentativas falhas registradas
@@ -1463,7 +1671,51 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
       token,
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: String(err) });
+    res.status(500).json({
+      success: false,
+      message: 'Erro interno no servidor de autenticação.',
+      error: String(err),
+    });
+  }
+});
+
+app.get('/api/auth/me', authenticateToken, async (req: Request, res: Response) => {
+  const db = getDb();
+  const authUser = (req as any).user as (SessionTokenPayload & { active?: boolean }) | undefined;
+  if (!authUser) {
+    return res.status(401).json({ success: false, revoked: true, error: 'Sessão não autenticada.' });
+  }
+
+  try {
+    if (db && authUser.userId && authUser.userId !== 'legacy_session') {
+      const rows = await db.select().from(usersTable).where(eq(usersTable.id, authUser.userId));
+      if (!rows[0]) {
+        return res.status(401).json({
+          success: false,
+          revoked: true,
+          code: 'SESSION_INVALID',
+          error: 'Usuário não encontrado.',
+        });
+      }
+      return res.json({ success: true, user: sanitizeUser(rows[0]) });
+    }
+    const mem = INITIAL_USERS.find((u) => u.id === authUser.userId);
+    if (mem) {
+      return res.json({ success: true, user: sanitizeUser(mem) });
+    }
+    return res.json({
+      success: true,
+      user: sanitizeUser({
+        id: authUser.userId,
+        name: authUser.name,
+        username: authUser.username,
+        role: authUser.role,
+        permissions: authUser.permissions,
+        active: authUser.active !== false,
+      }),
+    });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Falha ao validar sessão do operador.');
   }
 });
 
@@ -1493,12 +1745,17 @@ app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
       return res.status(401).json({ success: false, message: 'Credenciais de supervisor incorretas.' });
     }
 
+    if (user.active === false) {
+      return res.status(403).json({ success: false, message: 'Este supervisor está inativo no sistema.' });
+    }
+
     const passwordValid = await verifyPassword(password, user.password);
     if (!passwordValid) {
       return res.status(401).json({ success: false, message: 'Credenciais de supervisor incorretas.' });
     }
 
     const hasPermission =
+      user.role === 'developer' ||
       user.role === 'admin' ||
       user.role === 'supervisor' ||
       user.permissions?.guidesAuthorizeOverdue === true;
@@ -1529,22 +1786,35 @@ app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
       },
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: String(err) });
+    res.status(500).json({ success: false, message: 'Falha ao validar supervisor.', error: String(err) });
   }
 });
 
-app.get('/api/users', async (_req: Request, res: Response) => {
+app.get('/api/users', authenticateToken, async (req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.json(sanitizeUsers(INITIAL_USERS));
+  const authUser = (req as any).user as SessionTokenPayload | undefined;
+  const canReadAll = Boolean(
+    authUser &&
+      (authUser.role === 'developer' ||
+        authUser.role === 'admin' ||
+        hasUserPermission(authUser, 'usersManage') ||
+        hasUserPermission(authUser, 'cashClosingGeneralView'))
+  );
+
+  if (!db) {
+    const sanitized = sanitizeUsers(INITIAL_USERS);
+    return res.json(canReadAll ? sanitized : sanitized.filter((u) => u.id === authUser?.userId));
+  }
   try {
     const list = await db.select().from(usersTable);
-    res.json(sanitizeUsers((list.length > 0 ? list : INITIAL_USERS) as any[]));
+    const sanitized = sanitizeUsers((list.length > 0 ? list : INITIAL_USERS) as any[]);
+    res.json(canReadAll ? sanitized : sanitized.filter((u) => u.id === authUser?.userId));
   } catch (err) {
     res.status(500).json({ error: String(err) });
   }
 });
 
-app.post('/api/users', authenticateToken, requireRole('admin'), async (req: Request, res: Response) => {
+app.post('/api/users', authenticateToken, requirePermission('usersManage'), async (req: Request, res: Response) => {
   const db = getDb();
   const u = req.body;
   if (!u || !u.username || !u.name) {
@@ -1625,7 +1895,7 @@ app.post('/api/users', authenticateToken, requireRole('admin'), async (req: Requ
   }
 });
 
-app.put('/api/users/:id', authenticateToken, requireRole('admin'), async (req: Request, res: Response) => {
+app.put('/api/users/:id', authenticateToken, requirePermission('usersManage'), async (req: Request, res: Response) => {
   const db = getDb();
   const { id } = req.params;
   const u = req.body;
@@ -1701,7 +1971,7 @@ app.put('/api/users/:id', authenticateToken, requireRole('admin'), async (req: R
   }
 });
 
-app.delete('/api/users/:id', authenticateToken, requireRole('admin'), async (req: Request, res: Response) => {
+app.delete('/api/users/:id', authenticateToken, requirePermission('usersManage'), async (req: Request, res: Response) => {
   const db = getDb();
   const { id } = req.params;
 
@@ -1843,16 +2113,24 @@ app.delete('/api/partners/:id', authenticateToken, requirePermission('partnersMa
 // Rotas de Guias de Atendimento Médico
 // ---------------------------------------------------------------------------
 
-app.get('/api/guides', async (_req: Request, res: Response) => {
-  const db = getDb();
-  if (!db) return res.json(INITIAL_GUIDES);
-  try {
-    const list = await db.select().from(medicalGuidesTable).orderBy(desc(medicalGuidesTable.createdAt));
-    res.json(list);
-  } catch (err) {
-    return sendSafeError(res, 500, err, 'Falha ao consultar guias médicas.');
+app.get(
+  '/api/guides',
+  authenticateToken,
+  requireAnyPermission(
+    'guidesView',
+    'guidesCreate'
+  ),
+  async (_req: Request, res: Response) => {
+    const db = getDb();
+    if (!db) return res.json(INITIAL_GUIDES);
+    try {
+      const list = await db.select().from(medicalGuidesTable).orderBy(desc(medicalGuidesTable.createdAt));
+      res.json(list);
+    } catch (err) {
+      return sendSafeError(res, 500, err, 'Falha ao consultar guias médicas.');
+    }
   }
-});
+);
 
 app.post('/api/guides', authenticateToken, requirePermission('guidesCreate'), async (req: Request, res: Response) => {
   const db = getDb();
@@ -2696,14 +2974,32 @@ app.delete('/api/audit-logs/prune', authenticateToken, async (req: Request, res:
 async function resolveEffectiveSessionUser(
   db: ReturnType<typeof getDb>,
   authUser?: SessionTokenPayload
-): Promise<{ userId: string; name: string; username: string; role: string; permissions?: UserPermissions } | null> {
+): Promise<{
+  userId: string;
+  name: string;
+  username: string;
+  role: string;
+  permissions?: UserPermissions;
+  active: boolean;
+  notFound?: boolean;
+} | null> {
   if (!authUser) return null;
-  let effective: { userId: string; name: string; username: string; role: string; permissions?: UserPermissions } = {
+  let effective: {
+    userId: string;
+    name: string;
+    username: string;
+    role: string;
+    permissions?: UserPermissions;
+    active: boolean;
+    notFound?: boolean;
+  } = {
     userId: authUser.userId,
     name: authUser.name,
     username: authUser.username,
     role: authUser.role,
     permissions: authUser.permissions,
+    active: true,
+    notFound: false,
   };
   if (authUser.userId && authUser.userId !== 'legacy_session') {
     if (db) {
@@ -2716,10 +3012,18 @@ async function resolveEffectiveSessionUser(
             username: rows[0].username,
             role: rows[0].role,
             permissions: (rows[0].permissions as UserPermissions) || authUser.permissions,
+            active: rows[0].active !== false,
+            notFound: false,
+          };
+        } else {
+          effective = {
+            ...effective,
+            active: false,
+            notFound: true,
           };
         }
       } catch {
-        // Fallback para payload do token
+        // Fallback para payload do token apenas em erro transitório de leitura
       }
     } else {
       const memUser = INITIAL_USERS.find((u) => u.id === authUser.userId);
@@ -2730,6 +3034,14 @@ async function resolveEffectiveSessionUser(
           username: memUser.username,
           role: memUser.role,
           permissions: memUser.permissions,
+          active: memUser.active !== false,
+          notFound: false,
+        };
+      } else {
+        effective = {
+          ...effective,
+          active: false,
+          notFound: true,
         };
       }
     }
@@ -2971,9 +3283,15 @@ app.get('/api/rls-script', (_req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 
 async function startServer() {
+  const httpServer = http.createServer(app);
+
   if (!isProduction) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: { server: httpServer },
+        ...(process.env.DISABLE_HMR === 'true' ? { watch: null } : {}),
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2985,7 +3303,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 Servidor BeneSaúde ativo em http://localhost:${PORT}`);
   });
 }

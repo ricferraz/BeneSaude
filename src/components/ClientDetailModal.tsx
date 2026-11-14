@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Client, Plan, Invoice, BenefitUsage, Dependent, Relationship, PaymentMethod, CompanySettings } from '../types';
+import { Client, Plan, Invoice, BenefitUsage, Dependent, Relationship, PaymentMethod, CompanySettings, User as UserType } from '../types';
 import {
   formatCurrency,
   formatCPF,
@@ -18,6 +18,11 @@ import {
   getCurrentDateBR,
   getEffectiveClientStatus,
   getEffectiveInvoiceStatus,
+  canCreateEditClients,
+  canDeleteClients,
+  canViewCards,
+  canViewBilling,
+  canGenerateBilling,
 } from '../utils/formatters';
 import { DigitalCardItem } from './DigitalCardItem';
 import { QRCodeDisplay } from './QRCodeDisplay';
@@ -36,6 +41,7 @@ interface ClientDetailModalProps {
   allPlans?: Plan[];
   invoices: Invoice[];
   settings?: CompanySettings;
+  currentUser?: UserType | null;
   onClose: () => void;
   onUpdateClient: (updatedClient: Client) => void;
   onDeleteClient?: (clientId: string) => void;
@@ -51,6 +57,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   allPlans = [],
   invoices,
   settings,
+  currentUser,
   onClose,
   onUpdateClient,
   onDeleteClient,
@@ -59,7 +66,29 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   onBatchGenerateInvoices,
   onPromoteDependent,
 }) => {
+  const canEditClient = canCreateEditClients(currentUser);
+  const canDeleteClient = canDeleteClients(currentUser) && Boolean(onDeleteClient);
+  const canAccessCardTab = canViewCards(currentUser);
+  const canViewInvoicesTab = canViewBilling(currentUser);
+  const canGenerateBoletosTab = canGenerateBilling(currentUser);
+
   const [activeTab, setActiveTab] = useState<'overview' | 'card' | 'invoices' | 'boletos'>('overview');
+
+  useEffect(() => {
+    if (activeTab === 'card' && !canAccessCardTab) {
+      setActiveTab('overview');
+    } else if (activeTab === 'invoices' && !canViewInvoicesTab) {
+      setActiveTab('overview');
+    } else if (activeTab === 'boletos' && !canGenerateBoletosTab) {
+      setActiveTab('overview');
+    }
+  }, [activeTab, canAccessCardTab, canViewInvoicesTab, canGenerateBoletosTab]);
+
+  useEffect(() => {
+    if (!canEditClient && isEditingTitular) {
+      setIsEditingTitular(false);
+    }
+  }, [canEditClient]);
 
   // Competências futuras para carnê
   const availableFutureMonths = useMemo<CompetenceOption[]>(() => {
@@ -207,7 +236,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   // Salvar alterações nos dados do Titular
   const handleSaveTitular = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!editName.trim()) return;
+    if (!canEditClient || !editName.trim()) return;
 
     const updated: Client = {
       ...client,
@@ -236,6 +265,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
   // Alteração rápida apenas do dia de vencimento
   const handleQuickChangeDueDay = (newDay: number) => {
+    if (!canEditClient) return;
     setEditDueDay(newDay);
     onUpdateClient({
       ...client,
@@ -249,6 +279,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
   // Iniciar e salvar edição de dependente
   const handleStartEditDependent = (dep: Dependent) => {
+    if (!canEditClient) return;
     setEditingDependentId(dep.id);
     setEditDepName(dep.name);
     setEditDepCpf(dep.cpf === 'Não informado' ? '' : dep.cpf);
@@ -258,7 +289,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   };
 
   const handleSaveEditDependent = (depId: string) => {
-    if (!editDepName.trim()) return;
+    if (!canEditClient || !editDepName.trim()) return;
 
     const updatedDeps = client.dependents.map((d) => {
       if (d.id === depId) {
@@ -346,7 +377,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   };
 
   const handleSaveNewDependent = () => {
-    if (!newDepName.trim()) return;
+    if (!canEditClient || !newDepName.trim()) return;
 
     const newDep: Dependent = {
       id: `dep_${Date.now()}`,
@@ -376,6 +407,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   };
 
   const handleRemoveDependent = (depId: string) => {
+    if (!canEditClient) return;
     const updated = {
       ...client,
       dependents: client.dependents.filter((d) => d.id !== depId),
@@ -388,6 +420,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const paidInvoicesCount = clientInvoices.filter((inv) => inv.status === 'paid').length;
 
   const handleChangePlanSubmit = () => {
+    if (!canEditClient) return;
     setPlanChangeError(null);
     if (newPlanId !== client.planId) {
       const targetPlan = allPlans.find((p) => p.id === newPlanId);
@@ -405,6 +438,10 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
   // Cancelar ou Reativar Cliente confirmado
   const handleConfirmToggleCancel = () => {
+    if (!canEditClient) {
+      setShowCancelConfirm(false);
+      return;
+    }
     const isReactivating = client.status === 'cancelled';
     const todayBR = getCurrentDateBR();
 
@@ -427,6 +464,10 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
   // Excluir cliente permanentemente confirmado
   const handleConfirmDelete = () => {
+    if (!canDeleteClient) {
+      setShowDeleteConfirm(false);
+      return;
+    }
     if (hasPaidInvoices) {
       setShowDeleteConfirm(false);
       setShowDeleteBlockedNotice(true);
@@ -482,6 +523,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
   // Executa migração de Particular para Conveniado com geração da 1ª fatura proporcional
   const handleConfirmMigration = () => {
+    if (!canEditClient) return;
     setIsMigrating(true);
     const todayBR = getCurrentDateBR();
     const titularCardNumber = generateCardNumber('5040');
@@ -583,7 +625,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     : 'Ativo & Regular'}
                 </span>
 
-                {isParticular && (
+                {isParticular && canEditClient && (
                   <button
                     type="button"
                     onClick={() => setShowMigrateModal(true)}
@@ -640,44 +682,50 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
             <span>Dados & Dependentes ({client.dependents.length})</span>
           </button>
 
-          <button
-            onClick={() => setActiveTab('card')}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
-              activeTab === 'card'
-                ? 'border-sky-600 text-sky-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <CreditCard className="w-4 h-4" />
-            <span>Carteirinha Digital</span>
-          </button>
+          {canAccessCardTab && (
+            <button
+              onClick={() => setActiveTab('card')}
+              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
+                activeTab === 'card'
+                  ? 'border-sky-600 text-sky-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <CreditCard className="w-4 h-4" />
+              <span>Carteirinha Digital</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab('invoices')}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-all cursor-pointer relative ${
-              activeTab === 'invoices'
-                ? 'border-sky-600 text-sky-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Receipt className="w-4 h-4" />
-            <span>Faturas & Cobrança ({clientInvoices.length})</span>
-            {isOverdue && (
-              <span className="w-2 h-2 rounded-full bg-rose-600"></span>
-            )}
-          </button>
+          {canViewInvoicesTab && (
+            <button
+              onClick={() => setActiveTab('invoices')}
+              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-all cursor-pointer relative ${
+                activeTab === 'invoices'
+                  ? 'border-sky-600 text-sky-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Receipt className="w-4 h-4" />
+              <span>Faturas & Cobrança ({clientInvoices.length})</span>
+              {isOverdue && (
+                <span className="w-2 h-2 rounded-full bg-rose-600"></span>
+              )}
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab('boletos')}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
-              activeTab === 'boletos'
-                ? 'border-sky-600 text-sky-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Printer className="w-4 h-4" />
-            <span>Emissão de Boletos</span>
-          </button>
+          {canGenerateBoletosTab && (
+            <button
+              onClick={() => setActiveTab('boletos')}
+              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
+                activeTab === 'boletos'
+                  ? 'border-sky-600 text-sky-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Printer className="w-4 h-4" />
+              <span>Emissão de Boletos</span>
+            </button>
+          )}
         </div>
 
         {/* Conteúdo das Abas */}
@@ -694,12 +742,14 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                       Este cliente possui fatura em atraso. O cartão está temporariamente suspenso para uso.
                     </span>
                   </div>
-                  <button
-                    onClick={() => setActiveTab('invoices')}
-                    className="shrink-0 px-2.5 py-1 font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-md transition-colors cursor-pointer"
-                  >
-                    Ver Fatura & Cobrar
-                  </button>
+                  {canViewInvoicesTab && (
+                    <button
+                      onClick={() => setActiveTab('invoices')}
+                      className="shrink-0 px-2.5 py-1 font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-md transition-colors cursor-pointer"
+                    >
+                      Ver Fatura & Cobrar
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -728,14 +778,16 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                               </p>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => onPromoteDependent?.(dep, client)}
-                            className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 font-bold text-xs text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs transition-colors cursor-pointer"
-                          >
-                            <Sparkles className="w-3.5 h-3.5" />
-                            <span>Contratar Plano Individual</span>
-                          </button>
+                          {canEditClient && onPromoteDependent && (
+                            <button
+                              type="button"
+                              onClick={() => onPromoteDependent?.(dep, client)}
+                              className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 font-bold text-xs text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>Contratar Plano Individual</span>
+                            </button>
+                          )}
                         </div>
                       );
                     }
@@ -759,14 +811,16 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                               </p>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => onPromoteDependent?.(dep, client)}
-                            className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 font-bold text-xs text-amber-950 bg-amber-200 hover:bg-amber-300 border border-amber-300 rounded-lg shadow-xs transition-colors cursor-pointer"
-                          >
-                            <Sparkles className="w-3.5 h-3.5 text-amber-800" />
-                            <span>Antecipar Plano Individual</span>
-                          </button>
+                          {canEditClient && onPromoteDependent && (
+                            <button
+                              type="button"
+                              onClick={() => onPromoteDependent?.(dep, client)}
+                              className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 font-bold text-xs text-amber-950 bg-amber-200 hover:bg-amber-300 border border-amber-300 rounded-lg shadow-xs transition-colors cursor-pointer"
+                            >
+                              <Sparkles className="w-3.5 h-3.5 text-amber-800" />
+                              <span>Antecipar Plano Individual</span>
+                            </button>
+                          )}
                         </div>
                       );
                     }
@@ -776,7 +830,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               )}
 
               {/* Formulário de Edição do Titular ou Cards Informativos */}
-              {isEditingTitular ? (
+              {isEditingTitular && canEditClient ? (
                 <form onSubmit={handleSaveTitular} className="p-4 rounded-xl border border-sky-300 bg-sky-50/50 space-y-4 animate-in fade-in duration-150">
                   <div className="flex items-center justify-between border-b border-sky-200 pb-2">
                     <div className="font-bold text-xs text-sky-950 uppercase tracking-wider flex items-center gap-1.5">
@@ -951,30 +1005,32 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                       <div className="font-bold text-slate-900 uppercase tracking-wider text-[11px]">
                         Contato & Documentos
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditName(client.name);
-                          setEditCpf(client.cpf);
-                          setEditRg(client.rg);
-                          setEditBirthDate(client.birthDate);
-                          setEditPhone(client.phone);
-                          setEditEmail(client.email);
-                          setEditDueDay(client.dueDay);
-                          setEditStreet(client.address?.street || '');
-                          setEditNumber(client.address?.number || '');
-                          setEditComplement(client.address?.complement || '');
-                          setEditNeighborhood(client.address?.neighborhood || '');
-                          setEditCity(client.address?.city || '');
-                          setEditState(client.address?.state || 'SP');
-                          setEditCep(client.address?.cep || '');
-                          setIsEditingTitular(true);
-                        }}
-                        className="text-[11px] font-semibold text-sky-600 hover:text-sky-700 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit3 className="w-3 h-3" />
-                        <span>Editar Dados</span>
-                      </button>
+                      {canEditClient && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditName(client.name);
+                            setEditCpf(client.cpf);
+                            setEditRg(client.rg);
+                            setEditBirthDate(client.birthDate);
+                            setEditPhone(client.phone);
+                            setEditEmail(client.email);
+                            setEditDueDay(client.dueDay);
+                            setEditStreet(client.address?.street || '');
+                            setEditNumber(client.address?.number || '');
+                            setEditComplement(client.address?.complement || '');
+                            setEditNeighborhood(client.address?.neighborhood || '');
+                            setEditCity(client.address?.city || '');
+                            setEditState(client.address?.state || 'SP');
+                            setEditCep(client.address?.cep || '');
+                            setIsEditingTitular(true);
+                          }}
+                          className="text-[11px] font-semibold text-sky-600 hover:text-sky-700 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>Editar Dados</span>
+                        </button>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 text-slate-600">
                       <Phone className="w-3.5 h-3.5 text-slate-400" />
@@ -1019,25 +1075,27 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         Este cliente está registrado como <strong>Particular</strong>. Não possui contrato de plano de saúde nem mensalidades ativas. Suas guias e consultas são pagas de forma avulsa por procedimento emitido.
                       </p>
 
-                      <div className="p-3 bg-white rounded-lg border border-amber-200 space-y-2">
-                        <div className="flex items-center justify-between font-semibold text-slate-800">
-                          <span>Migração para Plano Conveniado:</span>
-                          <span className="text-[11px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                            Histórico Preservado
-                          </span>
+                      {canEditClient && (
+                        <div className="p-3 bg-white rounded-lg border border-amber-200 space-y-2">
+                          <div className="flex items-center justify-between font-semibold text-slate-800">
+                            <span>Migração para Plano Conveniado:</span>
+                            <span className="text-[11px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                              Histórico Preservado
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Deseja que este cliente passe a ter carteirinha oficial de convênio e pague mensalidades? Você pode migrá-lo agora com geração da 1ª mensalidade proporcional.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setShowMigrateModal(true)}
+                            className="w-full py-2 px-3 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-lg shadow-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
+                          >
+                            <Sparkles className="w-4 h-4" />
+                            <span>Migrar de Particular para Conveniado</span>
+                          </button>
                         </div>
-                        <p className="text-[11px] text-slate-500">
-                          Deseja que este cliente passe a ter carteirinha oficial de convênio e pague mensalidades? Você pode migrá-lo agora com geração da 1ª mensalidade proporcional.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setShowMigrateModal(true)}
-                          className="w-full py-2 px-3 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-lg shadow-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
-                        >
-                          <Sparkles className="w-4 h-4" />
-                          <span>Migrar de Particular para Conveniado</span>
-                        </button>
-                      </div>
+                      )}
                     </div>
                   ) : (
                     <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5 text-xs">
@@ -1045,7 +1103,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         <div className="font-bold text-slate-900 uppercase tracking-wider text-[11px]">
                           Plano & Vencimento
                         </div>
-                        {allPlans.length > 0 && !isChangingPlan && (
+                        {allPlans.length > 0 && !isChangingPlan && canEditClient && (
                           <button
                             onClick={() => setIsChangingPlan(true)}
                             className="text-[11px] font-semibold text-sky-600 hover:text-sky-700 inline-flex items-center gap-1 cursor-pointer"
@@ -1155,19 +1213,25 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                           <span className="font-semibold text-slate-800">Dia de Vencimento:</span>
                           <div className="flex items-center gap-1.5">
                             <span className="text-[11px] text-slate-500">Todo dia</span>
-                            <select
-                              value={client.dueDay}
-                              onChange={(e) => handleQuickChangeDueDay(Number(e.target.value))}
-                              className="px-2.5 py-1 text-xs font-extrabold text-sky-900 bg-white border-2 border-sky-400 rounded-lg shadow-2xs cursor-pointer focus:ring-2 focus:ring-sky-500"
-                              title="Clique para alterar a data de vencimento mensal deste cliente"
-                            >
-                              <option value={5}>05</option>
-                              <option value={10}>10</option>
-                              <option value={15}>15</option>
-                              <option value={20}>20</option>
-                              <option value={25}>25</option>
-                              <option value={28}>28</option>
-                            </select>
+                            {canEditClient ? (
+                              <select
+                                value={client.dueDay}
+                                onChange={(e) => handleQuickChangeDueDay(Number(e.target.value))}
+                                className="px-2.5 py-1 text-xs font-extrabold text-sky-900 bg-white border-2 border-sky-400 rounded-lg shadow-2xs cursor-pointer focus:ring-2 focus:ring-sky-500"
+                                title="Clique para alterar a data de vencimento mensal deste cliente"
+                              >
+                                <option value={5}>05</option>
+                                <option value={10}>10</option>
+                                <option value={15}>15</option>
+                                <option value={20}>20</option>
+                                <option value={25}>25</option>
+                                <option value={28}>28</option>
+                              </select>
+                            ) : (
+                              <span className="px-2.5 py-1 text-xs font-extrabold text-slate-800 bg-white border border-slate-200 rounded-lg">
+                                {String(client.dueDay).padStart(2, '0')}
+                              </span>
+                            )}
                           </div>
                         </div>
                         {dueDayNotice && (
@@ -1193,87 +1257,93 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               )}
 
               {/* Bloco de Gestão do Contrato: Cancelamento e Exclusão Segura */}
-              <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                  <div>
-                    <h5 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                      <UserX className="w-4 h-4 text-slate-500" />
-                      <span>Situação do Contrato & Ações Cadastrais</span>
-                    </h5>
-                    <p className="text-[11px] text-slate-500">
-                      {client.status === 'cancelled'
-                        ? 'Contrato atualmente inativo/cancelado. Cartões estão suspensos na rede.'
-                        : 'Contrato ativo. O cliente pode ser cancelado ou excluído caso não tenha pagamentos.'}
-                    </p>
-                  </div>
+              {(canEditClient || canDeleteClient) && (
+                <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                    <div>
+                      <h5 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                        <UserX className="w-4 h-4 text-slate-500" />
+                        <span>Situação do Contrato & Ações Cadastrais</span>
+                      </h5>
+                      <p className="text-[11px] text-slate-500">
+                        {client.status === 'cancelled'
+                          ? 'Contrato atualmente inativo/cancelado. Cartões estão suspensos na rede.'
+                          : 'Contrato ativo. O cliente pode ser cancelado ou excluído caso não tenha pagamentos.'}
+                      </p>
+                    </div>
 
-                  <div className="flex items-center gap-2">
-                    {/* Botão de Cancelar / Reativar */}
-                    <button
-                      type="button"
-                      onClick={() => setShowCancelConfirm(true)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-                        client.status === 'cancelled'
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
-                          : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                      }`}
-                    >
-                      {client.status === 'cancelled' ? (
-                        <>
-                          <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Reativar Cliente</span>
-                        </>
-                      ) : (
-                        <>
-                          <UserX className="w-3.5 h-3.5 text-amber-700" />
-                          <span>Cancelar Assinatura</span>
-                        </>
+                    <div className="flex items-center gap-2">
+                      {/* Botão de Cancelar / Reativar */}
+                      {canEditClient && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCancelConfirm(true)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                            client.status === 'cancelled'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                              : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                          }`}
+                        >
+                          {client.status === 'cancelled' ? (
+                            <>
+                              <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Reativar Cliente</span>
+                            </>
+                          ) : (
+                            <>
+                              <UserX className="w-3.5 h-3.5 text-amber-700" />
+                              <span>Cancelar Assinatura</span>
+                            </>
+                          )}
+                        </button>
                       )}
-                    </button>
 
-                    {/* Botão de Excluir Cadastro (apenas se não houver pagamentos registrados) */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (hasPaidInvoices) {
-                          setShowDeleteBlockedNotice(true);
-                        } else {
-                          setShowDeleteConfirm(true);
-                        }
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-                        hasPaidInvoices
-                          ? 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
-                          : 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
-                      }`}
-                      title={
-                        hasPaidInvoices
-                          ? 'Não é possível excluir cliente com histórico de pagamentos confirmados. Use Cancelar.'
-                          : 'Excluir permanentemente este cliente e faturas em aberto'
-                      }
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Excluir Cadastro</span>
-                    </button>
+                      {/* Botão de Excluir Cadastro (apenas se possuir permissão e sem pagamentos registrados) */}
+                      {canDeleteClient && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (hasPaidInvoices) {
+                              setShowDeleteBlockedNotice(true);
+                            } else {
+                              setShowDeleteConfirm(true);
+                            }
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                            hasPaidInvoices
+                              ? 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
+                              : 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
+                          }`}
+                          title={
+                            hasPaidInvoices
+                              ? 'Não é possível excluir cliente com histórico de pagamentos confirmados. Use Cancelar.'
+                              : 'Excluir permanentemente este cliente e faturas em aberto'
+                          }
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Excluir Cadastro</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {hasPaidInvoices ? (
+                    <div className="text-[11px] text-slate-500 flex items-center gap-1.5 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                      <ShieldAlert className="w-4 h-4 text-sky-600 shrink-0" />
+                      <span>
+                        Este cliente possui <strong>{paidInvoicesCount} pagamento(s) confirmado(s)</strong> no histórico contábil. A exclusão permanente é bloqueada por segurança fiscal; para encerrar o benefício, marque como <strong>Cancelado</strong>.
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-emerald-700 flex items-center gap-1.5 bg-emerald-50/60 p-2.5 rounded-lg border border-emerald-200">
+                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>
+                        Cliente sem pagamentos confirmados registrados. A exclusão permanente é permitida.
+                      </span>
+                    </div>
+                  )}
                 </div>
-
-                {hasPaidInvoices ? (
-                  <div className="text-[11px] text-slate-500 flex items-center gap-1.5 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                    <ShieldAlert className="w-4 h-4 text-sky-600 shrink-0" />
-                    <span>
-                      Este cliente possui <strong>{paidInvoicesCount} pagamento(s) confirmado(s)</strong> no histórico contábil. A exclusão permanente é bloqueada por segurança fiscal; para encerrar o benefício, marque como <strong>Cancelado</strong>.
-                    </span>
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-emerald-700 flex items-center gap-1.5 bg-emerald-50/60 p-2.5 rounded-lg border border-emerald-200">
-                    <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>
-                      Cliente sem pagamentos confirmados registrados. A exclusão permanente é permitida.
-                    </span>
-                  </div>
-                )}
-              </div>
+              )}
 
               {/* Dependentes da Família */}
               <div>
@@ -1288,7 +1358,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     </p>
                   </div>
 
-                  {!showAddDep && (
+                  {!showAddDep && canEditClient && (
                     <button
                       onClick={() => setShowAddDep(true)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 transition-colors cursor-pointer"
@@ -1300,7 +1370,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 </div>
 
                 {/* Formulário de adicionar dependente inline */}
-                {showAddDep && (
+                {showAddDep && canEditClient && (
                   <div className="p-4 mb-4 rounded-xl border border-sky-200 bg-sky-50/40 space-y-3 animate-in fade-in duration-150">
                     <div className="font-bold text-xs text-sky-900">
                       Novo Dependente para {client.name}
@@ -1390,7 +1460,9 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                           <th className="px-3.5 py-2.5 font-semibold">Parentesco</th>
                           <th className="px-3.5 py-2.5 font-semibold">CPF & Idade</th>
                           <th className="px-3.5 py-2.5 font-semibold">Condição & Limite 21 Anos</th>
-                          <th className="px-3.5 py-2.5 font-semibold text-right">Ações</th>
+                          {canEditClient && (
+                            <th className="px-3.5 py-2.5 font-semibold text-right">Ações</th>
+                          )}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -1398,7 +1470,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                           const ageStatus = calculateDependentAgeStatus(dep.birthDate, dep.isPcd);
 
                           // Se estiver editando este dependente
-                          if (editingDependentId === dep.id) {
+                          if (editingDependentId === dep.id && canEditClient) {
                             return (
                               <tr key={dep.id} className="bg-sky-50/70 border-y-2 border-sky-400 animate-in fade-in duration-150">
                                 <td colSpan={5} className="p-3.5">
@@ -1549,38 +1621,40 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   </div>
                                 )}
                               </td>
-                              <td className="px-3.5 py-2.5 text-right">
-                                <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                                  {(ageStatus.status === 'expired' || ageStatus.status === 'warning_90') && (
+                              {canEditClient && (
+                                <td className="px-3.5 py-2.5 text-right">
+                                  <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                                    {(ageStatus.status === 'expired' || ageStatus.status === 'warning_90') && onPromoteDependent && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onPromoteDependent?.(dep, client)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-md shadow-xs transition-colors cursor-pointer"
+                                        title="Contratar plano individual reaproveitando os dados preenchidos"
+                                      >
+                                        <Sparkles className="w-3 h-3" />
+                                        <span>Plano Individual</span>
+                                      </button>
+                                    )}
+
                                     <button
-                                      type="button"
-                                      onClick={() => onPromoteDependent?.(dep, client)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-md shadow-xs transition-colors cursor-pointer"
-                                      title="Contratar plano individual reaproveitando os dados preenchidos"
+                                      onClick={() => handleStartEditDependent(dep)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-md transition-colors cursor-pointer"
+                                      title="Alterar dados deste dependente"
                                     >
-                                      <Sparkles className="w-3 h-3" />
-                                      <span>Plano Individual</span>
+                                      <Edit3 className="w-3 h-3" />
+                                      <span>Editar</span>
                                     </button>
-                                  )}
 
-                                  <button
-                                    onClick={() => handleStartEditDependent(dep)}
-                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-md transition-colors cursor-pointer"
-                                    title="Alterar dados deste dependente"
-                                  >
-                                    <Edit3 className="w-3 h-3" />
-                                    <span>Editar</span>
-                                  </button>
-
-                                  <button
-                                    onClick={() => handleRemoveDependent(dep.id)}
-                                    className="text-slate-400 hover:text-rose-600 p-1 rounded-md transition-colors cursor-pointer"
-                                    title="Remover dependente"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </td>
+                                    <button
+                                      onClick={() => handleRemoveDependent(dep.id)}
+                                      className="text-slate-400 hover:text-rose-600 p-1 rounded-md transition-colors cursor-pointer"
+                                      title="Remover dependente"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </td>
+                              )}
                             </tr>
                           );
                         })}
@@ -1593,7 +1667,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           )}
 
           {/* ABA 2: CARTEIRINHA DIGITAL */}
-          {activeTab === 'card' && (
+          {activeTab === 'card' && canAccessCardTab && (
             isParticular ? (
               <div className="p-8 text-center bg-slate-50 border border-slate-200 rounded-2xl space-y-4">
                 <div className="w-14 h-14 rounded-2xl bg-amber-100 text-amber-700 mx-auto flex items-center justify-center">
@@ -1608,20 +1682,22 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     Ele não possui carteirinha de convênio ou plano de saúde ativo.
                   </p>
                 </div>
-                <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 max-w-md mx-auto space-y-2 text-left">
-                  <p className="font-semibold text-center text-amber-950">Deseja emitir carteirinhas oficiais para este cliente?</p>
-                  <p className="text-[11px] text-amber-800">
-                    Ao migrar para Conveniado, carteirinhas oficiais com QR Code e validade contratual serão geradas automaticamente para o titular e seus dependentes.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setShowMigrateModal(true)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-lg shadow-xs cursor-pointer transition-all"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    <span>Migrar para Conveniado Agora</span>
-                  </button>
-                </div>
+                {canEditClient && (
+                  <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 max-w-md mx-auto space-y-2 text-left">
+                    <p className="font-semibold text-center text-amber-950">Deseja emitir carteirinhas oficiais para este cliente?</p>
+                    <p className="text-[11px] text-amber-800">
+                      Ao migrar para Conveniado, carteirinhas oficiais com QR Code e validade contratual serão geradas automaticamente para o titular e seus dependentes.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowMigrateModal(true)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-lg shadow-xs cursor-pointer transition-all"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      <span>Migrar para Conveniado Agora</span>
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
             <div className="space-y-4">
@@ -1712,7 +1788,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           )}
 
           {/* ABA 3: FATURAS & MENSALIDADES */}
-          {activeTab === 'invoices' && (
+          {activeTab === 'invoices' && canViewInvoicesTab && (
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-100 pb-2">
                 <div>
@@ -1810,7 +1886,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           )}
 
           {/* ABA: EMISSÃO DE BOLETOS PIX & CARNÊ DE MESES FUTUROS */}
-          {activeTab === 'boletos' && (
+          {activeTab === 'boletos' && canGenerateBoletosTab && (
             isParticular ? (
               <div className="p-8 text-center bg-slate-50 border border-slate-200 rounded-2xl space-y-4">
                 <div className="w-14 h-14 rounded-2xl bg-amber-100 text-amber-700 mx-auto flex items-center justify-center">
@@ -1824,20 +1900,22 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     Clientes particulares realizam pagamentos avulsos diretamente por cada guia emitida e não geram carnês ou mensalidades recorrentes.
                   </p>
                 </div>
-                <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 max-w-md mx-auto space-y-2 text-left">
-                  <p className="font-semibold text-center text-amber-950">Deseja habilitar mensalidades e carnês?</p>
-                  <p className="text-[11px] text-amber-800">
-                    Ao migrar para a modalidade Conveniado, as mensalidades passarão a ser geradas com dia de vencimento fixo e a 1ª mensalidade proporcional calculada automaticamente no ato da adesão.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setShowMigrateModal(true)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-lg shadow-xs cursor-pointer transition-all"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    <span>Migrar para Conveniado Agora</span>
-                  </button>
-                </div>
+                {canEditClient && (
+                  <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 max-w-md mx-auto space-y-2 text-left">
+                    <p className="font-semibold text-center text-amber-950">Deseja habilitar mensalidades e carnês?</p>
+                    <p className="text-[11px] text-amber-800">
+                      Ao migrar para a modalidade Conveniado, as mensalidades passarão a ser geradas com dia de vencimento fixo e a 1ª mensalidade proporcional calculada automaticamente no ato da adesão.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowMigrateModal(true)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-lg shadow-xs cursor-pointer transition-all"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      <span>Migrar para Conveniado Agora</span>
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
             <div className="space-y-6">

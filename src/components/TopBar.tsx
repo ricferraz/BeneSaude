@@ -1,7 +1,17 @@
 import React from 'react';
 import { CompanySettings, User } from '../types';
-import { canViewAuditLogs } from '../utils/formatters';
-import { ShieldCheck, Plus, Settings, Stethoscope, UserCheck, LogOut, ArrowRightLeft, FileBarChart2 } from 'lucide-react';
+import {
+  canViewDashboard,
+  canViewClients,
+  canCreateEditClients,
+  canAccessGuidesModule,
+  canAccessBillingModule,
+  canViewCards,
+  canViewReports,
+  canAccessSystemModule,
+  getFirstPermittedTab,
+} from '../utils/formatters';
+import { ShieldCheck, Plus, Settings, Stethoscope, LogOut, ArrowRightLeft, FileBarChart2 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
@@ -21,10 +31,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   currentTab,
   onSelectTab,
   onOpenNewClient,
-  overdueCount,
-  guidesCount = 0,
   settings,
-  dbConnected = false,
   currentUser,
   onSwitchUser,
   onLogout,
@@ -32,23 +39,24 @@ export const TopBar: React.FC<TopBarProps> = ({
   const systemName = settings?.systemName || 'BeneSaúde Card';
   const logoUrl = settings?.logoUrl;
 
-  const isDeveloper = currentUser?.role === 'developer';
-  const canAccessReports = Boolean(isDeveloper || currentUser?.permissions?.reportsView);
-  const canAccessSystem = Boolean(
-    isDeveloper ||
-    currentUser?.permissions?.systemSettings ||
-    currentUser?.permissions?.usersManage ||
-    currentUser?.permissions?.plansManage ||
-    currentUser?.permissions?.partnersManage ||
-    canViewAuditLogs(currentUser)
-  );
+  const canAccessDashboard = canViewDashboard(currentUser);
+  const canAccessClients = canViewClients(currentUser);
+  const canCreateClient = canCreateEditClients(currentUser);
+  const canAccessGuides = canAccessGuidesModule(currentUser);
+  const canAccessBilling = canAccessBillingModule(currentUser);
+  const canAccessCards = canViewCards(currentUser);
+  const canAccessReports = canViewReports(currentUser);
+  const canAccessSystem = canAccessSystemModule(currentUser);
+  const homeTab = getFirstPermittedTab(currentUser);
 
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between gap-6 px-6 py-2.5 bg-white border-b border-slate-200">
       {/* Zone 1: Brand Wordmark com Logotipo Customizável */}
-      <div 
-        onClick={() => onSelectTab('dashboard')} 
-        className="flex items-center gap-2.5 cursor-pointer whitespace-nowrap shrink-0 group"
+      <div
+        onClick={() => {
+          if (homeTab) onSelectTab(homeTab);
+        }}
+        className={`flex items-center gap-2.5 whitespace-nowrap shrink-0 group ${homeTab ? 'cursor-pointer' : 'cursor-default'}`}
       >
         {logoUrl ? (
           <img
@@ -66,64 +74,73 @@ export const TopBar: React.FC<TopBarProps> = ({
         </span>
       </div>
 
-      {/* Zone 2: Menus agrupados e limpos */}
+      {/* Zone 2: Menus agrupados e filtrados 100% por permissões granulares */}
       <nav className="hidden lg:flex items-center gap-6 text-xs font-medium text-slate-600">
-        <button
-          onClick={() => onSelectTab('dashboard')}
-          className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-            currentTab === 'dashboard'
-              ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          Painel Geral
-        </button>
+        {canAccessDashboard && (
+          <button
+            onClick={() => onSelectTab('dashboard')}
+            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
+              currentTab === 'dashboard'
+                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            Painel Geral
+          </button>
+        )}
 
-        <button
-          onClick={() => onSelectTab('clients')}
-          className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-            currentTab === 'clients'
-              ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          Clientes & Dependentes
-        </button>
+        {canAccessClients && (
+          <button
+            onClick={() => onSelectTab('clients')}
+            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
+              currentTab === 'clients'
+                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            Clientes & Dependentes
+          </button>
+        )}
 
-        {/* Novo Menu: Guias de Atendimento */}
-        <button
-          onClick={() => onSelectTab('guides')}
-          className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 flex items-center gap-1.5 ${
-            currentTab === 'guides'
-              ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          <Stethoscope className="w-3.5 h-3.5 text-sky-600" />
-          <span>Guias de Atendimento</span>
-        </button>
+        {canAccessGuides && (
+          <button
+            onClick={() => onSelectTab('guides')}
+            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 flex items-center gap-1.5 ${
+              currentTab === 'guides'
+                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            <Stethoscope className="w-3.5 h-3.5 text-sky-600" />
+            <span>Guias de Atendimento</span>
+          </button>
+        )}
 
-        <button
-          onClick={() => onSelectTab('billing')}
-          className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 relative ${
-            currentTab === 'billing'
-              ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          <span>Cobranças & Boletos</span>
-        </button>
+        {canAccessBilling && (
+          <button
+            onClick={() => onSelectTab('billing')}
+            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 relative ${
+              currentTab === 'billing'
+                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            <span>Cobranças & Boletos</span>
+          </button>
+        )}
 
-        <button
-          onClick={() => onSelectTab('cards')}
-          className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-            currentTab === 'cards'
-              ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          Carteirinhas
-        </button>
+        {canAccessCards && (
+          <button
+            onClick={() => onSelectTab('cards')}
+            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
+              currentTab === 'cards'
+                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            Carteirinhas
+          </button>
+        )}
 
         {canAccessReports && (
           <button
@@ -190,13 +207,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         )}
 
-        <button
-          onClick={onOpenNewClient}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 rounded-lg hover:bg-sky-700 active:scale-98 transition-all shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Novo Cliente</span>
-        </button>
+        {canCreateClient && (
+          <button
+            onClick={onOpenNewClient}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 rounded-lg hover:bg-sky-700 active:scale-98 transition-all shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Novo Cliente</span>
+          </button>
+        )}
       </div>
     </header>
   );

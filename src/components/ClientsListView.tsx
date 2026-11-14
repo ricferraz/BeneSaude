@@ -1,15 +1,27 @@
 import React, { useState, useMemo } from 'react';
-import { Client, Plan, Invoice } from '../types';
-import { formatCurrency, formatCPF, formatDateBR, calculateDependentsBilling, getClientCode, getEffectiveClientStatus, isInvoiceOverdue } from '../utils/formatters';
+import { Client, Plan, Invoice, User as UserType } from '../types';
 import {
-  Search, Plus, Users, User, CreditCard, ChevronRight,
-  Filter, Smartphone, AlertCircle, CheckCircle, FileText
+  formatCurrency,
+  formatDateBR,
+  calculateDependentsBilling,
+  getClientCode,
+  getEffectiveClientStatus,
+  isInvoiceOverdue,
+  canCreateEditClients,
+  canViewCards,
+  canViewBilling,
+  canSettlePayments,
+} from '../utils/formatters';
+import {
+  Search, Plus, Users, CreditCard, ChevronRight,
+  Smartphone
 } from 'lucide-react';
 
 interface ClientsListViewProps {
   clients: Client[];
   plans: Plan[];
   invoices: Invoice[];
+  currentUser?: UserType | null;
   onOpenNewClient: () => void;
   onSelectClient: (client: Client) => void;
   onOpenCardModal: (client: Client) => void;
@@ -20,11 +32,15 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
   clients,
   plans,
   invoices,
+  currentUser,
   onOpenNewClient,
   onSelectClient,
   onOpenCardModal,
   onOpenPixModal,
 }) => {
+  const canCreateClient = canCreateEditClients(currentUser);
+  const canAccessCards = canViewCards(currentUser);
+  const canAccessBilling = canViewBilling(currentUser) || canSettlePayments(currentUser);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'overdue' | 'cancelled'>('all');
   const [clientTypeFilter, setClientTypeFilter] = useState<'all' | 'conveniado' | 'particular'>('all');
@@ -98,13 +114,15 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={onOpenNewClient}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Cadastrar Novo Cliente</span>
-        </button>
+        {canCreateClient && (
+          <button
+            onClick={onOpenNewClient}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Cadastrar Novo Cliente</span>
+          </button>
+        )}
       </div>
 
       {/* Barra de Busca e Filtros */}
@@ -422,7 +440,7 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
                       {/* Ações */}
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {!isParticular && isOverdue && overdueInv && (
+                          {canAccessBilling && !isParticular && isOverdue && overdueInv && (
                             <button
                               onClick={() => onOpenPixModal(overdueInv)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-md transition-colors cursor-pointer"
@@ -433,7 +451,7 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
                             </button>
                           )}
 
-                          {!isParticular && (
+                          {canAccessCards && !isParticular && (
                             <button
                               onClick={() => onOpenCardModal(client)}
                               className="p-1.5 text-slate-600 hover:text-sky-700 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"

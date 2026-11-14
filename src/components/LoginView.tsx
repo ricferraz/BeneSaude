@@ -6,6 +6,7 @@ import {
   Eye, EyeOff, Loader2, Clock, CheckCircle2, ShieldAlert
 } from 'lucide-react';
 import { loginApi } from '../services/api';
+import { hasAnyUserPermission } from '../utils/formatters';
 
 interface LoginViewProps {
   onLoginSuccess: (user: User, rememberMe: boolean) => void;
@@ -75,7 +76,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
       const res = await loginApi(cleanUsername, password, rememberMe);
 
       if (res.success && res.user) {
+        if (res.user.active === false) {
+          setError('Usuário inativo. Contate o administrador do sistema.');
+          return;
+        }
+        if (!hasAnyUserPermission(res.user)) {
+          setError('Seu usuário não possui nenhuma permissão de acesso configurada. Contate o administrador do sistema.');
+          return;
+        }
         onLoginSuccess({ ...res.user, token: res.token }, rememberMe);
+      } else if (res.isNetworkError) {
+        // Fallback local somente em indisponibilidade real de rede/servidor
+        const localMatch = INITIAL_USERS.find(
+          (u) => u.username.toLowerCase() === cleanUsername.toLowerCase() && u.password === password
+        );
+        if (localMatch) {
+          if (localMatch.active === false) {
+            setError('Usuário inativo. Contate o administrador do sistema.');
+          } else if (!hasAnyUserPermission(localMatch)) {
+            setError('Seu usuário não possui nenhuma permissão de acesso configurada. Contate o administrador do sistema.');
+          } else {
+            onLoginSuccess(localMatch, rememberMe);
+          }
+        } else {
+          setError(res.message || 'Falha de comunicação com o servidor de autenticação.');
+        }
       } else {
         if (res.lockedOut && res.lockoutSeconds) {
           setLockoutSeconds(res.lockoutSeconds);
@@ -89,12 +114,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
         }
       }
     } catch {
-      // Fallback local se o backend estiver indisponível
       const localMatch = INITIAL_USERS.find(
         (u) => u.username.toLowerCase() === cleanUsername.toLowerCase() && u.password === password
       );
       if (localMatch) {
-        onLoginSuccess(localMatch, rememberMe);
+        if (localMatch.active === false) {
+          setError('Usuário inativo. Contate o administrador do sistema.');
+        } else if (!hasAnyUserPermission(localMatch)) {
+          setError('Seu usuário não possui nenhuma permissão de acesso configurada. Contate o administrador do sistema.');
+        } else {
+          onLoginSuccess(localMatch, rememberMe);
+        }
       } else {
         setError('Usuário ou senha incorretos.');
       }

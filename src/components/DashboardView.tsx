@@ -1,6 +1,17 @@
 import React, { useMemo } from 'react';
 import { Client, Invoice, Plan, CompanySettings, Dependent, User } from '../types';
-import { formatCurrency, calculateDependentAgeStatus, calculateOverdueSummary, getEffectiveClientStatus, isInvoiceOverdue, canViewDashboardAdhesionsChurnWidget } from '../utils/formatters';
+import {
+  formatCurrency,
+  calculateDependentAgeStatus,
+  calculateOverdueSummary,
+  getEffectiveClientStatus,
+  isInvoiceOverdue,
+  canViewDashboardAdhesionsChurnWidget,
+  canCreateEditClients,
+  canViewClients,
+  canAccessBillingModule,
+  canViewReports,
+} from '../utils/formatters';
 import { AdhesionsChurnWidget } from './AdhesionsChurnWidget';
 import {
   Users, TrendingUp, AlertCircle, ArrowRight, Clock, Sparkles, ShieldAlert
@@ -32,6 +43,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   currentUser,
 }) => {
   const canViewAdhesionsChurnWidget = canViewDashboardAdhesionsChurnWidget(currentUser);
+  const canCreateClient = canCreateEditClients(currentUser);
+  const canAccessClients = canViewClients(currentUser);
+  const canAccessBilling = canAccessBillingModule(currentUser);
+  const canAccessReports = canViewReports(currentUser);
   // Cálculos de métricas considerando clientes com contrato vigente (não cancelados)
   const activeClients = clients.filter((c) => c.status !== 'cancelled');
   const totalTitulares = activeClients.length;
@@ -119,7 +134,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 w-full md:w-auto shrink-0 flex-wrap">
-              {dependentAgeAlerts[0] && onPromoteDependent && (
+              {canCreateClient && dependentAgeAlerts[0] && onPromoteDependent && (
                 <button
                   type="button"
                   onClick={() => onPromoteDependent(dependentAgeAlerts[0].dep, dependentAgeAlerts[0].titular)}
@@ -131,14 +146,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => onSelectTab('reports')}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-amber-950 bg-amber-200 hover:bg-amber-300 border border-amber-300 rounded-xl shadow-xs transition-colors cursor-pointer"
-              >
-                <span>Ver Relatório de Limites</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              {canAccessReports && (
+                <button
+                  type="button"
+                  onClick={() => onSelectTab('reports')}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-amber-950 bg-amber-200 hover:bg-amber-300 border border-amber-300 rounded-xl shadow-xs transition-colors cursor-pointer"
+                >
+                  <span>Ver Relatório de Limites</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -167,15 +184,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 w-full md:w-auto shrink-0">
-              <button
-                onClick={() => onSelectTab('billing')}
-                className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition-colors cursor-pointer"
-              >
-                <span>Acessar Cobranças & Mensalidades</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
+            {canAccessBilling && (
+              <div className="flex items-center gap-2.5 w-full md:w-auto shrink-0">
+                <button
+                  onClick={() => onSelectTab('billing')}
+                  className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition-colors cursor-pointer"
+                >
+                  <span>Acessar Cobranças & Mensalidades</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -234,6 +253,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <AdhesionsChurnWidget
           clients={clients}
           onOpenNewClient={onOpenNewClient}
+          canCreateClient={canCreateClient}
         />
       )}
 
@@ -248,13 +268,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Acesse o perfil, carteirinhas da família e histórico financeiro
             </p>
           </div>
-          <button
-            onClick={() => onSelectTab('clients')}
-            className="text-xs font-semibold text-sky-600 hover:text-sky-700 flex items-center gap-1 cursor-pointer"
-          >
-            <span>Ver Todos ({activeClients.length})</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          {canAccessClients && (
+            <button
+              onClick={() => onSelectTab('clients')}
+              className="text-xs font-semibold text-sky-600 hover:text-sky-700 flex items-center gap-1 cursor-pointer"
+            >
+              <span>Ver Todos ({activeClients.length})</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
           <div className="overflow-x-auto">
@@ -310,12 +332,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </span>
                       </td>
                       <td className="px-3.5 py-2.5 text-right">
-                        <button
-                          onClick={() => onSelectClient(client)}
-                          className="px-2.5 py-1 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-md transition-colors cursor-pointer"
-                        >
-                          Ver Perfil
-                        </button>
+                        {canAccessClients && (
+                          <button
+                            onClick={() => onSelectClient(client)}
+                            className="px-2.5 py-1 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-md transition-colors cursor-pointer"
+                          >
+                            Ver Perfil
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );

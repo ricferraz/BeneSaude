@@ -9,6 +9,8 @@ import {
   getEffectiveInvoiceStatus,
   canAccessCashClosing,
   canSettlePayments,
+  canViewBilling,
+  canGenerateBilling,
   formatPaymentMethodLabel,
 } from '../utils/formatters';
 import { BoletoGeneratorView } from './BoletoGeneratorView';
@@ -17,7 +19,7 @@ import { PaymentReceiptModal, PaymentReceiptData } from './PaymentReceiptModal';
 import { PaymentSettleTarget } from './PaymentSettleModal';
 import {
   Search, Smartphone, CheckCircle, AlertCircle,
-  Clock, Check, Printer, Receipt, Wallet
+  Clock, Check, Printer, Receipt, Wallet, ShieldAlert
 } from 'lucide-react';
 
 interface BillingViewProps {
@@ -52,24 +54,35 @@ export const BillingView: React.FC<BillingViewProps> = ({
   showToast,
 }) => {
   const hasCashClosingAccess = canAccessCashClosing(currentUser);
-  const hasBillingViewAccess = Boolean(
-    currentUser?.role === 'developer' || currentUser?.permissions?.billingView !== false
-  );
+  const hasBillingViewAccess = canViewBilling(currentUser);
+  const hasBillingGenerateAccess = canGenerateBilling(currentUser);
   const canSettle = canSettlePayments(currentUser);
+
+  const getDefaultSubTab = (): 'invoices' | 'boletos' | 'cash_closing' => {
+    if (hasBillingViewAccess) return 'invoices';
+    if (hasBillingGenerateAccess) return 'boletos';
+    return 'cash_closing';
+  };
+
   const [activeSubTab, setActiveSubTab] = useState<'invoices' | 'boletos' | 'cash_closing'>(
-    hasBillingViewAccess ? 'invoices' : hasCashClosingAccess ? 'cash_closing' : 'invoices'
+    getDefaultSubTab
   );
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'overdue' | 'pending' | 'paid'>('all');
   const [selectedReceipt, setSelectedReceipt] = useState<PaymentReceiptData | null>(null);
 
   useEffect(() => {
-    if (activeSubTab === 'cash_closing' && !hasCashClosingAccess) {
-      setActiveSubTab('invoices');
-    } else if (!hasBillingViewAccess && hasCashClosingAccess && activeSubTab !== 'cash_closing') {
-      setActiveSubTab('cash_closing');
+    if (activeSubTab === 'invoices' && !hasBillingViewAccess) {
+      if (hasBillingGenerateAccess) setActiveSubTab('boletos');
+      else if (hasCashClosingAccess) setActiveSubTab('cash_closing');
+    } else if (activeSubTab === 'boletos' && !hasBillingGenerateAccess) {
+      if (hasBillingViewAccess) setActiveSubTab('invoices');
+      else if (hasCashClosingAccess) setActiveSubTab('cash_closing');
+    } else if (activeSubTab === 'cash_closing' && !hasCashClosingAccess) {
+      if (hasBillingViewAccess) setActiveSubTab('invoices');
+      else if (hasBillingGenerateAccess) setActiveSubTab('boletos');
     }
-  }, [activeSubTab, hasCashClosingAccess, hasBillingViewAccess]);
+  }, [activeSubTab, hasCashClosingAccess, hasBillingViewAccess, hasBillingGenerateAccess]);
 
   const excludedClientIds = useMemo(
     () =>
@@ -138,36 +151,36 @@ export const BillingView: React.FC<BillingViewProps> = ({
         {/* Sub-abas de navegação agrupada */}
         <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
           {hasBillingViewAccess && (
-            <>
-              <button
-                onClick={() => setActiveSubTab('invoices')}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                  activeSubTab === 'invoices'
-                    ? 'bg-white text-sky-700 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Receipt className="w-3.5 h-3.5" />
-                <span>Faturas & Cobranças</span>
-                {overdueCount > 0 && (
-                  <span className="text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded font-bold">
-                    {overdueCount}
-                  </span>
-                )}
-              </button>
+            <button
+              onClick={() => setActiveSubTab('invoices')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                activeSubTab === 'invoices'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Receipt className="w-3.5 h-3.5" />
+              <span>Faturas & Cobranças</span>
+              {overdueCount > 0 && (
+                <span className="text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded font-bold">
+                  {overdueCount}
+                </span>
+              )}
+            </button>
+          )}
 
-              <button
-                onClick={() => setActiveSubTab('boletos')}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                  activeSubTab === 'boletos'
-                    ? 'bg-white text-sky-700 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Emissão de Boletos Pix</span>
-              </button>
-            </>
+          {hasBillingGenerateAccess && (
+            <button
+              onClick={() => setActiveSubTab('boletos')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                activeSubTab === 'boletos'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Emissão de Boletos Pix</span>
+            </button>
           )}
 
           {hasCashClosingAccess && (
@@ -196,17 +209,18 @@ export const BillingView: React.FC<BillingViewProps> = ({
           settings={settings}
           showToast={showToast}
         />
-      ) : activeSubTab === 'boletos' ? (
+      ) : activeSubTab === 'boletos' && hasBillingGenerateAccess ? (
         <BoletoGeneratorView
           invoices={invoices}
           clients={clients}
           plans={plans}
           settings={settings}
+          currentUser={currentUser}
           onOpenBoletoPrint={onOpenBoletoPrint}
           onOpenPixModal={onOpenPixModal}
           onBatchGenerateInvoices={onBatchGenerateInvoices}
         />
-      ) : (
+      ) : activeSubTab === 'invoices' && hasBillingViewAccess ? (
         /* RENDERIZAÇÃO DA SUB-ABA 1: FATURAS & COBRANÇAS */
         <div className="space-y-6">
           {/* Cards de Resumo Financeiro */}
@@ -466,6 +480,14 @@ export const BillingView: React.FC<BillingViewProps> = ({
               </div>
             )}
           </div>
+        </div>
+      ) : (
+        <div className="p-8 bg-white rounded-2xl border border-rose-200 text-center space-y-2 max-w-md mx-auto">
+          <ShieldAlert className="w-8 h-8 text-rose-600 mx-auto" />
+          <h3 className="text-sm font-bold text-slate-900">Acesso Restrito ao Financeiro</h3>
+          <p className="text-xs text-slate-500">
+            Seu usuário não possui permissão para visualizar ou emitir cobranças e fechamentos.
+          </p>
         </div>
       )}
 

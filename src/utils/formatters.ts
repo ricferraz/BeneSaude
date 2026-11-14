@@ -8,6 +8,7 @@ import {
   Client,
   ClientStatus,
   User,
+  UserPermissions,
   AuditModule,
   AuditAction,
   MedicalGuide,
@@ -997,14 +998,15 @@ export const calculateMonthlyAdhesionsAndChurn = (
  * Respeita 100% as permissões granulares configuradas por usuário (independente do rótulo do Perfil base).
  */
 export const canViewDashboardAdhesionsChurnWidget = (
-  user?: Pick<User, 'role' | 'permissions'> | null
+  user?: PermissionSubject
 ): boolean => {
-  if (!user) return false;
+  if (!user || user.active === false) return false;
+  if (user.role === 'developer') return true;
   if (user.permissions && typeof user.permissions.dashboardAdhesionsChurnView === 'boolean') {
     return user.permissions.dashboardAdhesionsChurnView;
   }
   // Fallback apenas para sessões antigas salvas antes da criação desta flag granular
-  return user.role === 'developer' || user.role === 'admin' || user.role === 'supervisor';
+  return user.role === 'admin' || user.role === 'supervisor';
 };
 
 /**
@@ -1012,14 +1014,15 @@ export const canViewDashboardAdhesionsChurnWidget = (
  * no painel Sistema e no menu Relatórios (respeita 100% as seleções módulo a módulo).
  */
 export const canViewAuditLogs = (
-  user?: Pick<User, 'role' | 'permissions'> | null
+  user?: PermissionSubject
 ): boolean => {
-  if (!user) return false;
+  if (!user || user.active === false) return false;
+  if (user.role === 'developer') return true;
   if (user.permissions && typeof user.permissions.auditLogsView === 'boolean') {
     return user.permissions.auditLogsView;
   }
   // Fallback apenas para sessões legadas antes da existência do campo auditLogsView
-  return user.role === 'developer' || user.role === 'admin';
+  return user.role === 'admin';
 };
 
 export const formatAuditModuleBR = (mod: AuditModule | string): string => {
@@ -1202,18 +1205,115 @@ export const computeAuditDiffItems = (
   return diffs;
 };
 
+export const ALL_USER_PERMISSION_KEYS: Array<keyof UserPermissions> = [
+  'dashboardView',
+  'dashboardAdhesionsChurnView',
+  'clientsView',
+  'clientsCreateEdit',
+  'clientsDelete',
+  'billingView',
+  'billingGenerate',
+  'billingSettle',
+  'cashClosingGeneralView',
+  'guidesView',
+  'guidesCreate',
+  'guidesAuthorizeOverdue',
+  'cardsView',
+  'reportsView',
+  'auditLogsView',
+  'partnersManage',
+  'plansManage',
+  'systemSettings',
+  'usersManage',
+];
+
+type PermissionSubject = {
+  role?: string | null;
+  active?: boolean | null;
+  permissions?: Partial<UserPermissions> | null;
+} | null | undefined;
+
+/**
+ * Valida se o operador está ativo e possui uma permissão granular específica marcada como true.
+ * O perfil 'developer' mantém acesso integral para depuração e administração técnica.
+ */
+export const hasUserPermission = (
+  user: PermissionSubject,
+  permKey: keyof UserPermissions
+): boolean => {
+  if (!user || user.active === false) return false;
+  if (user.role === 'developer') return true;
+  return user.permissions?.[permKey] === true;
+};
+
+/**
+ * Valida se o operador está ativo e possui ao menos uma permissão marcada no sistema.
+ */
+export const hasAnyUserPermission = (user: PermissionSubject): boolean => {
+  if (!user || user.active === false) return false;
+  if (user.role === 'developer') return true;
+  if (!user.permissions) return false;
+  return ALL_USER_PERMISSION_KEYS.some((key) => user.permissions?.[key] === true);
+};
+
+export const canViewDashboard = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'dashboardView');
+
+export const canViewClients = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'clientsView');
+
+export const canCreateEditClients = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'clientsCreateEdit');
+
+export const canDeleteClients = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'clientsDelete');
+
+export const canViewBilling = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'billingView');
+
+export const canGenerateBilling = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'billingGenerate');
+
+export const canViewGuides = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'guidesView');
+
+export const canCreateGuides = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'guidesCreate');
+
+export const canAccessGuidesModule = (user: PermissionSubject): boolean =>
+  canViewGuides(user) || canCreateGuides(user);
+
+export const canViewCards = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'cardsView');
+
+export const canViewReports = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'reportsView');
+
+export const canAccessSystemModule = (user: PermissionSubject): boolean => {
+  if (!user || user.active === false) return false;
+  if (user.role === 'developer') return true;
+  return Boolean(
+    hasUserPermission(user, 'systemSettings') ||
+    hasUserPermission(user, 'usersManage') ||
+    hasUserPermission(user, 'plansManage') ||
+    hasUserPermission(user, 'partnersManage') ||
+    canViewAuditLogs(user)
+  );
+};
+
 /**
  * Valida se o operador possui permissão granular para visualizar o fechamento de caixa geral
  * (todos os funcionários) e o fechamento mensal completo.
  */
 export const canViewCashClosingGeneral = (
-  user?: Pick<User, 'role' | 'permissions'> | null
+  user?: PermissionSubject
 ): boolean => {
-  if (!user) return false;
+  if (!user || user.active === false) return false;
+  if (user.role === 'developer') return true;
   if (user.permissions && typeof user.permissions.cashClosingGeneralView === 'boolean') {
     return user.permissions.cashClosingGeneralView;
   }
-  return user.role === 'developer' || user.role === 'admin';
+  return user.role === 'admin';
 };
 
 /**
@@ -1221,9 +1321,9 @@ export const canViewCashClosingGeneral = (
  * (possui permissão de baixa/recebimento OU permissão de fechamento geral).
  */
 export const canAccessCashClosing = (
-  user?: Pick<User, 'role' | 'permissions'> | null
+  user?: PermissionSubject
 ): boolean => {
-  if (!user) return false;
+  if (!user || user.active === false) return false;
   return Boolean(
     user.role === 'developer' ||
     user.permissions?.billingSettle === true ||
@@ -1231,15 +1331,20 @@ export const canAccessCashClosing = (
   );
 };
 
+export const canAccessBillingModule = (user: PermissionSubject): boolean =>
+  canViewBilling(user) ||
+  canGenerateBilling(user) ||
+  canAccessCashClosing(user);
+
 /**
  * Regra única de delegação de recebimento:
  * Apenas Administrador ('admin') e Programador/DEV ('developer') podem selecionar
  * outro funcionário responsável no momento da baixa de pagamentos.
  */
 export const canDelegatePaymentOperator = (
-  user?: { role?: string | null } | null
+  user?: { role?: string | null; active?: boolean | null } | null
 ): boolean => {
-  if (!user) return false;
+  if (!user || user.active === false) return false;
   return user.role === 'admin' || user.role === 'developer';
 };
 
@@ -1247,16 +1352,43 @@ export const canDelegatePaymentOperator = (
  * Valida se o operador possui permissão para registrar baixas de pagamento.
  */
 export const canSettlePayments = (
-  user?: { role?: string | null; permissions?: User['permissions'] } | null,
+  user?: PermissionSubject,
   options?: { allowGuideFallback?: boolean }
 ): boolean => {
-  if (!user) return false;
+  if (!user || user.active === false) return false;
   if (user.role === 'developer') return true;
   if (user.permissions?.billingSettle === true) return true;
   if (options?.allowGuideFallback && user.permissions?.guidesCreate === true) {
     return true;
   }
   return false;
+};
+
+export type AppTabId =
+  | 'dashboard'
+  | 'clients'
+  | 'guides'
+  | 'billing'
+  | 'cards'
+  | 'reports'
+  | 'cadastros';
+
+export const getPermittedTabs = (user: PermissionSubject): AppTabId[] => {
+  if (!user || user.active === false) return [];
+  const tabs: AppTabId[] = [];
+  if (canViewDashboard(user)) tabs.push('dashboard');
+  if (canViewClients(user)) tabs.push('clients');
+  if (canAccessGuidesModule(user)) tabs.push('guides');
+  if (canAccessBillingModule(user)) tabs.push('billing');
+  if (canViewCards(user)) tabs.push('cards');
+  if (canViewReports(user)) tabs.push('reports');
+  if (canAccessSystemModule(user)) tabs.push('cadastros');
+  return tabs;
+};
+
+export const getFirstPermittedTab = (user: PermissionSubject): AppTabId | null => {
+  const tabs = getPermittedTabs(user);
+  return tabs.length > 0 ? tabs[0] : null;
 };
 
 export const formatUserRoleLabelBR = (role?: string | null): string => {

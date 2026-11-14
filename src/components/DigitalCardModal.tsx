@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { Client, Plan, CompanySettings } from '../types';
+import { Client, Plan, CompanySettings, User as UserType } from '../types';
 import { DigitalCardItem } from './DigitalCardItem';
 import { exportElementToPdf, triggerNativePrint } from '../utils/printPdf';
-import { getClientCode } from '../utils/formatters';
+import { getClientCode, canAccessBillingModule } from '../utils/formatters';
 import { X, User, Users, Printer, CheckCircle, XCircle, Download, Loader2, ShieldAlert, Sparkles } from 'lucide-react';
 
 interface DigitalCardModalProps {
   client: Client;
   plan: Plan;
   settings?: CompanySettings;
+  currentUser?: UserType | null;
   onClose: () => void;
   onGoToBilling?: () => void;
 }
@@ -17,10 +18,12 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
   client,
   plan,
   settings,
+  currentUser,
   onClose,
   onGoToBilling,
 }) => {
   const isParticular = client.clientType === 'particular';
+  const canGoToBilling = Boolean(onGoToBilling && (!currentUser || canAccessBillingModule(currentUser)));
   // 0: Titular, >0: dependente pelo índice
   const [selectedPersonIndex, setSelectedPersonIndex] = useState<number>(0);
   const [showScannerResult, setShowScannerResult] = useState<boolean>(false);
@@ -142,11 +145,11 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
             <div>
               <span className="font-bold">Atenção: Cartão Suspenso!</span> Mensalidade em atraso detectada. O atendimento com desconto pode ser recusado pelo credenciado até a regularização.
             </div>
-            {onGoToBilling && (
+            {canGoToBilling && (
               <button
                 onClick={() => {
                   onClose();
-                  onGoToBilling();
+                  onGoToBilling?.();
                 }}
                 className="shrink-0 px-2.5 py-1 text-xs font-semibold text-white bg-rose-600 rounded-md hover:bg-rose-700 transition-colors cursor-pointer"
               >

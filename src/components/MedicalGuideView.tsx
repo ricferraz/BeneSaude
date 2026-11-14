@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Client,
   Dependent,
@@ -28,6 +28,7 @@ import {
   Copy,
   Receipt,
   ArrowRight,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   formatCurrency,
@@ -44,6 +45,8 @@ import {
   getCurrentDateIsoBR,
   isInvoiceOverdue,
   canSettlePayments,
+  canCreateGuides,
+  canViewGuides,
   formatPaymentMethodLabel,
 } from '../utils/formatters';
 import { SupervisorApprovalModal } from './SupervisorApprovalModal';
@@ -82,8 +85,20 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
   onOpenReceipt,
   showToast,
 }) => {
+  const canCreate = canCreateGuides(currentUser);
+  const canViewHistory = canViewGuides(currentUser);
   const canSettle = canSettlePayments(currentUser, { allowGuideFallback: true });
-  const [activeTab, setActiveTab] = useState<'emitir' | 'historico'>('emitir');
+  const [activeTab, setActiveTab] = useState<'emitir' | 'historico'>(
+    canCreate ? 'emitir' : 'historico'
+  );
+
+  useEffect(() => {
+    if (activeTab === 'emitir' && !canCreate && canViewHistory) {
+      setActiveTab('historico');
+    } else if (activeTab === 'historico' && !canViewHistory && canCreate) {
+      setActiveTab('emitir');
+    }
+  }, [activeTab, canCreate, canViewHistory]);
 
   // --- Estados da Emissão ---
   // 1. Busca do Paciente
@@ -309,6 +324,10 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
 
   // Clique no botão "Emitir e Imprimir Guia A4": Valida e abre a confirmação
   const handlePreIssueClick = () => {
+    if (!canCreate) {
+      showToast('Seu usuário não possui permissão para emitir guias médicas.');
+      return;
+    }
     if (!selectedClient || !patientData || !selectedPartner || selectedSpecialties.length === 0) {
       showToast('Por favor, selecione o paciente, o prestador credenciado e ao menos um procedimento ou exame.');
       return;
@@ -325,7 +344,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
 
   // Executa a Emissão da Guia após a confirmação do operador
   const handleExecuteIssueGuide = async () => {
-    if (isIssuing || !selectedClient || !patientData || !selectedPartner || selectedSpecialties.length === 0) {
+    if (!canCreate || isIssuing || !selectedClient || !patientData || !selectedPartner || selectedSpecialties.length === 0) {
       return;
     }
     setIsIssuing(true);
@@ -488,31 +507,43 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
-          <button
-            onClick={() => setActiveTab('emitir')}
-            className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-              activeTab === 'emitir'
-                ? 'bg-white text-sky-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Emitir Nova Guia
-          </button>
-          <button
-            onClick={() => setActiveTab('historico')}
-            className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'historico'
-                ? 'bg-white text-sky-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            <span>Histórico Emitido ({guides.length})</span>
-          </button>
+          {canCreate && (
+            <button
+              onClick={() => setActiveTab('emitir')}
+              className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                activeTab === 'emitir'
+                  ? 'bg-white text-sky-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Emitir Nova Guia
+            </button>
+          )}
+          {canViewHistory && (
+            <button
+              onClick={() => setActiveTab('historico')}
+              className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'historico'
+                  ? 'bg-white text-sky-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Histórico Emitido ({guides.length})</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {activeTab === 'emitir' ? (
+      {!canCreate && !canViewHistory ? (
+        <div className="p-8 bg-white rounded-2xl border border-rose-200 text-center space-y-2 max-w-md mx-auto">
+          <ShieldAlert className="w-8 h-8 text-rose-600 mx-auto" />
+          <h3 className="text-sm font-bold text-slate-900">Acesso Restrito às Guias de Atendimento</h3>
+          <p className="text-xs text-slate-500">
+            Seu usuário não possui permissão para visualizar ou emitir guias médicas.
+          </p>
+        </div>
+      ) : activeTab === 'emitir' && canCreate ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Coluna 1 & 2: Fluxo de Emissão */}
           <div className="lg:col-span-2 space-y-6">

@@ -77,19 +77,22 @@ export async function fetchDatabaseStatus(): Promise<DatabaseStatus> {
  */
 export async function loadInitialData(): Promise<BootstrapData> {
   try {
-    const res = await fetch('/api/bootstrap');
+    const token = getAuthToken();
+    const res = await fetch('/api/bootstrap', {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
     if (res.ok) {
       const data: BootstrapData = await res.json();
-      if (data && data.clients && data.clients.length > 0) {
+      if (data && (data.isPostgres || (data.clients && data.clients.length > 0))) {
         persistAllData(
-          data.clients,
-          data.invoices,
-          data.usages,
-          data.plans,
-          data.partners,
+          data.clients || [],
+          data.invoices || [],
+          data.usages || [],
+          data.plans || [],
+          data.partners || [],
           data.settings,
-          data.users,
-          data.guides
+          data.users || [],
+          data.guides || []
         );
         return data;
       }
@@ -117,7 +120,10 @@ export interface LoginApiResponse {
   success: boolean;
   user?: User;
   token?: string;
+  code?: string;
   message?: string;
+  error?: string;
+  isNetworkError?: boolean;
   lockedOut?: boolean;
   lockoutSeconds?: number;
   remainingAttempts?: number;
@@ -183,13 +189,100 @@ export async function loginApi(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
     });
-    const data: LoginApiResponse = await res.json();
-    if (data.success && data.token) {
-      setAuthToken(data.token, rememberMe);
+    const rawText = await res.text();
+    let parsed: any = null;
+    try {
+      parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      parsed = null;
     }
-    return data;
-  } catch (err: any) {
-    return { success: false, message: 'Falha de comunicação com o servidor de autenticação.' };
+
+    if (!parsed || typeof parsed !== 'object') {
+      if (res.status === 403) {
+        return {
+          success: false,
+          code: 'FORBIDDEN',
+          message: 'Usuário inativo ou sem permissão de acesso. Contate o administrador do sistema.',
+        };
+      }
+      if (res.status === 401) {
+        return {
+          success: false,
+          message: 'Usuário ou senha incorretos.',
+        };
+      }
+      return {
+        success: false,
+        isNetworkError: true,
+        message: 'Falha de comunicação com o servidor de autenticação.',
+      };
+    }
+
+    const normalizedMessage =
+      parsed.message ||
+      parsed.error ||
+      (!res.ok
+        ? res.status === 403
+          ? 'Usuário inativo ou sem permissão de acesso. Contate o administrador do sistema.'
+          : 'Usuário ou senha incorretos.'
+        : undefined);
+
+    const result: LoginApiResponse = {
+      ...parsed,
+      success: Boolean(parsed.success && res.ok),
+      message: normalizedMessage,
+    };
+
+    if (result.success && result.token) {
+      setAuthToken(result.token, rememberMe);
+    }
+    return result;
+  } catch {
+    return {
+      success: false,
+      isNetworkError: true,
+      message: 'Falha de comunicação com o servidor de autenticação.',
+    };
+  }
+}
+
+/**
+ * Consulta o estado atualizado (ativo e permissões ao vivo) da sessão autenticada no servidor.
+ */
+export async function fetchCurrentSessionUserApi(): Promise<{
+  success: boolean;
+  user?: User;
+  revoked?: boolean;
+  code?: string;
+  message?: string;
+}> {
+  const token = getAuthToken();
+  if (!token) {
+    return { success: false };
+  }
+  try {
+    const res = await fetch('/api/auth/me', {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403) {
+      return {
+        success: false,
+        revoked: true,
+        code: data.code,
+        message: data.error || data.message || 'Sessão encerrada pelo administrador.',
+      };
+    }
+    if (!res.ok || !data.user) {
+      return { success: false };
+    }
+    return {
+      success: true,
+      user: data.user,
+    };
+  } catch {
+    return { success: false };
   }
 }
 
