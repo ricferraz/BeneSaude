@@ -1,22 +1,30 @@
-import React, { useState, useMemo } from 'react';
-import { Invoice, Client, Plan, PaymentMethod, CompanySettings, User } from '../types';
+import React, { useState, useMemo, useEffect } from 'react';
+import { Invoice, Client, Plan, PaymentMethod, CompanySettings, User, MedicalGuide } from '../types';
 import {
   formatCurrency,
   formatDateBR,
+  formatDateTimeBR,
   createWhatsAppBillingUrl,
   getLocalDateTimeInputValue,
   formatInputDateTimeToBR,
   getCurrentDateTimeBR,
+  calculateOverdueSummary,
+  isInvoiceOverdue,
+  isInvoicePendingOnTime,
+  getEffectiveInvoiceStatus,
+  canAccessCashClosing,
 } from '../utils/formatters';
 import { BoletoGeneratorView } from './BoletoGeneratorView';
+import { CashClosingView } from './CashClosingView';
 import { PaymentReceiptModal, PaymentReceiptData } from './PaymentReceiptModal';
 import {
   Search, Filter, Smartphone, CheckCircle, AlertCircle,
-  Clock, Check, Printer, FileText, Receipt, ArrowRight, UserCheck, Calendar
+  Clock, Check, Printer, FileText, Receipt, ArrowRight, UserCheck, Calendar, Wallet
 } from 'lucide-react';
 
 interface BillingViewProps {
   invoices: Invoice[];
+  guides?: MedicalGuide[];
   clients: Client[];
   plans: Plan[];
   settings?: CompanySettings;
@@ -32,10 +40,12 @@ interface BillingViewProps {
   ) => void;
   onOpenBoletoPrint: (invoices: Invoice[]) => void;
   onBatchGenerateInvoices?: (invoices: Invoice[], andPrint?: boolean) => void;
+  showToast?: (msg: string) => void;
 }
 
 export const BillingView: React.FC<BillingViewProps> = ({
   invoices,
+  guides = [],
   clients,
   plans,
   settings,
@@ -45,8 +55,15 @@ export const BillingView: React.FC<BillingViewProps> = ({
   onSettleInvoice,
   onOpenBoletoPrint,
   onBatchGenerateInvoices,
+  showToast,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'invoices' | 'boletos'>('invoices');
+  const hasCashClosingAccess = canAccessCashClosing(currentUser);
+  const hasBillingViewAccess = Boolean(
+    currentUser?.role === 'developer' || currentUser?.permissions?.billingView !== false
+  );
+  const [activeSubTab, setActiveSubTab] = useState<'invoices' | 'boletos' | 'cash_closing'>(
+    hasBillingViewAccess ? 'invoices' : hasCashClosingAccess ? 'cash_closing' : 'invoices'
+  );
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'overdue' | 'pending' | 'paid'>('all');
   const [selectedReceipt, setSelectedReceipt] = useState<PaymentReceiptData | null>(null);
@@ -57,19 +74,39 @@ export const BillingView: React.FC<BillingViewProps> = ({
 
   const isAdmin = currentUser?.role === 'admin';
 
-  const totalPaid = invoices
-    .filter((inv) => inv.status === 'paid')
-    .reduce((acc, curr) => acc + curr.totalAmount, 0);
+  useEffect(() => {
+    if (activeSubTab === 'cash_closing' && !hasCashClosingAccess) {
+      setActiveSubTab('invoices');
+    } else if (!hasBillingViewAccess && hasCashClosingAccess && activeSubTab !== 'cash_closing') {
+      setActiveSubTab('cash_closing');
+    }
+  }, [activeSubTab, hasCashClosingAccess, hasBillingViewAccess]);
 
-  const totalOverdue = invoices
-    .filter((inv) => inv.status === 'overdue')
-    .reduce((acc, curr) => acc + curr.totalAmount, 0);
+  const excludedClientIds = useMemo(
+    () =>
+      new Set(
+        clients
+          .filter((c) => c.status === 'cancelled' || c.clientType === 'particular')
+          .map((c) => c.id)
+      ),
+    [clients]
+  );
 
-  const totalPending = invoices
-    .filter((inv) => inv.status === 'pending')
-    .reduce((acc, curr) => acc + curr.totalAmount, 0);
+  const paidInvoices = invoices.filter((inv) => inv.status === 'paid');
+  const totalPaid = paidInvoices.reduce((acc, curr) => acc + curr.totalAmount, 0);
+  const paidCount = paidInvoices.length;
 
-  const overdueCount = invoices.filter((i) => i.status === 'overdue').length;
+  const {
+    overdueCount,
+    totalOverdueAmount: totalOverdue,
+    distinctClientsCount: distinctOverdueClients,
+  } = useMemo(() => calculateOverdueSummary(clients, invoices), [clients, invoices]);
+
+  const pendingOnTimeInvoices = invoices.filter(
+    (inv) => !excludedClientIds.has(inv.clientId) && isInvoicePendingOnTime(inv)
+  );
+  const totalPending = pendingOnTimeInvoices.reduce((acc, curr) => acc + curr.totalAmount, 0);
+  const pendingCount = pendingOnTimeInvoices.length;
 
   const filteredInvoices = useMemo(() => {
     return invoices.filter((inv) => {
@@ -80,11 +117,21 @@ export const BillingView: React.FC<BillingViewProps> = ({
         (inv.boletoCode && inv.boletoCode.toLowerCase().includes(searchTerm.toLowerCase())) ||
         inv.id.toLowerCase().includes(searchTerm.toLowerCase());
 
-      const matchStatus = statusFilter === 'all' || inv.status === statusFilter;
+      const isClientExcluded = excludedClientIds.has(inv.clientId);
+      const effectiveStatus = getEffectiveInvoiceStatus(inv);
+
+      const matchStatus =
+        statusFilter === 'all'
+          ? true
+          : statusFilter === 'overdue'
+          ? !isClientExcluded && effectiveStatus === 'overdue'
+          : statusFilter === 'pending'
+          ? !isClientExcluded && effectiveStatus === 'pending'
+          : effectiveStatus === 'paid';
 
       return matchSearch && matchStatus;
     });
-  }, [invoices, searchTerm, statusFilter]);
+  }, [invoices, excludedClientIds, searchTerm, statusFilter]);
 
   return (
     <div className="space-y-6">
@@ -101,39 +148,66 @@ export const BillingView: React.FC<BillingViewProps> = ({
 
         {/* Sub-abas de navegação agrupada */}
         <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
-          <button
-            onClick={() => setActiveSubTab('invoices')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-              activeSubTab === 'invoices'
-                ? 'bg-white text-sky-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Receipt className="w-3.5 h-3.5" />
-            <span>Faturas & Cobranças</span>
-            {overdueCount > 0 && (
-              <span className="text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded font-bold">
-                {overdueCount}
-              </span>
-            )}
-          </button>
+          {hasBillingViewAccess && (
+            <>
+              <button
+                onClick={() => setActiveSubTab('invoices')}
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                  activeSubTab === 'invoices'
+                    ? 'bg-white text-sky-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>Faturas & Cobranças</span>
+                {overdueCount > 0 && (
+                  <span className="text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded font-bold">
+                    {overdueCount}
+                  </span>
+                )}
+              </button>
 
-          <button
-            onClick={() => setActiveSubTab('boletos')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-              activeSubTab === 'boletos'
-                ? 'bg-white text-sky-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Emissão de Boletos Pix</span>
-          </button>
+              <button
+                onClick={() => setActiveSubTab('boletos')}
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                  activeSubTab === 'boletos'
+                    ? 'bg-white text-sky-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Emissão de Boletos Pix</span>
+              </button>
+            </>
+          )}
+
+          {hasCashClosingAccess && (
+            <button
+              onClick={() => setActiveSubTab('cash_closing')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                activeSubTab === 'cash_closing'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              <span>Fechamento de Caixa</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* RENDERIZAÇÃO DA SUB-ABA 2: EMISSÃO DE BOLETOS PIX */}
-      {activeSubTab === 'boletos' ? (
+      {/* RENDERIZAÇÃO DAS SUB-ABAS */}
+      {activeSubTab === 'cash_closing' && hasCashClosingAccess ? (
+        <CashClosingView
+          invoices={invoices}
+          guides={guides}
+          users={users}
+          currentUser={currentUser}
+          settings={settings}
+          showToast={showToast}
+        />
+      ) : activeSubTab === 'boletos' ? (
         <BoletoGeneratorView
           invoices={invoices}
           clients={clients}
@@ -172,7 +246,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
                 {formatCurrency(totalOverdue)}
               </div>
               <div className="text-[11px] text-rose-700 mt-1 font-medium">
-                {overdueCount} cliente(s) com cartões suspensos
+                {overdueCount} fatura(s) vencida(s) · {distinctOverdueClients} {distinctOverdueClients === 1 ? 'cliente com cartão suspenso' : 'clientes com cartões suspensos'}
               </div>
             </div>
 
@@ -234,7 +308,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Pendentes
+                  Pendentes ({pendingCount})
                 </button>
                 <button
                   onClick={() => setStatusFilter('paid')}
@@ -244,7 +318,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Pagas
+                  Pagas ({paidCount})
                 </button>
               </div>
             </div>
@@ -271,8 +345,10 @@ export const BillingView: React.FC<BillingViewProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredInvoices.map((inv: Invoice) => {
-                      const isOverdue = inv.status === 'overdue';
-                      const isPaid = inv.status === 'paid';
+                      const effectiveStatus = getEffectiveInvoiceStatus(inv);
+                      const isCancelled = effectiveStatus === 'cancelled' || excludedClientIds.has(inv.clientId);
+                      const isOverdue = !isCancelled && effectiveStatus === 'overdue';
+                      const isPaid = effectiveStatus === 'paid';
 
                       return (
                         <tr
@@ -311,11 +387,13 @@ export const BillingView: React.FC<BillingViewProps> = ({
                             <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-sm uppercase ${
                               isPaid
                                 ? 'bg-emerald-100 text-emerald-700'
+                                : effectiveStatus === 'cancelled'
+                                ? 'bg-slate-200 text-slate-700'
                                 : isOverdue
                                 ? 'bg-rose-100 text-rose-700 font-bold'
                                 : 'bg-amber-100 text-amber-700'
                             }`}>
-                              {isPaid ? 'Pago' : isOverdue ? 'Em Atraso' : 'Pendente'}
+                              {isPaid ? 'Pago' : effectiveStatus === 'cancelled' ? 'Cancelada' : isOverdue ? 'Em Atraso' : 'Pendente'}
                             </span>
                           </td>
 
@@ -355,7 +433,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
                                 </>
                               ) : (
                                 <div className="flex items-center gap-1.5">
-                                  <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 text-[10px] font-semibold px-2 py-0.5 rounded-md" title={inv.receivedByUserName ? `Recebido por: ${inv.receivedByUserName} em ${inv.paidAt}` : undefined}>
+                                  <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 text-[10px] font-semibold px-2 py-0.5 rounded-md" title={inv.receivedByUserName ? `Recebido por: ${inv.receivedByUserName} em ${formatDateTimeBR(inv.paidAt)}` : undefined}>
                                     Liquidado ({inv.paymentMethod?.toUpperCase() || 'PIX'})
                                   </span>
                                   <button
@@ -367,7 +445,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
                                         description: `Mensalidade Ref. ${inv.referenceMonth}`,
                                         amount: inv.totalAmount,
                                         paymentMethod: inv.paymentMethod || 'Pix',
-                                        paidAt: inv.paidAt || '10/10/2026 14:00:00',
+                                        paidAt: formatDateTimeBR(inv.paidAt) || '10/10/2026 14:00:00',
                                         receivedByUserName: inv.receivedByUserName || currentUser?.name || 'Operador BeneSaúde',
                                       });
                                     }}

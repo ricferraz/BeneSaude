@@ -15,9 +15,18 @@ import {
   formatPhone,
   formatDateBR,
   formatDateTimeBR,
+  normalizeDateToIso,
   calculateDependentAgeStatus,
   formatRelationshipBR,
+  getCurrentDateTimeBR,
+  getCurrentDateIsoBR,
+  isInvoiceOverdue,
+  isInvoicePendingOnTime,
+  getEffectiveInvoiceStatus,
+  getEffectiveClientStatus,
+  canViewAuditLogs,
 } from '../utils/formatters';
+import { AuditLogsView } from './AuditLogsView';
 import {
   Users,
   Stethoscope,
@@ -43,6 +52,7 @@ import {
   Sparkles,
   ShieldCheck,
   UserPlus,
+  History,
 } from 'lucide-react';
 
 export type ReportModelType =
@@ -52,7 +62,8 @@ export type ReportModelType =
   | 'overdue'
   | 'partners'
   | 'plans'
-  | 'dependents_age_limit';
+  | 'dependents_age_limit'
+  | 'audit_logs';
 
 interface ReportsViewProps {
   clients: Client[];
@@ -79,8 +90,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   onPromoteDependent,
   initialModel,
 }) => {
+  const canAuditLogs = canViewAuditLogs(currentUser);
+
   // Modelo de relatório ativo
-  const [activeModel, setActiveModel] = useState<ReportModelType>(initialModel || 'clients');
+  const [activeModel, setActiveModel] = useState<ReportModelType>(
+    initialModel === 'audit_logs' && !canAuditLogs ? 'clients' : initialModel || 'clients'
+  );
 
   // Filtros Globais
   const [searchTerm, setSearchTerm] = useState('');
@@ -208,21 +223,27 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       list = list.filter((c) => c.planId === planFilter);
     }
 
-    // Status
+    // Status (baseado no status efetivo sincronizado)
     if (statusFilter !== 'all') {
-      list = list.filter((c) => c.status === statusFilter);
+      list = list.filter((c) => getEffectiveClientStatus(c, invoices) === statusFilter);
     }
 
     // Data de Cadastro
     if (startDate) {
-      list = list.filter((c) => (c.membershipDate || c.createdAt || '').slice(0, 10) >= startDate);
+      list = list.filter((c) => {
+        const iso = normalizeDateToIso(c.membershipDate || c.createdAt);
+        return iso ? iso >= startDate : false;
+      });
     }
     if (endDate) {
-      list = list.filter((c) => (c.membershipDate || c.createdAt || '').slice(0, 10) <= endDate);
+      list = list.filter((c) => {
+        const iso = normalizeDateToIso(c.membershipDate || c.createdAt);
+        return iso ? iso <= endDate : false;
+      });
     }
 
     return list;
-  }, [clients, searchTerm, clientTypeFilter, planFilter, statusFilter, startDate, endDate]);
+  }, [clients, invoices, searchTerm, clientTypeFilter, planFilter, statusFilter, startDate, endDate]);
 
   const clientsKPIs = useMemo(() => {
     const totalTitulares = clientsData.length;
@@ -230,10 +251,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     const totalVidas = totalTitulares + totalDependentes;
     const conveniados = clientsData.filter((c) => (c.clientType || 'conveniado') === 'conveniado').length;
     const particulares = clientsData.filter((c) => c.clientType === 'particular').length;
-    const ativos = clientsData.filter((c) => c.status === 'active').length;
+    const ativos = clientsData.filter((c) => getEffectiveClientStatus(c, invoices) === 'active').length;
 
     return { totalTitulares, totalDependentes, totalVidas, conveniados, particulares, ativos };
-  }, [clientsData]);
+  }, [clientsData, invoices]);
 
   // ---------------------------------------------------------------------------
   // PROCESSAMENTO DE DADOS: 2. Guias Médicas (SEM ECONOMIA GERADA)
@@ -268,10 +289,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
 
     if (startDate) {
-      list = list.filter((g) => (g.issuedAt || '').slice(0, 10) >= startDate);
+      list = list.filter((g) => {
+        const iso = normalizeDateToIso(g.issuedAt);
+        return iso ? iso >= startDate : false;
+      });
     }
     if (endDate) {
-      list = list.filter((g) => (g.issuedAt || '').slice(0, 10) <= endDate);
+      list = list.filter((g) => {
+        const iso = normalizeDateToIso(g.issuedAt);
+        return iso ? iso <= endDate : false;
+      });
     }
 
     return list;
@@ -305,7 +332,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
 
     if (statusFilter !== 'all') {
-      list = list.filter((inv) => inv.status === statusFilter);
+      list = list.filter((inv) => getEffectiveInvoiceStatus(inv) === statusFilter);
     }
 
     if (operatorFilter !== 'all') {
@@ -315,23 +342,32 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
 
     if (startDate) {
-      list = list.filter((inv) => (inv.paidAt || inv.dueDate || '').slice(0, 10) >= startDate);
+      list = list.filter((inv) => {
+        const dateToCompare = inv.status === 'paid' && inv.paidAt ? inv.paidAt : inv.dueDate;
+        const iso = normalizeDateToIso(dateToCompare);
+        return iso ? iso >= startDate : false;
+      });
     }
     if (endDate) {
-      list = list.filter((inv) => (inv.paidAt || inv.dueDate || '').slice(0, 10) <= endDate);
+      list = list.filter((inv) => {
+        const dateToCompare = inv.status === 'paid' && inv.paidAt ? inv.paidAt : inv.dueDate;
+        const iso = normalizeDateToIso(dateToCompare);
+        return iso ? iso <= endDate : false;
+      });
     }
 
     return list;
   }, [invoices, searchTerm, statusFilter, operatorFilter, startDate, endDate]);
 
   const billingKPIs = useMemo(() => {
+    const todayStr = getCurrentDateIsoBR();
     const totalFaturas = billingData.length;
     const totalFaturado = billingData.reduce((acc, inv) => acc + (inv.totalAmount || 0), 0);
     const pagas = billingData.filter((inv) => inv.status === 'paid');
     const totalRecebido = pagas.reduce((acc, inv) => acc + (inv.totalAmount || 0), 0);
-    const pendentes = billingData.filter((inv) => inv.status === 'pending');
+    const pendentes = billingData.filter((inv) => isInvoicePendingOnTime(inv, todayStr));
     const totalPendente = pendentes.reduce((acc, inv) => acc + (inv.totalAmount || 0), 0);
-    const emAtraso = billingData.filter((inv) => inv.status === 'overdue');
+    const emAtraso = billingData.filter((inv) => isInvoiceOverdue(inv, todayStr));
     const totalAtraso = emAtraso.reduce((acc, inv) => acc + (inv.totalAmount || 0), 0);
 
     const pixCount = pagas.filter((inv) => inv.paymentMethod === 'pix').length;
@@ -356,14 +392,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   // PROCESSAMENTO DE DADOS: 4. Inadimplência & Cobrança
   // ---------------------------------------------------------------------------
   const overdueData = useMemo(() => {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    // Identifica todas as faturas não pagas com vencimento ultrapassado
-    const unpaidInvoices = invoices.filter(
-      (inv) => inv.status !== 'paid' && (inv.status === 'overdue' || inv.dueDate < todayStr)
-    );
+    const todayStr = getCurrentDateIsoBR();
+    // Identifica todas as faturas não pagas com vencimento anterior ao dia atual (Horário de Brasília)
+    const unpaidInvoices = invoices.filter((inv) => {
+      const clientObj = clientsMap.get(inv.clientId);
+      if (clientObj && (clientObj.status === 'cancelled' || clientObj.clientType === 'particular')) {
+        return false;
+      }
+      return isInvoiceOverdue(inv, todayStr);
+    });
 
     // Agrupa por cliente
     const map = new Map<string, { client: Client; invoices: Invoice[]; totalDue: number; maxDaysOverdue: number }>();
+
+    const todayUtc = new Date(`${todayStr}T00:00:00Z`);
 
     unpaidInvoices.forEach((inv) => {
       const client = clientsMap.get(inv.clientId) || {
@@ -382,9 +424,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         createdAt: '',
       } as Client;
 
-      const dueDate = new Date(inv.dueDate);
-      const today = new Date();
-      const diffDays = Math.max(0, Math.floor((today.getTime() - dueDate.getTime()) / (1000 * 3600 * 24)));
+      const dueIso = normalizeDateToIso(inv.dueDate);
+      const dueDateUtc = dueIso ? new Date(`${dueIso}T00:00:00Z`) : todayUtc;
+      const diffDays = Math.max(0, Math.floor((todayUtc.getTime() - dueDateUtc.getTime()) / (1000 * 3600 * 24)));
 
       if (!map.has(inv.clientId)) {
         map.set(inv.clientId, {
@@ -614,7 +656,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           escapeCsv(plan?.name || 'Padrao'),
           escapeCsv(c.dependents?.length || 0),
           escapeCsv(`Dia ${c.dueDay}`),
-          escapeCsv(c.status),
+          escapeCsv(getEffectiveClientStatus(c, invoices)),
           escapeCsv(formatDateBR(c.membershipDate || c.createdAt)),
           escapeCsv(formatPhone(c.phone)),
           escapeCsv(c.address.city || ''),
@@ -650,7 +692,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           escapeCsv(inv.baseAmount.toFixed(2).replace('.', ',')),
           escapeCsv((inv.dependentsAmount || 0).toFixed(2).replace('.', ',')),
           escapeCsv(inv.totalAmount.toFixed(2).replace('.', ',')),
-          escapeCsv(inv.status),
+          escapeCsv(getEffectiveInvoiceStatus(inv)),
           escapeCsv(inv.paymentMethod || '-'),
           escapeCsv(inv.paidAt ? formatDateTimeBR(inv.paidAt) : '-'),
           escapeCsv(inv.receivedByUserName || '-'),
@@ -749,51 +791,109 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* SELETOR DE MODELOS DE RELATÓRIO (SEGMENTED TABS) - OCULTO NA IMPRESSÃO */}
-      <div className="print:hidden flex items-center gap-1.5 p-1.5 bg-slate-100 rounded-2xl overflow-x-auto border border-slate-200">
-        {[
-          { id: 'clients', label: 'Clientes & Vidas', icon: Users, badge: clientsData.length },
-          { id: 'guides', label: 'Guias Médicas', icon: Stethoscope, badge: guidesData.length },
-          { id: 'billing', label: 'Recebimentos & Faturamento', icon: DollarSign },
-          { id: 'overdue', label: 'Inadimplência & Cobrança', icon: AlertCircle, badge: overdueData.length },
-          {
-            id: 'dependents_age_limit',
-            label: 'Dependentes & Limite 21 Anos',
-            icon: UserCheck,
-            badge: dependentsAgeKPIs.expirados + dependentsAgeKPIs.alerta90,
-          },
-          { id: 'partners', label: 'Desempenho Parceiros', icon: Building2 },
-          { id: 'plans', label: 'Desempenho Planos', icon: Layers },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeModel === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => {
-                setActiveModel(tab.id as ReportModelType);
-                setCurrentPage(1);
-              }}
-              className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                isActive
-                  ? 'bg-white text-sky-700 shadow-2xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-              }`}
-            >
-              <Icon className={`w-4 h-4 ${isActive ? 'text-sky-600' : 'text-slate-400'}`} />
-              <span>{tab.label}</span>
-              {tab.badge !== undefined && (
-                <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md ${isActive ? 'bg-sky-100 text-sky-800' : 'bg-slate-200 text-slate-600'}`}>
-                  {tab.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {/* SELETOR DE MODELOS DE RELATÓRIO EM DOIS BLOCOS - OCULTO NA IMPRESSÃO */}
+      <div className="print:hidden p-3 bg-slate-100 rounded-2xl border border-slate-200 space-y-2.5">
+        {/* Bloco 1: Operacional & Financeiro */}
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2">
+          <span className="text-[11px] font-semibold text-slate-500 px-1.5 lg:w-44 shrink-0 whitespace-nowrap">
+            Operacional & Financeiro
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5 flex-1">
+            {[
+              { id: 'clients', label: 'Clientes & Vidas', icon: Users, badge: clientsData.length },
+              { id: 'guides', label: 'Guias Médicas', icon: Stethoscope, badge: guidesData.length },
+              { id: 'billing', label: 'Recebimentos & Faturamento', icon: DollarSign },
+              { id: 'overdue', label: 'Inadimplência & Cobrança', icon: AlertCircle, badge: overdueData.length },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeModel === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => {
+                    setActiveModel(tab.id as ReportModelType);
+                    setCurrentPage(1);
+                  }}
+                  className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    isActive
+                      ? 'bg-white text-sky-700 shadow-2xs font-bold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 ${isActive ? 'text-sky-600' : 'text-slate-400'}`} />
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && (
+                    <span className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-md ${isActive ? 'bg-sky-100 text-sky-800' : 'bg-slate-200 text-slate-600'}`}>
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="border-t border-slate-200/80" />
+
+        {/* Bloco 2: Gestão, Rede & Auditoria */}
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2">
+          <span className="text-[11px] font-semibold text-slate-500 px-1.5 lg:w-44 shrink-0 whitespace-nowrap">
+            Gestão, Rede & Auditoria
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5 flex-1">
+            {[
+              {
+                id: 'dependents_age_limit',
+                label: 'Dependentes',
+                icon: UserCheck,
+                badge: dependentsAgeKPIs.expirados + dependentsAgeKPIs.alerta90,
+              },
+              { id: 'partners', label: 'Desempenho Parceiros', icon: Building2 },
+              { id: 'plans', label: 'Desempenho Planos', icon: Layers },
+              ...(canAuditLogs
+                ? [{ id: 'audit_logs', label: 'Log de Auditoria', icon: History }]
+                : []),
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeModel === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => {
+                    setActiveModel(tab.id as ReportModelType);
+                    setCurrentPage(1);
+                  }}
+                  className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    isActive
+                      ? 'bg-white text-sky-700 shadow-2xs font-bold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 ${isActive ? 'text-sky-600' : 'text-slate-400'}`} />
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && (
+                    <span className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-md ${isActive ? 'bg-sky-100 text-sky-800' : 'bg-slate-200 text-slate-600'}`}>
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
-      {/* BARRA DE FILTROS & AÇÕES DE EXPORTAÇÃO - OCULTO NA IMPRESSÃO */}
-      <div className="print:hidden p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3.5">
+      {activeModel === 'audit_logs' && canAuditLogs ? (
+        <AuditLogsView
+          currentUser={currentUser}
+          users={users || []}
+          settings={settings}
+          variant="reports"
+        />
+      ) : (
+        <>
+          {/* BARRA DE FILTROS & AÇÕES DE EXPORTAÇÃO - OCULTO NA IMPRESSÃO */}
+          <div className="print:hidden p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3.5">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
           {/* Campo de Busca Livre */}
           <div className="relative flex-1">
@@ -1103,7 +1203,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               {activeModel === 'plans' && 'Relatório de Desempenho por Plano de Saúde'}
               {activeModel === 'dependents_age_limit' && 'Relatório de Dependentes x Limite de Idade (21 Anos)'}
             </span>
-            <span>Emitido em: {new Date().toLocaleDateString('pt-BR')} às {new Date().toLocaleTimeString('pt-BR')}</span>
+            <span>Emitido em: {getCurrentDateTimeBR()}</span>
             <span className="block font-medium">Operador: {currentUser.name}</span>
           </div>
         </div>
@@ -1383,26 +1483,31 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           </td>
                           <td className="py-2.5 px-3 font-mono text-slate-600">Dia {c.dueDay}</td>
                           <td className="py-2.5 px-3">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full ${
-                                  c.status === 'active'
-                                    ? 'bg-emerald-500'
-                                    : c.status === 'overdue'
-                                    ? 'bg-amber-500'
-                                    : 'bg-rose-500'
-                                }`}
-                              />
-                              <span className="text-[11px] font-semibold text-slate-700 capitalize">
-                                {c.status === 'active'
-                                  ? 'Ativo'
-                                  : c.status === 'overdue'
-                                  ? 'Em Atraso'
-                                  : c.status === 'blocked'
-                                  ? 'Bloqueado'
-                                  : 'Cancelado'}
-                              </span>
-                            </div>
+                            {(() => {
+                              const effectiveStatus = getEffectiveClientStatus(c, invoices);
+                              return (
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      effectiveStatus === 'active'
+                                        ? 'bg-emerald-500'
+                                        : effectiveStatus === 'overdue'
+                                        ? 'bg-amber-500'
+                                        : 'bg-rose-500'
+                                    }`}
+                                  />
+                                  <span className="text-[11px] font-semibold text-slate-700 capitalize">
+                                    {effectiveStatus === 'active'
+                                      ? 'Ativo'
+                                      : effectiveStatus === 'overdue'
+                                      ? 'Em Atraso'
+                                      : effectiveStatus === 'blocked'
+                                      ? 'Bloqueado'
+                                      : 'Cancelado'}
+                                  </span>
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="py-2.5 px-3 font-mono text-slate-500">
                             {formatDateBR(c.membershipDate || c.createdAt)}
@@ -1548,24 +1653,29 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           {formatCurrency(inv.totalAmount)}
                         </td>
                         <td className="py-2.5 px-3">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                inv.status === 'paid'
-                                  ? 'bg-emerald-500'
-                                  : inv.status === 'overdue'
-                                  ? 'bg-rose-500'
-                                  : 'bg-amber-500'
-                              }`}
-                            />
-                            <span className="text-[11px] font-semibold text-slate-700 capitalize">
-                              {inv.status === 'paid'
-                                ? 'Recebido'
-                                : inv.status === 'overdue'
-                                ? 'Em Atraso'
-                                : 'Pendente'}
-                            </span>
-                          </div>
+                          {(() => {
+                            const effectiveStatus = getEffectiveInvoiceStatus(inv);
+                            return (
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    effectiveStatus === 'paid'
+                                      ? 'bg-emerald-500'
+                                      : effectiveStatus === 'overdue'
+                                      ? 'bg-rose-500'
+                                      : 'bg-amber-500'
+                                  }`}
+                                />
+                                <span className="text-[11px] font-semibold text-slate-700 capitalize">
+                                  {effectiveStatus === 'paid'
+                                    ? 'Recebido'
+                                    : effectiveStatus === 'overdue'
+                                    ? 'Em Atraso'
+                                    : 'Pendente'}
+                                </span>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-2.5 px-3">
                           {inv.status === 'paid' ? (
@@ -1965,6 +2075,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

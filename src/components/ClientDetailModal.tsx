@@ -5,6 +5,7 @@ import {
   formatCPF,
   formatPhone,
   formatDateBR,
+  formatDateTimeBR,
   generateCardNumber,
   calculateDependentsBilling,
   calculateDependentAgeStatus,
@@ -15,6 +16,8 @@ import {
   generatePixCode,
   generateBoletoCode,
   getCurrentDateBR,
+  getEffectiveClientStatus,
+  getEffectiveInvoiceStatus,
 } from '../utils/formatters';
 import { DigitalCardItem } from './DigitalCardItem';
 import { QRCodeDisplay } from './QRCodeDisplay';
@@ -187,7 +190,8 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     });
   }, [clientInvoices]);
 
-  const isOverdue = client.status === 'overdue' || client.status === 'blocked';
+  const effectiveClientStatus = getEffectiveClientStatus(client, invoices);
+  const isOverdue = effectiveClientStatus === 'overdue' || effectiveClientStatus === 'blocked';
 
   const relationshipMap: Record<string, string> = {
     spouse: 'Cônjuge',
@@ -401,11 +405,23 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
   // Cancelar ou Reativar Cliente confirmado
   const handleConfirmToggleCancel = () => {
-    const nextStatus = client.status === 'cancelled' ? 'active' : 'cancelled';
-    onUpdateClient({
-      ...client,
-      status: nextStatus,
-    });
+    const isReactivating = client.status === 'cancelled';
+    const todayBR = getCurrentDateBR();
+
+    if (isReactivating) {
+      onUpdateClient({
+        ...client,
+        status: 'active',
+        cancelledAt: undefined,
+        reactivatedAt: todayBR,
+      });
+    } else {
+      onUpdateClient({
+        ...client,
+        status: 'cancelled',
+        cancelledAt: todayBR,
+      });
+    }
     setShowCancelConfirm(false);
   };
 
@@ -1043,7 +1059,21 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                       {client.membershipDate && (
                         <div className="text-[11px] text-sky-800 bg-sky-50 px-2.5 py-1 rounded-md border border-sky-200 flex items-center justify-between">
                           <span className="font-semibold">Data de Adesão:</span>
-                          <span className="font-mono font-bold text-sky-900">{client.membershipDate}</span>
+                          <span className="font-mono font-bold text-sky-900">{formatDateBR(client.membershipDate)}</span>
+                        </div>
+                      )}
+
+                      {client.status === 'cancelled' && client.cancelledAt && (
+                        <div className="text-[11px] text-rose-800 bg-rose-50 px-2.5 py-1 rounded-md border border-rose-200 flex items-center justify-between">
+                          <span className="font-semibold">Data do Cancelamento:</span>
+                          <span className="font-mono font-bold text-rose-900">{formatDateBR(client.cancelledAt)}</span>
+                        </div>
+                      )}
+
+                      {client.status !== 'cancelled' && client.reactivatedAt && (
+                        <div className="text-[11px] text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200 flex items-center justify-between">
+                          <span className="font-semibold">Última Reativação:</span>
+                          <span className="font-mono font-bold text-emerald-900">{formatDateBR(client.reactivatedAt)}</span>
                         </div>
                       )}
 
@@ -1715,28 +1745,30 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {sortedClientInvoices.map((inv) => (
-                        <tr key={inv.id} className="hover:bg-slate-50/50">
-                          <td className="px-3.5 py-2.5 font-medium text-slate-900">
-                            {inv.referenceMonth}
-                          </td>
-                          <td className="px-3.5 py-2.5 font-mono tabular-nums text-slate-600">
-                            {formatDateBR(inv.dueDate)}
-                          </td>
-                          <td className="px-3.5 py-2.5 font-mono tabular-nums font-bold text-slate-900">
-                            {formatCurrency(inv.totalAmount)}
-                          </td>
-                          <td className="px-3.5 py-2.5">
-                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-sm uppercase ${
-                              inv.status === 'paid'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : inv.status === 'overdue'
-                                ? 'bg-rose-100 text-rose-700'
-                                : 'bg-amber-100 text-amber-700'
-                            }`}>
-                              {inv.status === 'paid' ? 'Pago' : inv.status === 'overdue' ? 'Em Atraso' : 'Pendente'}
-                            </span>
-                          </td>
+                      {sortedClientInvoices.map((inv) => {
+                        const effectiveStatus = getEffectiveInvoiceStatus(inv);
+                        return (
+                          <tr key={inv.id} className="hover:bg-slate-50/50">
+                            <td className="px-3.5 py-2.5 font-medium text-slate-900">
+                              {inv.referenceMonth}
+                            </td>
+                            <td className="px-3.5 py-2.5 font-mono tabular-nums text-slate-600">
+                              {formatDateBR(inv.dueDate)}
+                            </td>
+                            <td className="px-3.5 py-2.5 font-mono tabular-nums font-bold text-slate-900">
+                              {formatCurrency(inv.totalAmount)}
+                            </td>
+                            <td className="px-3.5 py-2.5">
+                              <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-sm uppercase ${
+                                effectiveStatus === 'paid'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : effectiveStatus === 'overdue'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-amber-100 text-amber-700'
+                              }`}>
+                                {effectiveStatus === 'paid' ? 'Pago' : effectiveStatus === 'overdue' ? 'Em Atraso' : 'Pendente'}
+                              </span>
+                            </td>
                           <td className="px-3.5 py-2.5 text-right">
                             {inv.status !== 'paid' ? (
                               <div className="flex items-center justify-end gap-1.5">
@@ -1759,13 +1791,17 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                 </button>
                               </div>
                             ) : (
-                              <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 text-[10px] font-semibold px-2 py-0.5 rounded-sm">
+                              <span
+                                className="text-emerald-700 bg-emerald-50 border border-emerald-200 text-[10px] font-semibold px-2 py-0.5 rounded-sm"
+                                title={inv.paidAt ? `Data e hora da baixa: ${formatDateTimeBR(inv.paidAt)}` : undefined}
+                              >
                                 Pago em {inv.paidAt ? formatDateBR(inv.paidAt) : '-'}
                               </span>
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2104,7 +2140,9 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {periodInvoices.map((inv) => {
-                          const isPaid = inv.status === 'paid';
+                          const effectiveStatus = getEffectiveInvoiceStatus(inv);
+                          const isPaid = effectiveStatus === 'paid';
+                          const isOverdueInv = effectiveStatus === 'overdue';
                           const isChecked = selectedBoletoIds.has(inv.id);
 
                           return (
@@ -2135,11 +2173,11 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                 <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-sm uppercase ${
                                   isPaid
                                     ? 'bg-emerald-100 text-emerald-700'
-                                    : inv.status === 'overdue'
+                                    : isOverdueInv
                                     ? 'bg-rose-100 text-rose-700 font-bold'
                                     : 'bg-amber-100 text-amber-700'
                                 }`}>
-                                  {isPaid ? 'Pago' : inv.status === 'overdue' ? 'Em Atraso' : 'Pendente'}
+                                  {isPaid ? 'Pago' : isOverdueInv ? 'Em Atraso' : 'Pendente'}
                                 </span>
                               </td>
                               <td className="px-3.5 py-2.5 text-right">
@@ -2157,7 +2195,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                         </button>
                                       )}
 
-                                      {inv.status === 'overdue' && (
+                                      {isOverdueInv && (
                                         <button
                                           onClick={() => onOpenPixModal(inv)}
                                           className="p-1 text-rose-700 hover:bg-rose-50 border border-rose-200 rounded-md transition-colors cursor-pointer"

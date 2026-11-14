@@ -62,7 +62,18 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
     setEmail(user.email || '');
     setPhone(user.phone || '');
     setActive(user.active !== false);
-    setPermissions({ ...user.permissions });
+    setPermissions({
+      ...user.permissions,
+      dashboardAdhesionsChurnView:
+        user.permissions?.dashboardAdhesionsChurnView ??
+        (user.role === 'developer' || user.role === 'admin' || user.role === 'supervisor'),
+      cashClosingGeneralView:
+        user.permissions?.cashClosingGeneralView ??
+        (user.role === 'developer' || user.role === 'admin'),
+      auditLogsView:
+        user.permissions?.auditLogsView ??
+        (user.role === 'developer' || user.role === 'admin'),
+    });
     setFormError(null);
     setIsSubmitting(false);
     setIsModalOpen(true);
@@ -89,12 +100,14 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
   const handleSetAllPermissions = (value: boolean) => {
     setPermissions({
       dashboardView: value,
+      dashboardAdhesionsChurnView: value,
       clientsView: value,
       clientsCreateEdit: value,
       clientsDelete: value,
       billingView: value,
       billingGenerate: value,
       billingSettle: value,
+      cashClosingGeneralView: value,
       guidesView: value,
       guidesCreate: value,
       guidesAuthorizeOverdue: value,
@@ -104,6 +117,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
       plansManage: value,
       systemSettings: value,
       usersManage: value,
+      auditLogsView: value,
     });
   };
 
@@ -303,7 +317,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
               <div className="flex items-center justify-between pt-1 border-t border-slate-200/70 text-[10px] text-slate-500">
                 <span>Acessos Habilitados:</span>
                 <span className="font-bold text-sky-700 bg-sky-100/70 px-1.5 py-0.5 rounded">
-                  {Object.values(u.permissions || {}).filter(Boolean).length} de 16 módulos
+                  {Object.values(u.permissions || {}).filter(Boolean).length} de {Object.keys(DEFAULT_ADMIN_PERMISSIONS).length} módulos
                 </span>
               </div>
             </div>
@@ -670,7 +684,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                       </div>
                     </label>
 
-                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer sm:col-span-2">
+                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={permissions.billingSettle}
@@ -680,6 +694,19 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                       <div>
                         <span className="font-bold text-slate-800 block text-xs">Dar Baixa de Pagamentos</span>
                         <span className="text-[10px] text-slate-500">Registrar recebimento de mensalidades e guias com operador</span>
+                      </div>
+                    </label>
+
+                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={permissions.cashClosingGeneralView ?? false}
+                        onChange={() => handleTogglePermission('cashClosingGeneralView')}
+                        className="w-4 h-4 text-sky-600 rounded border-slate-300 mt-0.5"
+                      />
+                      <div>
+                        <span className="font-bold text-slate-800 block text-xs">Visualizar fechamento geral</span>
+                        <span className="text-[10px] text-slate-500">Consultar fechamento diário de todos os funcionários e fechamento mensal completo com filtros</span>
                       </div>
                     </label>
                   </div>
@@ -692,6 +719,19 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                     <span>4. Gestão do Sistema & Relatórios</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={permissions.dashboardAdhesionsChurnView ?? false}
+                        onChange={() => handleTogglePermission('dashboardAdhesionsChurnView')}
+                        className="w-4 h-4 text-sky-600 rounded border-slate-300 mt-0.5"
+                      />
+                      <div>
+                        <span className="font-bold text-slate-800 block text-xs">Gráfico de Adesões & Churn (Painel)</span>
+                        <span className="text-[10px] text-slate-500">Exibir widget de evolução mensal de adesões e cancelamentos no Painel Geral</span>
+                      </div>
+                    </label>
+
                     <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
                       <input
                         type="checkbox"
@@ -744,7 +784,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                       </div>
                     </label>
 
-                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer sm:col-span-2">
+                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={permissions.usersManage}
@@ -756,6 +796,39 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                         <span className="text-[10px] text-slate-500">Criar outros funcionários, senhas e permissões</span>
                       </div>
                     </label>
+
+                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={permissions.auditLogsView ?? false}
+                        onChange={() => handleTogglePermission('auditLogsView')}
+                        className="w-4 h-4 text-sky-600 rounded border-slate-300 mt-0.5"
+                      />
+                      <div>
+                        <span className="font-bold text-slate-800 block text-xs">Visualizar Log de Auditoria</span>
+                        <span className="text-[10px] text-slate-500">Consultar histórico de alterações e detalhes antes/depois em Sistema e Relatórios</span>
+                      </div>
+                    </label>
+
+                    {role === 'developer' && (
+                      <label className="flex items-start gap-2 p-2 border border-emerald-200 bg-emerald-50/50 rounded-xl opacity-90 cursor-not-allowed sm:col-span-2">
+                        <input
+                          type="checkbox"
+                          checked={true}
+                          disabled={true}
+                          readOnly
+                          className="w-4 h-4 text-emerald-600 rounded border-emerald-400 mt-0.5 cursor-not-allowed"
+                        />
+                        <div>
+                          <span className="font-bold text-emerald-950 block text-xs">
+                            Limpar Logs de Auditoria Antigos (Exclusivo DEV)
+                          </span>
+                          <span className="text-[10px] text-emerald-800">
+                            Referência visual fixa e bloqueada exclusiva do perfil Programador (DEV) — oculta para todos os demais perfis.
+                          </span>
+                        </div>
+                      </label>
+                    )}
                   </div>
                 </div>
               </div>

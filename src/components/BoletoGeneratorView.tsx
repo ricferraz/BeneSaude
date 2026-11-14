@@ -6,6 +6,8 @@ import {
   generateFutureCompetences,
   buildInvoiceForCompetence,
   CompetenceOption,
+  isInvoiceOverdue,
+  getEffectiveInvoiceStatus,
 } from '../utils/formatters';
 import {
   FileText, Search, Filter, Printer, CheckSquare, Square,
@@ -403,7 +405,10 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
               <div className="max-h-48 overflow-y-auto p-2 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 bg-white rounded-lg border border-slate-200">
                 {searchedClients.map((client) => {
                   const isChecked = selectedClientIds.has(client.id);
-                  const isClientOverdue = invoices.some((i) => i.clientId === client.id && i.status === 'overdue');
+                  const isClientOverdue =
+                    client.status !== 'cancelled' &&
+                    client.clientType !== 'particular' &&
+                    invoices.some((i) => i.clientId === client.id && isInvoiceOverdue(i));
 
                   return (
                     <div
@@ -641,8 +646,9 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {generatedFutureInvoices.map((inv) => {
                   const isChecked = selectedInvoiceIds.has(inv.id);
-                  const isOverdue = inv.status === 'overdue';
-                  const isPaid = inv.status === 'paid';
+                  const effectiveStatus = getEffectiveInvoiceStatus(inv);
+                  const isOverdue = effectiveStatus === 'overdue';
+                  const isPaid = effectiveStatus === 'paid';
                   const isAlreadySaved = invoices.some((i) => i.id === inv.id);
 
                   return (

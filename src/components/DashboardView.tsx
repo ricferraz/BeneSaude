@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
-import { Client, Invoice, Plan, CompanySettings, Dependent } from '../types';
-import { formatCurrency, calculateDependentAgeStatus } from '../utils/formatters';
+import { Client, Invoice, Plan, CompanySettings, Dependent, User } from '../types';
+import { formatCurrency, calculateDependentAgeStatus, calculateOverdueSummary, getEffectiveClientStatus, isInvoiceOverdue, canViewDashboardAdhesionsChurnWidget } from '../utils/formatters';
+import { AdhesionsChurnWidget } from './AdhesionsChurnWidget';
 import {
   Users, TrendingUp, AlertCircle, ArrowRight, Clock, Sparkles, ShieldAlert
 } from 'lucide-react';
@@ -15,6 +16,7 @@ interface DashboardViewProps {
   onOpenPixModal: (invoice: Invoice) => void;
   onPromoteDependent?: (dependent: Dependent, titularClient: Client) => void;
   settings?: CompanySettings;
+  currentUser?: User | null;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -27,16 +29,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenPixModal,
   onPromoteDependent,
   settings,
+  currentUser,
 }) => {
+  const canViewAdhesionsChurnWidget = canViewDashboardAdhesionsChurnWidget(currentUser);
   // Cálculos de métricas considerando clientes com contrato vigente (não cancelados)
   const activeClients = clients.filter((c) => c.status !== 'cancelled');
   const totalTitulares = activeClients.length;
   const totalDependentes = activeClients.reduce((acc, c) => acc + c.dependents.length, 0);
   const totalCartoesEmitidos = totalTitulares + totalDependentes;
 
-  // Faturas e Inadimplência
-  const overdueInvoices = invoices.filter((inv) => inv.status === 'overdue');
-  const totalOverdueAmount = overdueInvoices.reduce((acc, inv) => acc + inv.totalAmount, 0);
+  // Faturas e Inadimplência (Fonte Única da Verdade - exclui clientes cancelados)
+  const {
+    overdueInvoices,
+    overdueCount,
+    totalOverdueAmount,
+    distinctClientsCount,
+  } = calculateOverdueSummary(clients, invoices);
 
   // Receita mensal projetada (dependentes são 100% isentos)
   const totalMonthlyProjected = activeClients.reduce((acc, c) => {
@@ -137,7 +145,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )}
 
       {/* Banner Prioritário de Alerta de Mensalidades em Atraso */}
-      {overdueInvoices.length > 0 && (
+      {overdueCount > 0 && (
         <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-rose-50 via-rose-100/60 to-white border border-rose-200 shadow-xs">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
@@ -145,9 +153,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <AlertCircle className="w-5 h-5" />
               </div>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-sm font-bold text-rose-950">
-                    Alerta de Inadimplência: {overdueInvoices.length} mensalidade(s) em atraso
+                    Alerta de Inadimplência: {overdueCount} mensalidade(s) em atraso ({distinctClientsCount} {distinctClientsCount === 1 ? 'cliente' : 'clientes'})
                   </h3>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-200 text-rose-900">
                     Cartões Suspensos
@@ -210,14 +218,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-xs font-semibold">Inadimplência em Aberto</span>
             <AlertCircle className="w-4 h-4 text-rose-600" />
           </div>
-          <div className={`text-2xl font-bold font-mono tabular-nums ${overdueInvoices.length > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+          <div className={`text-2xl font-bold font-mono tabular-nums ${overdueCount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
             {formatCurrency(totalOverdueAmount)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            {overdueInvoices.length} fatura(s) vencida(s) no momento
+            {overdueCount > 0
+              ? `${overdueCount} fatura(s) vencida(s) · ${distinctClientsCount} cliente(s)`
+              : '0 fatura(s) vencida(s) no momento'}
           </div>
         </div>
       </div>
+
+      {/* Widget Combinado: Evolução Mensal de Adesões & Churn Rate (Controlado por Permissão Granular) */}
+      {canViewAdhesionsChurnWidget && (
+        <AdhesionsChurnWidget
+          clients={clients}
+          onOpenNewClient={onOpenNewClient}
+        />
+      )}
 
       {/* Seção de Clientes Recentes em Largura Total */}
       <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-2xs">
@@ -252,7 +270,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {activeClients.slice(0, 4).map((client) => {
-                  const isBlocked = client.status === 'overdue' || client.status === 'blocked';
+                  const effectiveStatus = getEffectiveClientStatus(client, invoices);
+                  const clientOverdueCount = invoices.filter(
+                    (inv) => inv.clientId === client.id && isInvoiceOverdue(inv)
+                  ).length;
+                  const isBlocked = effectiveStatus === 'overdue' || effectiveStatus === 'blocked';
                   return (
                     <tr
                       key={client.id}
@@ -280,7 +302,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             ? 'bg-rose-100 text-rose-700'
                             : 'bg-emerald-100 text-emerald-700'
                         }`}>
-                          {isBlocked ? 'Em Atraso' : 'Em Dia'}
+                          {isBlocked
+                            ? clientOverdueCount > 0
+                              ? `Em Atraso (${clientOverdueCount})`
+                              : 'Em Atraso'
+                            : 'Em Dia'}
                         </span>
                       </td>
                       <td className="px-3.5 py-2.5 text-right">

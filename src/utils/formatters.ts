@@ -1,4 +1,22 @@
-import { Dependent, Plan, PixKeyType, CompanySettings, Invoice } from '../types';
+import {
+  Dependent,
+  Plan,
+  PixKeyType,
+  CompanySettings,
+  Invoice,
+  InvoiceStatus,
+  Client,
+  ClientStatus,
+  User,
+  AuditModule,
+  AuditAction,
+  MedicalGuide,
+  PaymentMethod,
+  CashReceiptItem,
+  CashClosingBreakdown,
+  CashClosing,
+  MonthlyEmployeeCashSummary,
+} from '../types';
 import {
   calculateCrc16,
   formatPixKey,
@@ -52,13 +70,89 @@ export const formatCEP = (cep: string): string => {
   return clean.replace(/(\d{5})(\d{3})/, '$1-$2');
 };
 
-export const formatDateBR = (isoDate: string): string => {
-  if (!isoDate) return '-';
-  const parts = isoDate.split('-');
-  if (parts.length === 3) {
-    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+/**
+ * Normaliza qualquer data ou datetime (ISO ou BR) para o formato padrão ISO YYYY-MM-DD
+ * Útil para filtros de período (startDate <= date <= endDate) e ordenação cronológica segura
+ */
+export const normalizeDateToIso = (dateInput?: string | Date | null): string => {
+  if (!dateInput) return '';
+  if (dateInput instanceof Date) {
+    if (isNaN(dateInput.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${dateInput.getFullYear()}-${pad(dateInput.getMonth() + 1)}-${pad(dateInput.getDate())}`;
   }
-  return isoDate;
+
+  const str = String(dateInput).trim();
+  if (!str || str === '-') return '';
+
+  // Caso 1: Padrão brasileiro DD/MM/AAAA [HH:mm[:ss]]
+  const brMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (brMatch) {
+    let d = parseInt(brMatch[1], 10);
+    let m = parseInt(brMatch[2], 10);
+    const y = brMatch[3];
+    // Se o mês for > 12 e o dia <= 12 (formato americano MM/DD/YYYY acidental), inverte com segurança
+    if (m > 12 && d <= 12) {
+      const temp = d;
+      d = m;
+      m = temp;
+    }
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${y}-${pad(m)}-${pad(d)}`;
+  }
+
+  // Caso 2: Padrão ISO YYYY-MM-DD [THH:mm[:ss]]
+  const isoMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    const y = isoMatch[1];
+    const m = isoMatch[2].padStart(2, '0');
+    const d = isoMatch[3].padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  return '';
+};
+
+/**
+ * Formata qualquer formato de data (ISO YYYY-MM-DD, ISO datetime ou BR) exclusivamente no padrão brasileiro DD/MM/AAAA
+ * NUNCA inverte dia e mês.
+ */
+export const formatDateBR = (dateInput?: string | Date | null): string => {
+  if (!dateInput) return '-';
+  if (dateInput instanceof Date) {
+    if (isNaN(dateInput.getTime())) return '-';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(dateInput.getDate())}/${pad(dateInput.getMonth() + 1)}/${dateInput.getFullYear()}`;
+  }
+
+  const str = String(dateInput).trim();
+  if (!str || str === '-') return '-';
+
+  // 1. Padrão brasileiro já existente: DD/MM/AAAA
+  const brMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (brMatch) {
+    let d = parseInt(brMatch[1], 10);
+    let m = parseInt(brMatch[2], 10);
+    const y = brMatch[3];
+    if (m > 12 && d <= 12) {
+      const temp = d;
+      d = m;
+      m = temp;
+    }
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(d)}/${pad(m)}/${y}`;
+  }
+
+  // 2. Padrão ISO YYYY-MM-DD
+  const isoMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    const y = isoMatch[1];
+    const m = isoMatch[2].padStart(2, '0');
+    const d = isoMatch[3].padStart(2, '0');
+    return `${d}/${m}/${y}`;
+  }
+
+  return str;
 };
 
 export const generateCardNumber = (prefix: string = '5040'): string => {
@@ -237,6 +331,12 @@ export const calculateDependentAgeStatus = (birthDate: string, isPcd: boolean = 
     d = parseInt(parts[0], 10) || 1;
     m = parseInt(parts[1], 10) || 1;
     y = parseInt(parts[2], 10) || 2000;
+  }
+
+  if (m > 12 && d <= 12) {
+    const temp = d;
+    d = m;
+    m = temp;
   }
 
   const now = new Date();
@@ -444,16 +544,149 @@ export const getCurrentDateBR = (): string => {
 };
 
 /**
- * Formata qualquer data/timestamp ISO para o padrão brasileiro GMT-3
+ * Retorna a data atual no formato ISO YYYY-MM-DD considerando o horário de Brasília (America/Sao_Paulo)
  */
-export const formatDateTimeBR = (dateInput?: string | Date | null): string => {
+export const getCurrentDateIsoBR = (): string => {
+  return normalizeDateToIso(getCurrentDateBR());
+};
+
+/**
+ * Regra Única de Inadimplência:
+ * Uma fatura é considerada vencida/em atraso automaticamente sempre que:
+ * 1) Não estiver paga nem cancelada (status !== 'paid' && status !== 'cancelled')
+ * 2) Possuir data de vencimento anterior ao dia atual no horário de Brasília (dueDate < hojeBR)
+ */
+export const isInvoiceOverdue = (
+  inv?: Pick<Invoice, 'status' | 'dueDate'> | null,
+  referenceDateIso?: string
+): boolean => {
+  if (!inv) return false;
+  if (inv.status === 'paid' || inv.status === 'cancelled') return false;
+  const dueIso = normalizeDateToIso(inv.dueDate);
+  if (!dueIso) return false;
+  const todayIso = referenceDateIso || getCurrentDateIsoBR();
+  return dueIso < todayIso;
+};
+
+/**
+ * Retorna verdadeiro quando a fatura está em aberto dentro do prazo (vencimento >= hojeBR)
+ */
+export const isInvoicePendingOnTime = (
+  inv?: Pick<Invoice, 'status' | 'dueDate'> | null,
+  referenceDateIso?: string
+): boolean => {
+  if (!inv) return false;
+  if (inv.status === 'paid' || inv.status === 'cancelled') return false;
+  return !isInvoiceOverdue(inv, referenceDateIso);
+};
+
+/**
+ * Retorna o status efetivo normalizado de uma fatura com base no pagamento e no vencimento em Brasília
+ */
+export const getEffectiveInvoiceStatus = (
+  inv: Pick<Invoice, 'status' | 'dueDate'>,
+  referenceDateIso?: string
+): InvoiceStatus => {
+  if (inv.status === 'paid') return 'paid';
+  if (inv.status === 'cancelled') return 'cancelled';
+  return isInvoiceOverdue(inv, referenceDateIso) ? 'overdue' : 'pending';
+};
+
+/**
+ * Calcula o status efetivo de um cliente titular com base em suas faturas vencidas reais.
+ * Preserva contratos cancelados ('cancelled'), mantém particulares como 'active'
+ * e sincroniza 'overdue' / 'active' conforme a existência real de faturas vencidas.
+ */
+export const getEffectiveClientStatus = (
+  client: Pick<Client, 'id' | 'status' | 'clientType'>,
+  invoices: Pick<Invoice, 'clientId' | 'status' | 'dueDate'>[],
+  referenceDateIso?: string
+): ClientStatus => {
+  if (client.status === 'cancelled') return 'cancelled';
+  if (client.clientType === 'particular') return 'active';
+  const hasOverdueInvoice = invoices.some(
+    (inv) => inv.clientId === client.id && isInvoiceOverdue(inv, referenceDateIso)
+  );
+  if (hasOverdueInvoice) return 'overdue';
+  if (client.status === 'blocked') return 'blocked';
+  return 'active';
+};
+
+/**
+ * Sincroniza arrays de clientes e faturas para que ambos reflitam o mesmo status efetivo
+ */
+export const syncClientsAndInvoicesStatus = <
+  TClient extends Pick<Client, 'id' | 'status' | 'clientType'>,
+  TInvoice extends Pick<Invoice, 'clientId' | 'status' | 'dueDate'>
+>(
+  clients: TClient[],
+  invoices: TInvoice[],
+  referenceDateIso?: string
+): { clients: TClient[]; invoices: TInvoice[] } => {
+  const todayIso = referenceDateIso || getCurrentDateIsoBR();
+
+  const syncedInvoices = invoices.map((inv) => {
+    const effectiveStatus = getEffectiveInvoiceStatus(inv, todayIso);
+    return inv.status === effectiveStatus ? inv : { ...inv, status: effectiveStatus };
+  });
+
+  const syncedClients = clients.map((client) => {
+    const effectiveStatus = getEffectiveClientStatus(client, syncedInvoices, todayIso);
+    return client.status === effectiveStatus ? client : { ...client, status: effectiveStatus };
+  });
+
+  return { clients: syncedClients, invoices: syncedInvoices };
+};
+
+/**
+ * Resumo unificado de inadimplência ativa (exclui clientes cancelados)
+ */
+export const calculateOverdueSummary = (
+  clients: Pick<Client, 'id' | 'status' | 'clientType'>[],
+  invoices: Invoice[],
+  referenceDateIso?: string
+): {
+  overdueInvoices: Invoice[];
+  overdueCount: number;
+  totalOverdueAmount: number;
+  overdueClientIds: Set<string>;
+  distinctClientsCount: number;
+} => {
+  const todayIso = referenceDateIso || getCurrentDateIsoBR();
+  const excludedClientIds = new Set(
+    clients.filter((c) => c.status === 'cancelled' || c.clientType === 'particular').map((c) => c.id)
+  );
+
+  const overdueInvoices = invoices.filter(
+    (inv) => !excludedClientIds.has(inv.clientId) && isInvoiceOverdue(inv, todayIso)
+  );
+
+  const totalOverdueAmount = overdueInvoices.reduce((acc, inv) => acc + (inv.totalAmount || 0), 0);
+  const overdueClientIds = new Set(overdueInvoices.map((inv) => inv.clientId));
+
+  return {
+    overdueInvoices,
+    overdueCount: overdueInvoices.length,
+    totalOverdueAmount,
+    overdueClientIds,
+    distinctClientsCount: overdueClientIds.size,
+  };
+};
+
+/**
+ * Formata qualquer data e hora (ISO, timestamp ou BR) exclusivamente no padrão brasileiro DD/MM/AAAA HH:mm:ss (ou HH:mm)
+ * NUNCA inverte dia e mês.
+ */
+export const formatDateTimeBR = (
+  dateInput?: string | Date | null,
+  includeSeconds: boolean = true
+): string => {
   if (!dateInput) return '-';
-  try {
-    const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
-    if (isNaN(d.getTime())) {
-      // Se já for uma string no formato BR
-      return String(dateInput);
-    }
+  const pad = (n: number) => String(n).padStart(2, '0');
+
+  // Objeto Date nativo
+  if (dateInput instanceof Date) {
+    if (isNaN(dateInput.getTime())) return '-';
     return new Intl.DateTimeFormat('pt-BR', {
       timeZone: 'America/Sao_Paulo',
       day: '2-digit',
@@ -461,12 +694,74 @@ export const formatDateTimeBR = (dateInput?: string | Date | null): string => {
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
-      second: '2-digit',
+      second: includeSeconds ? '2-digit' : undefined,
       hour12: false,
-    }).format(d);
-  } catch {
-    return String(dateInput);
+    }).format(dateInput).replace(',', '');
   }
+
+  const str = String(dateInput).trim();
+  if (!str || str === '-') return '-';
+
+  // 1. String no padrão brasileiro: DD/MM/AAAA [HH:mm[:ss]]
+  const brMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ ,T]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (brMatch) {
+    let d = parseInt(brMatch[1], 10);
+    let m = parseInt(brMatch[2], 10);
+    const y = brMatch[3];
+    // Prevenção de formato americano inverso
+    if (m > 12 && d <= 12) {
+      const temp = d;
+      d = m;
+      m = temp;
+    }
+    const hasTime = brMatch[4] !== undefined && brMatch[5] !== undefined;
+    if (hasTime) {
+      const h = brMatch[4].padStart(2, '0');
+      const min = brMatch[5].padStart(2, '0');
+      const sec = (brMatch[6] || '00').padStart(2, '0');
+      return includeSeconds
+        ? `${pad(d)}/${pad(m)}/${y} ${h}:${min}:${sec}`
+        : `${pad(d)}/${pad(m)}/${y} ${h}:${min}`;
+    }
+    return `${pad(d)}/${pad(m)}/${y}`;
+  }
+
+  // 2. String ISO com UTC 'Z' ou offset de fuso horário
+  if (str.includes('Z') || /[+-]\d{2}:\d{2}$/.test(str)) {
+    const d = new Date(str);
+    if (!isNaN(d.getTime())) {
+      return new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: includeSeconds ? '2-digit' : undefined,
+        hour12: false,
+      }).format(d).replace(',', '');
+    }
+  }
+
+  // 3. String ISO local: YYYY-MM-DD [T ou espaço] HH:mm[:ss]
+  const isoMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (isoMatch) {
+    const y = isoMatch[1];
+    const m = isoMatch[2].padStart(2, '0');
+    const d = isoMatch[3].padStart(2, '0');
+    const hasTime = isoMatch[4] !== undefined && isoMatch[5] !== undefined;
+    if (hasTime) {
+      const h = isoMatch[4].padStart(2, '0');
+      const min = isoMatch[5].padStart(2, '0');
+      const sec = (isoMatch[6] || '00').padStart(2, '0');
+      return includeSeconds
+        ? `${d}/${m}/${y} ${h}:${min}:${sec}`
+        : `${d}/${m}/${y} ${h}:${min}`;
+    }
+    return `${d}/${m}/${y}`;
+  }
+
+  return str;
 };
 
 /**
@@ -569,5 +864,566 @@ export const formatCategoryBR = (cat?: string | null): string => {
       return cat;
   }
 };
+
+export interface MonthlyAdhesionChurnPoint {
+  monthKey: string;          // YYYY-MM
+  shortLabel: string;        // Ex: Nov/26
+  fullMonthLabel: string;    // Ex: Novembro de 2026
+  newAdhesions: number;
+  cancellations: number;
+  netGrowth: number;
+  startingActiveBase: number;
+  endingActiveBase: number;
+  churnRate: number;         // Percentual com 1 casa decimal (ex: 12.5)
+}
+
+export interface MonthlyAdhesionsChurnSeriesResult {
+  points: MonthlyAdhesionChurnPoint[];
+  totalAdhesions: number;
+  totalCancellations: number;
+  totalNetGrowth: number;
+  averageChurnRate: number;
+  totalConveniadosCount: number;
+  legacyCancelledWithoutDate: number;
+}
+
+/**
+ * Calcula a série temporal mensal (6 ou 12 meses) de novas adesões e churn rate
+ * considerando exclusivamente clientes conveniados (clientType !== 'particular').
+ */
+export const calculateMonthlyAdhesionsAndChurn = (
+  clients: Client[],
+  monthsCount: 6 | 12 = 6,
+  referenceDateIso?: string
+): MonthlyAdhesionsChurnSeriesResult => {
+  const todayIso = referenceDateIso || getCurrentDateIsoBR();
+  const [refYearStr, refMonthStr] = todayIso.split('-');
+  const refYear = parseInt(refYearStr, 10) || new Date().getFullYear();
+  const refMonth = parseInt(refMonthStr, 10) || (new Date().getMonth() + 1);
+
+  const conveniados = clients.filter((c) => c.clientType !== 'particular');
+
+  const normalizedConveniados = conveniados.map((c) => {
+    const adhesionIso = normalizeDateToIso(c.membershipDate || c.createdAt);
+    const cancelledIso = c.status === 'cancelled' ? normalizeDateToIso(c.cancelledAt) : '';
+    return {
+      status: c.status,
+      adhesionMonth: adhesionIso ? adhesionIso.slice(0, 7) : '',
+      cancelledMonth: cancelledIso ? cancelledIso.slice(0, 7) : '',
+    };
+  });
+
+  const legacyCancelledWithoutDate = normalizedConveniados.filter(
+    (c) => c.status === 'cancelled' && !c.cancelledMonth
+  ).length;
+
+  const points: MonthlyAdhesionChurnPoint[] = [];
+
+  for (let offset = monthsCount - 1; offset >= 0; offset--) {
+    let targetMonth = refMonth - offset;
+    let targetYear = refYear;
+    while (targetMonth <= 0) {
+      targetMonth += 12;
+      targetYear -= 1;
+    }
+
+    const monthKey = `${targetYear}-${String(targetMonth).padStart(2, '0')}`;
+    const shortLabel = `${SHORT_MONTH_NAMES[targetMonth - 1]}/${String(targetYear).slice(-2)}`;
+    const fullMonthLabel = `${MONTH_NAMES[targetMonth - 1]} de ${targetYear}`;
+
+    let newAdhesions = 0;
+    let cancellations = 0;
+    let startingActiveBase = 0;
+
+    for (const item of normalizedConveniados) {
+      if (item.adhesionMonth === monthKey) {
+        newAdhesions += 1;
+      }
+
+      if (item.status === 'cancelled' && item.cancelledMonth === monthKey) {
+        cancellations += 1;
+      }
+
+      // Base ativa no início do mês M: aderiu antes de M e não foi cancelado antes de M
+      const joinedBeforeMonth = Boolean(item.adhesionMonth && item.adhesionMonth < monthKey);
+      const isLegacyCancelledUnattributed = item.status === 'cancelled' && !item.cancelledMonth;
+      const cancelledBeforeMonth = Boolean(item.cancelledMonth && item.cancelledMonth < monthKey);
+
+      if (joinedBeforeMonth && !isLegacyCancelledUnattributed && !cancelledBeforeMonth) {
+        startingActiveBase += 1;
+      }
+    }
+
+    const denominator = startingActiveBase > 0 ? startingActiveBase : newAdhesions;
+    const rawChurn = denominator > 0 ? (cancellations / denominator) * 100 : 0;
+    const churnRate = Number(rawChurn.toFixed(1));
+    const netGrowth = newAdhesions - cancellations;
+    const endingActiveBase = Math.max(0, startingActiveBase + netGrowth);
+
+    points.push({
+      monthKey,
+      shortLabel,
+      fullMonthLabel,
+      newAdhesions,
+      cancellations,
+      netGrowth,
+      startingActiveBase,
+      endingActiveBase,
+      churnRate,
+    });
+  }
+
+  const totalAdhesions = points.reduce((acc, p) => acc + p.newAdhesions, 0);
+  const totalCancellations = points.reduce((acc, p) => acc + p.cancellations, 0);
+  const totalNetGrowth = totalAdhesions - totalCancellations;
+  const averageChurnRate =
+    points.length > 0
+      ? Number((points.reduce((acc, p) => acc + p.churnRate, 0) / points.length).toFixed(1))
+      : 0;
+
+  return {
+    points,
+    totalAdhesions,
+    totalCancellations,
+    totalNetGrowth,
+    averageChurnRate,
+    totalConveniadosCount: conveniados.length,
+    legacyCancelledWithoutDate,
+  };
+};
+
+/**
+ * Valida se o operador logado possui permissão explícita para visualizar o widget de Adesões & Churn no Painel Geral.
+ * Respeita 100% as permissões granulares configuradas por usuário (independente do rótulo do Perfil base).
+ */
+export const canViewDashboardAdhesionsChurnWidget = (
+  user?: Pick<User, 'role' | 'permissions'> | null
+): boolean => {
+  if (!user) return false;
+  if (user.permissions && typeof user.permissions.dashboardAdhesionsChurnView === 'boolean') {
+    return user.permissions.dashboardAdhesionsChurnView;
+  }
+  // Fallback apenas para sessões antigas salvas antes da criação desta flag granular
+  return user.role === 'developer' || user.role === 'admin' || user.role === 'supervisor';
+};
+
+/**
+ * Valida se o operador possui permissão granular para visualizar os Logs de Auditoria
+ * no painel Sistema e no menu Relatórios (respeita 100% as seleções módulo a módulo).
+ */
+export const canViewAuditLogs = (
+  user?: Pick<User, 'role' | 'permissions'> | null
+): boolean => {
+  if (!user) return false;
+  if (user.permissions && typeof user.permissions.auditLogsView === 'boolean') {
+    return user.permissions.auditLogsView;
+  }
+  // Fallback apenas para sessões legadas antes da existência do campo auditLogsView
+  return user.role === 'developer' || user.role === 'admin';
+};
+
+export const formatAuditModuleBR = (mod: AuditModule | string): string => {
+  switch (mod) {
+    case 'clients':
+      return 'Clientes & Contratos';
+    case 'billing':
+      return 'Faturamento & Baixas';
+    case 'guides':
+      return 'Guias Médicas';
+    case 'plans':
+      return 'Planos Comerciais';
+    case 'partners':
+      return 'Parceiros Credenciados';
+    case 'users':
+      return 'Usuários & Permissões';
+    case 'settings':
+      return 'Configurações Empresa';
+    case 'audit':
+      return 'Auditoria';
+    default:
+      return String(mod || '-');
+  }
+};
+
+export const formatAuditActionBR = (action: AuditAction | string): string => {
+  switch (action) {
+    case 'create':
+      return 'Cadastro';
+    case 'update':
+      return 'Alteração';
+    case 'delete':
+      return 'Exclusão';
+    case 'settle':
+      return 'Pagamento / Baixa';
+    case 'cancel':
+      return 'Cancelamento';
+    case 'reactivate':
+      return 'Reativação';
+    case 'migrate':
+      return 'Migração de Tipo';
+    case 'authorize_override':
+      return 'Autorização Exceção';
+    case 'prune':
+      return 'Limpeza de Logs';
+    default:
+      return String(action || '-');
+  }
+};
+
+const AUDIT_FIELD_LABELS_PT: Record<string, string> = {
+  name: 'Nome',
+  username: 'Login',
+  role: 'Perfil Base',
+  active: 'Ativo',
+  email: 'E-mail',
+  phone: 'Telefone',
+  whatsapp: 'WhatsApp',
+  cpf: 'CPF',
+  rg: 'RG',
+  birthDate: 'Nascimento',
+  clientCode: 'Código Cliente',
+  clientType: 'Tipo de Cliente',
+  membershipDate: 'Data de Adesão',
+  cancelledAt: 'Data de Cancelamento',
+  reactivatedAt: 'Data de Reativação',
+  planId: 'Plano Vinculado',
+  dueDay: 'Dia de Vencimento',
+  status: 'Situação',
+  cardNumber: 'Cartão',
+  address: 'Endereço',
+  dependents: 'Dependentes',
+  dependentsCount: 'Qtd. Dependentes',
+  basePrice: 'Mensalidade Base',
+  description: 'Descrição',
+  popular: 'Destaque Popular',
+  totalAmount: 'Valor Total',
+  paymentMethod: 'Forma de Pagamento',
+  paymentStatus: 'Status Pagamento',
+  paidAt: 'Data/Hora da Baixa',
+  receivedByUserName: 'Operador Recebedor',
+  dueDate: 'Vencimento',
+  referenceMonth: 'Competência',
+  boletoCode: 'Identificador Boleto',
+  guideNumber: 'Número da Guia',
+  partnerName: 'Parceiro',
+  specialtyName: 'Especialidade/Serviço',
+  chargedAmount: 'Valor Cobrado',
+  authorizedByUserName: 'Supervisor Autorizador',
+  overrideJustification: 'Justificativa Exceção',
+  discountPercentage: 'Desconto (%)',
+  category: 'Categoria',
+  city: 'Cidade',
+  specialties: 'Especialidades/Preços',
+  systemName: 'Nome do Sistema',
+  companyName: 'Razão Social',
+  tradeName: 'Nome Fantasia',
+  cnpj: 'CNPJ',
+  pixKeyType: 'Tipo Chave Pix',
+  pixKey: 'Chave Pix',
+  whatsappBillingTemplate: 'Modelo Mensagem WhatsApp',
+  permissions: 'Permissões Granulares',
+  deletedCount: 'Registros Removidos',
+  cutoffDate: 'Data Limite Corte',
+};
+
+const SENSITIVE_AUDIT_KEYS = new Set(['password', 'token', 'pixCode', 'avatarUrl']);
+
+export const sanitizeAuditSnapshot = (data: any): Record<string, any> | null => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const sanitized: Record<string, any> = {};
+  for (const [key, val] of Object.entries(data)) {
+    if (SENSITIVE_AUDIT_KEYS.has(key)) continue;
+    if (key === 'logoUrl') {
+      sanitized[key] = val ? '[Logotipo Configurado]' : '';
+      continue;
+    }
+    if (key === 'dependents' && Array.isArray(val)) {
+      sanitized[key] = val.map((d: any) => d?.name || d?.id).filter(Boolean);
+      continue;
+    }
+    if (key === 'specialties' && Array.isArray(val)) {
+      sanitized[key] = `${val.length} especialidade(s)`;
+      continue;
+    }
+    if (key === 'items' && Array.isArray(val)) {
+      sanitized[key] = val.map((it: any) => it?.name || it?.id).filter(Boolean);
+      continue;
+    }
+    sanitized[key] = val;
+  }
+  return sanitized;
+};
+
+export interface AuditDiffItem {
+  fieldKey: string;
+  fieldLabel: string;
+  beforeValue: string;
+  afterValue: string;
+}
+
+const formatAuditScalar = (val: any): string => {
+  if (val === undefined || val === null || val === '') return '—';
+  if (typeof val === 'boolean') return val ? 'Sim' : 'Não';
+  if (typeof val === 'number') return String(val);
+  if (Array.isArray(val)) {
+    return val.length === 0 ? 'Nenhum' : val.map((v) => (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(', ');
+  }
+  if (typeof val === 'object') {
+    const entries = Object.entries(val).map(([k, v]) => `${AUDIT_FIELD_LABELS_PT[k] || k}: ${typeof v === 'boolean' ? (v ? 'Sim' : 'Não') : String(v ?? '—')}`);
+    return entries.join(' · ');
+  }
+  return String(val);
+};
+
+export const computeAuditDiffItems = (
+  beforeData?: Record<string, any> | null,
+  afterData?: Record<string, any> | null
+): AuditDiffItem[] => {
+  const before = beforeData && typeof beforeData === 'object' ? beforeData : {};
+  const after = afterData && typeof afterData === 'object' ? afterData : {};
+  const allKeys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)]));
+
+  const diffs: AuditDiffItem[] = [];
+  for (const key of allKeys) {
+    if (SENSITIVE_AUDIT_KEYS.has(key)) continue;
+    const rawBefore = before[key];
+    const rawAfter = after[key];
+    const strBefore = JSON.stringify(rawBefore ?? null);
+    const strAfter = JSON.stringify(rawAfter ?? null);
+    if (strBefore !== strAfter) {
+      diffs.push({
+        fieldKey: key,
+        fieldLabel: AUDIT_FIELD_LABELS_PT[key] || key,
+        beforeValue: formatAuditScalar(rawBefore),
+        afterValue: formatAuditScalar(rawAfter),
+      });
+    }
+  }
+  return diffs;
+};
+
+/**
+ * Valida se o operador possui permissão granular para visualizar o fechamento de caixa geral
+ * (todos os funcionários) e o fechamento mensal completo.
+ */
+export const canViewCashClosingGeneral = (
+  user?: Pick<User, 'role' | 'permissions'> | null
+): boolean => {
+  if (!user) return false;
+  if (user.permissions && typeof user.permissions.cashClosingGeneralView === 'boolean') {
+    return user.permissions.cashClosingGeneralView;
+  }
+  return user.role === 'developer' || user.role === 'admin';
+};
+
+/**
+ * Valida se o operador pode acessar a aba de Fechamento de Caixa
+ * (possui permissão de baixa/recebimento OU permissão de fechamento geral).
+ */
+export const canAccessCashClosing = (
+  user?: Pick<User, 'role' | 'permissions'> | null
+): boolean => {
+  if (!user) return false;
+  return Boolean(
+    user.role === 'developer' ||
+    user.permissions?.billingSettle === true ||
+    canViewCashClosingGeneral(user)
+  );
+};
+
+export const formatPaymentMethodBR = (method?: PaymentMethod | string): string => {
+  switch (method) {
+    case 'pix':
+      return 'Pix';
+    case 'cash':
+      return 'Dinheiro';
+    case 'credit_card':
+      return 'Cartão';
+    case 'boleto':
+      return 'Boleto';
+    default:
+      return String(method || 'Pix');
+  }
+};
+
+const extractSortTimestampKey = (paidAtBr: string, paidDateIso: string): string => {
+  const timeMatch = String(paidAtBr || '').match(/(\d{2}):(\d{2})(?::(\d{2}))?/);
+  const timePart = timeMatch
+    ? `${timeMatch[1]}:${timeMatch[2]}:${timeMatch[3] || '00'}`
+    : '00:00:00';
+  return `${paidDateIso || '0000-00-00'} ${timePart}`;
+};
+
+/**
+ * Consolida recebimentos pagos de Faturas (mensalidades/avulsas) e Guias Médicas
+ * evitando duplicidade quando uma Guia possui uma Fatura espelho vinculada (guideId).
+ */
+export const extractDeduplicatedCashReceipts = (
+  invoices: Invoice[] = [],
+  guides: MedicalGuide[] = []
+): CashReceiptItem[] => {
+  const paidGuides = guides.filter((g) => g.paymentStatus === 'paid');
+  const paidGuideIds = new Set(paidGuides.map((g) => g.id));
+
+  const items: CashReceiptItem[] = [];
+
+  for (const g of paidGuides) {
+    const rawDate = g.paidAt || g.issuedAt;
+    const paidDateIso = normalizeDateToIso(rawDate);
+    const paidAt = formatDateTimeBR(rawDate);
+    items.push({
+      id: `guide_${g.id}`,
+      origin: 'guide',
+      documentCode: g.guideNumber,
+      clientId: g.clientId,
+      clientName: g.clientName,
+      patientName: g.patientName,
+      description: `${g.specialtyName} · ${g.partnerName}`,
+      paymentMethod: (g.paymentMethod || 'pix') as PaymentMethod,
+      paidAt,
+      paidDateIso,
+      amount: Number(g.chargedAmount || 0),
+      operatorUserId: g.receivedByUserId || 'sem_operador',
+      operatorName: g.receivedByUserName || 'Operador não identificado',
+    });
+  }
+
+  for (const inv of invoices) {
+    if (inv.status !== 'paid') continue;
+    // Evita contagem dupla caso a Guia correspondente já esteja computada
+    if (inv.guideId && paidGuideIds.has(inv.guideId)) continue;
+
+    const rawDate = inv.paidAt || inv.dueDate;
+    const paidDateIso = normalizeDateToIso(rawDate);
+    const paidAt = formatDateTimeBR(rawDate);
+    const isGuideOrigin = Boolean(inv.guideId);
+
+    items.push({
+      id: `inv_${inv.id}`,
+      origin: isGuideOrigin ? 'guide' : 'invoice',
+      documentCode: inv.boletoCode || inv.id,
+      clientId: inv.clientId,
+      clientName: inv.clientName,
+      description: isGuideOrigin ? inv.referenceMonth : `Mensalidade Ref. ${inv.referenceMonth}`,
+      paymentMethod: (inv.paymentMethod || 'pix') as PaymentMethod,
+      paidAt,
+      paidDateIso,
+      amount: Number(inv.totalAmount || 0),
+      operatorUserId: inv.receivedByUserId || 'sem_operador',
+      operatorName: inv.receivedByUserName || 'Operador não identificado',
+    });
+  }
+
+  return items.sort((a, b) => {
+    const ka = extractSortTimestampKey(a.paidAt, a.paidDateIso);
+    const kb = extractSortTimestampKey(b.paidAt, b.paidDateIso);
+    return kb.localeCompare(ka);
+  });
+};
+
+export const computeCashClosingBreakdown = (
+  items: CashReceiptItem[] = []
+): CashClosingBreakdown => {
+  let totalAmount = 0;
+  let totalPix = 0;
+  let totalCash = 0;
+  let totalCreditCard = 0;
+  let totalBoleto = 0;
+  let invoicesTotal = 0;
+  let guidesTotal = 0;
+  let invoicesCount = 0;
+  let guidesCount = 0;
+
+  for (const item of items) {
+    const amt = Number(item.amount || 0);
+    totalAmount += amt;
+
+    if (item.paymentMethod === 'pix') totalPix += amt;
+    else if (item.paymentMethod === 'cash') totalCash += amt;
+    else if (item.paymentMethod === 'credit_card') totalCreditCard += amt;
+    else if (item.paymentMethod === 'boleto') totalBoleto += amt;
+    else totalPix += amt;
+
+    if (item.origin === 'guide') {
+      guidesTotal += amt;
+      guidesCount += 1;
+    } else {
+      invoicesTotal += amt;
+      invoicesCount += 1;
+    }
+  }
+
+  return {
+    totalAmount: Number(totalAmount.toFixed(2)),
+    transactionsCount: items.length,
+    totalPix: Number(totalPix.toFixed(2)),
+    totalCash: Number(totalCash.toFixed(2)),
+    totalCreditCard: Number(totalCreditCard.toFixed(2)),
+    totalBoleto: Number(totalBoleto.toFixed(2)),
+    invoicesTotal: Number(invoicesTotal.toFixed(2)),
+    guidesTotal: Number(guidesTotal.toFixed(2)),
+    invoicesCount,
+    guidesCount,
+  };
+};
+
+export const computeMonthlyEmployeeSummary = (
+  monthlyItems: CashReceiptItem[] = [],
+  monthlyClosings: CashClosing[] = [],
+  users: User[] = []
+): MonthlyEmployeeCashSummary[] => {
+  const userMap = new Map<string, User>(users.map((u) => [u.id, u]));
+  const itemsByOp = new Map<string, CashReceiptItem[]>();
+  const closedDatesByOp = new Map<string, Set<string>>();
+  const fallbackNames = new Map<string, { name: string; username: string }>();
+
+  for (const item of monthlyItems) {
+    const opId = item.operatorUserId || 'sem_operador';
+    if (!itemsByOp.has(opId)) itemsByOp.set(opId, []);
+    itemsByOp.get(opId)!.push(item);
+    if (!fallbackNames.has(opId)) {
+      const u = userMap.get(opId);
+      fallbackNames.set(opId, {
+        name: u?.name || item.operatorName || 'Operador não identificado',
+        username: u?.username || opId,
+      });
+    }
+  }
+
+  for (const closing of monthlyClosings) {
+    const opId = closing.operatorUserId || 'sem_operador';
+    if (!closedDatesByOp.has(opId)) closedDatesByOp.set(opId, new Set());
+    if (closing.closingDate) closedDatesByOp.get(opId)!.add(closing.closingDate);
+    if (!fallbackNames.has(opId)) {
+      const u = userMap.get(opId);
+      fallbackNames.set(opId, {
+        name: u?.name || closing.operatorName,
+        username: u?.username || closing.operatorUsername,
+      });
+    }
+  }
+
+  const allOperatorIds = Array.from(new Set([...itemsByOp.keys(), ...closedDatesByOp.keys()]));
+
+  const summaries: MonthlyEmployeeCashSummary[] = allOperatorIds.map((opId) => {
+    const opItems = itemsByOp.get(opId) || [];
+    const breakdown = computeCashClosingBreakdown(opItems);
+    const meta = fallbackNames.get(opId) || { name: opId, username: opId };
+    return {
+      operatorUserId: opId,
+      operatorName: meta.name,
+      operatorUsername: meta.username,
+      closedDaysCount: closedDatesByOp.get(opId)?.size || 0,
+      ...breakdown,
+    };
+  });
+
+  return summaries.sort((a, b) => {
+    if (b.totalAmount !== a.totalAmount) return b.totalAmount - a.totalAmount;
+    return a.operatorName.localeCompare(b.operatorName, 'pt-BR');
+  });
+};
+
+
 
 

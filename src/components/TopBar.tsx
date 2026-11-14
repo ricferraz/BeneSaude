@@ -1,6 +1,8 @@
 import React from 'react';
 import { CompanySettings, User } from '../types';
+import { canViewAuditLogs } from '../utils/formatters';
 import { ShieldCheck, Plus, Settings, Stethoscope, UserCheck, LogOut, ArrowRightLeft, FileBarChart2 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   currentTab: string;
@@ -37,7 +39,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     currentUser?.permissions?.systemSettings ||
     currentUser?.permissions?.usersManage ||
     currentUser?.permissions?.plansManage ||
-    currentUser?.permissions?.partnersManage
+    currentUser?.permissions?.partnersManage ||
+    canViewAuditLogs(currentUser)
   );
 
   return (
@@ -153,6 +156,8 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Zone 3: Ação Primária & Controle do Operador */}
       <div className="flex items-center gap-2.5 shrink-0">
+        <PWAInstallButton />
+
         {/* Badge do Usuário / Operador Logado */}
         {currentUser && (
           <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200">

@@ -8,7 +8,7 @@ import {
   timestamp,
   jsonb,
 } from 'drizzle-orm/pg-core';
-import { Address, PartnerSpecialtyPrice, UserPermissions, MedicalGuideItem } from '../types';
+import { Address, PartnerSpecialtyPrice, UserPermissions, MedicalGuideItem, CashReceiptItem } from '../types';
 
 /**
  * Usuários e Permissões de Acesso (RBAC)
@@ -90,6 +90,8 @@ export const clientsTable = pgTable('clients', {
   clientCode: varchar('client_code', { length: 32 }).notNull(),
   clientType: varchar('client_type', { length: 20 }).default('conveniado'),
   membershipDate: varchar('membership_date', { length: 30 }),
+  cancelledAt: varchar('cancelled_at', { length: 30 }),
+  reactivatedAt: varchar('reactivated_at', { length: 30 }),
   name: text('name').notNull(),
   cpf: varchar('cpf', { length: 25 }).notNull(),
   rg: varchar('rg', { length: 25 }).default(''),
@@ -211,3 +213,53 @@ export const benefitUsagesTable = pgTable('benefit_usages', {
   savings: doublePrecision('savings').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
 });
+
+/**
+ * Logs de Auditoria de Movimentações do Sistema
+ */
+export const auditLogsTable = pgTable('audit_logs', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  createdAt: varchar('created_at', { length: 35 }).notNull(),
+  createdAtIso: timestamp('created_at_iso', { withTimezone: true }).defaultNow().notNull(),
+  actorUserId: varchar('actor_user_id', { length: 64 }).notNull(),
+  actorName: text('actor_name').notNull(),
+  actorUsername: varchar('actor_username', { length: 64 }).notNull(),
+  actorRole: varchar('actor_role', { length: 30 }).notNull(),
+  module: varchar('module', { length: 30 }).notNull(),
+  action: varchar('action', { length: 40 }).notNull(),
+  entityId: varchar('entity_id', { length: 64 }).notNull(),
+  entityLabel: text('entity_label').notNull(),
+  summary: text('summary').notNull(),
+  beforeData: jsonb('before_data').$type<Record<string, any> | null>(),
+  afterData: jsonb('after_data').$type<Record<string, any> | null>(),
+  changedFields: jsonb('changed_fields').$type<string[]>().default([]),
+});
+
+/**
+ * Fechamentos de Caixa Diário (Consolidado por Operador/Dia)
+ */
+export const cashClosingsTable = pgTable('cash_closings', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  closingDate: varchar('closing_date', { length: 15 }).notNull(),
+  closingDateBR: varchar('closing_date_br', { length: 15 }).notNull(),
+  operatorUserId: varchar('operator_user_id', { length: 64 }).notNull(),
+  operatorName: text('operator_name').notNull(),
+  operatorUsername: varchar('operator_username', { length: 64 }).notNull(),
+  totalAmount: doublePrecision('total_amount').notNull().default(0),
+  transactionsCount: integer('transactions_count').notNull().default(0),
+  totalPix: doublePrecision('total_pix').notNull().default(0),
+  totalCash: doublePrecision('total_cash').notNull().default(0),
+  totalCreditCard: doublePrecision('total_credit_card').notNull().default(0),
+  totalBoleto: doublePrecision('total_boleto').notNull().default(0),
+  invoicesTotal: doublePrecision('invoices_total').notNull().default(0),
+  guidesTotal: doublePrecision('guides_total').notNull().default(0),
+  invoicesCount: integer('invoices_count').notNull().default(0),
+  guidesCount: integer('guides_count').notNull().default(0),
+  notes: text('notes').default(''),
+  closedAt: varchar('closed_at', { length: 35 }).notNull(),
+  closedAtIso: timestamp('closed_at_iso', { withTimezone: true }).defaultNow().notNull(),
+  closedByUserId: varchar('closed_by_user_id', { length: 64 }).notNull(),
+  closedByUserName: text('closed_by_user_name').notNull(),
+  itemsSnapshot: jsonb('items_snapshot').$type<CashReceiptItem[]>().default([]),
+});
+

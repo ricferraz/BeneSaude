@@ -7,6 +7,9 @@ import {
   CompanySettings,
   User,
   MedicalGuide,
+  AuditLog,
+  CashClosing,
+  CashReceiptItem,
 } from '../types';
 import { loadStoredData, persistAllData } from '../data/mockData';
 
@@ -578,4 +581,170 @@ export async function downloadDatabaseDumpApi(
 
   return { success: false, filename, error: 'Falha ao gerar e transferir dump.' };
 }
+
+/**
+ * Consulta os logs de auditoria no servidor (protegido por Bearer Token + permissão granular auditLogsView)
+ */
+export async function fetchAuditLogsApi(filters?: {
+  module?: string;
+  action?: string;
+  actorUserId?: string;
+  startDate?: string;
+  endDate?: string;
+  search?: string;
+  limit?: number;
+}): Promise<{ success: boolean; logs: AuditLog[]; total: number; error?: string }> {
+  try {
+    const params = new URLSearchParams();
+    if (filters?.module && filters.module !== 'all') params.set('module', filters.module);
+    if (filters?.action && filters.action !== 'all') params.set('action', filters.action);
+    if (filters?.actorUserId && filters.actorUserId !== 'all') params.set('actorUserId', filters.actorUserId);
+    if (filters?.startDate) params.set('startDate', filters.startDate);
+    if (filters?.endDate) params.set('endDate', filters.endDate);
+    if (filters?.search) params.set('search', filters.search);
+    if (filters?.limit) params.set('limit', String(filters.limit));
+
+    const qs = params.toString();
+    const res = await fetch(`/api/audit-logs${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        success: false,
+        logs: [],
+        total: 0,
+        error: data.error || data.message || `Erro HTTP ${res.status} ao consultar logs.`,
+      };
+    }
+    return {
+      success: true,
+      logs: Array.isArray(data.logs) ? data.logs : [],
+      total: Number(data.total ?? data.logs?.length ?? 0),
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      logs: [],
+      total: 0,
+      error: err.message || 'Falha de comunicação ao consultar logs de auditoria.',
+    };
+  }
+}
+
+/**
+ * Remove logs de auditoria antigos (exclusivo DEV)
+ */
+export async function pruneAuditLogsApi(
+  olderThanDays: number
+): Promise<{ success: boolean; deletedCount: number; message?: string; error?: string }> {
+  try {
+    const res = await fetch('/api/audit-logs/prune', {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ olderThanDays }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        success: false,
+        deletedCount: 0,
+        error: data.error || data.message || 'Não foi possível limpar os logs antigos.',
+      };
+    }
+    return {
+      success: true,
+      deletedCount: Number(data.deletedCount || 0),
+      message: data.message,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      deletedCount: 0,
+      error: err.message || 'Falha de comunicação ao limpar logs de auditoria.',
+    };
+  }
+}
+
+/**
+ * Consulta fechamentos de caixa diário (respeita RBAC granular no backend)
+ */
+export async function fetchCashClosingsApi(filters?: {
+  date?: string;
+  month?: string;
+  operatorUserId?: string;
+}): Promise<{ success: boolean; closings: CashClosing[]; hasGeneralAccess?: boolean; error?: string }> {
+  try {
+    const params = new URLSearchParams();
+    if (filters?.date) params.set('date', filters.date);
+    if (filters?.month) params.set('month', filters.month);
+    if (filters?.operatorUserId && filters.operatorUserId !== 'all') {
+      params.set('operatorUserId', filters.operatorUserId);
+    }
+
+    const qs = params.toString();
+    const res = await fetch(`/api/cash-closings${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        success: false,
+        closings: [],
+        error: data.error || data.message || `Erro HTTP ${res.status} ao consultar fechamentos de caixa.`,
+      };
+    }
+    return {
+      success: true,
+      closings: Array.isArray(data.closings) ? data.closings : [],
+      hasGeneralAccess: Boolean(data.hasGeneralAccess),
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      closings: [],
+      error: err.message || 'Falha de comunicação ao consultar fechamentos de caixa.',
+    };
+  }
+}
+
+/**
+ * Registra um fechamento de caixa diário no servidor (PostgreSQL + Trilha de Auditoria)
+ */
+export async function createCashClosingApi(payload: {
+  closingDate: string;
+  operatorUserId: string;
+  operatorName: string;
+  operatorUsername?: string;
+  notes?: string;
+  itemsSnapshot: CashReceiptItem[];
+}): Promise<{ success: boolean; closing?: CashClosing; error?: string }> {
+  try {
+    const res = await fetch('/api/cash-closings', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        success: false,
+        error: data.error || data.message || `Erro HTTP ${res.status} ao registrar fechamento de caixa.`,
+      };
+    }
+    return {
+      success: true,
+      closing: data.closing,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err.message || 'Falha de comunicação ao registrar fechamento de caixa.',
+    };
+  }
+}
+
+
 

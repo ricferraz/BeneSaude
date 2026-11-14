@@ -260,9 +260,54 @@ export async function ensureDatabaseTables(): Promise<boolean> {
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id VARCHAR(64) PRIMARY KEY,
+        created_at VARCHAR(35) NOT NULL,
+        created_at_iso TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        actor_user_id VARCHAR(64) NOT NULL,
+        actor_name TEXT NOT NULL,
+        actor_username VARCHAR(64) NOT NULL,
+        actor_role VARCHAR(30) NOT NULL,
+        module VARCHAR(30) NOT NULL,
+        action VARCHAR(40) NOT NULL,
+        entity_id VARCHAR(64) NOT NULL,
+        entity_label TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        before_data JSONB,
+        after_data JSONB,
+        changed_fields JSONB DEFAULT '[]'
+      );
+
+      CREATE TABLE IF NOT EXISTS cash_closings (
+        id VARCHAR(64) PRIMARY KEY,
+        closing_date VARCHAR(15) NOT NULL,
+        closing_date_br VARCHAR(15) NOT NULL,
+        operator_user_id VARCHAR(64) NOT NULL,
+        operator_name TEXT NOT NULL,
+        operator_username VARCHAR(64) NOT NULL,
+        total_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+        transactions_count INTEGER NOT NULL DEFAULT 0,
+        total_pix DOUBLE PRECISION NOT NULL DEFAULT 0,
+        total_cash DOUBLE PRECISION NOT NULL DEFAULT 0,
+        total_credit_card DOUBLE PRECISION NOT NULL DEFAULT 0,
+        total_boleto DOUBLE PRECISION NOT NULL DEFAULT 0,
+        invoices_total DOUBLE PRECISION NOT NULL DEFAULT 0,
+        guides_total DOUBLE PRECISION NOT NULL DEFAULT 0,
+        invoices_count INTEGER NOT NULL DEFAULT 0,
+        guides_count INTEGER NOT NULL DEFAULT 0,
+        notes TEXT DEFAULT '',
+        closed_at VARCHAR(35) NOT NULL,
+        closed_at_iso TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        closed_by_user_id VARCHAR(64) NOT NULL,
+        closed_by_user_name TEXT NOT NULL,
+        items_snapshot JSONB DEFAULT '[]'
+      );
+
       -- Migrações seguras para tabelas existentes
       ALTER TABLE clients ADD COLUMN IF NOT EXISTS client_type VARCHAR(20) DEFAULT 'conveniado';
       ALTER TABLE clients ADD COLUMN IF NOT EXISTS membership_date VARCHAR(30);
+      ALTER TABLE clients ADD COLUMN IF NOT EXISTS cancelled_at VARCHAR(30);
+      ALTER TABLE clients ADD COLUMN IF NOT EXISTS reactivated_at VARCHAR(30);
       ALTER TABLE partners ADD COLUMN IF NOT EXISTS specialties JSONB DEFAULT '[]';
       ALTER TABLE invoices ADD COLUMN IF NOT EXISTS guide_id VARCHAR(64);
       ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_by_user_id VARCHAR(64);
@@ -290,6 +335,12 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       CREATE INDEX IF NOT EXISTS idx_guides_number ON medical_guides (guide_number);
       CREATE INDEX IF NOT EXISTS idx_guides_client ON medical_guides (client_id);
       CREATE INDEX IF NOT EXISTS idx_users_username ON users (username);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_created_iso ON audit_logs (created_at_iso DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_module ON audit_logs (module);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs (action);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs (actor_user_id);
+      CREATE INDEX IF NOT EXISTS idx_cash_closings_date ON cash_closings (closing_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_cash_closings_operator ON cash_closings (operator_user_id);
 
       -- =====================================================================
       -- Hardening de Segurança (Supabase RLS & Proteção de Dados Sensíveis)
@@ -304,6 +355,8 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       ALTER TABLE plans ENABLE ROW LEVEL SECURITY;
       ALTER TABLE benefit_usages ENABLE ROW LEVEL SECURITY;
       ALTER TABLE company_settings ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE cash_closings ENABLE ROW LEVEL SECURITY;
 
       ALTER TABLE users FORCE ROW LEVEL SECURITY;
       ALTER TABLE clients FORCE ROW LEVEL SECURITY;
@@ -314,6 +367,8 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       ALTER TABLE plans FORCE ROW LEVEL SECURITY;
       ALTER TABLE benefit_usages FORCE ROW LEVEL SECURITY;
       ALTER TABLE company_settings FORCE ROW LEVEL SECURITY;
+      ALTER TABLE audit_logs FORCE ROW LEVEL SECURITY;
+      ALTER TABLE cash_closings FORCE ROW LEVEL SECURITY;
 
       -- 2. Revogar privilégios das roles públicas do PostgREST (anon e authenticated)
       DO $$
@@ -386,6 +441,18 @@ export async function ensureDatabaseTables(): Promise<boolean> {
 
       DROP POLICY IF EXISTS "service_role_full_access_settings" ON company_settings;
       CREATE POLICY "service_role_full_access_settings" ON company_settings
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      DROP POLICY IF EXISTS "service_role_full_access_audit_logs" ON audit_logs;
+      CREATE POLICY "service_role_full_access_audit_logs" ON audit_logs
+        FOR ALL TO public
+        USING (current_user IN ('postgres', 'service_role'))
+        WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      DROP POLICY IF EXISTS "service_role_full_access_cash_closings" ON cash_closings;
+      CREATE POLICY "service_role_full_access_cash_closings" ON cash_closings
         FOR ALL TO public
         USING (current_user IN ('postgres', 'service_role'))
         WITH CHECK (current_user IN ('postgres', 'service_role'));

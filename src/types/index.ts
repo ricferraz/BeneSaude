@@ -10,22 +10,25 @@ export type Relationship = 'spouse' | 'child' | 'parent' | 'other';
 export type UserRole = 'admin' | 'supervisor' | 'attendant' | 'developer';
 
 export interface UserPermissions {
-  dashboardView: boolean;         // Visualizar Painel Geral e métricas
-  clientsView: boolean;            // Ver lista de clientes e dependentes
-  clientsCreateEdit: boolean;      // Cadastrar e editar clientes
-  clientsDelete: boolean;          // Excluir clientes
-  billingView: boolean;            // Ver faturamento e cobranças
-  billingGenerate: boolean;        // Gerar novas cobranças e lotes
-  billingSettle: boolean;          // Dar baixa manual de pagamentos recebidos
-  guidesView: boolean;             // Visualizar guias emitidas e histórico
-  guidesCreate: boolean;           // Emitir guias de atendimento
-  guidesAuthorizeOverdue: boolean; // Autorizar emissão com senha para inadimplentes
-  cardsView: boolean;              // Visualizar e imprimir carteirinhas
-  reportsView: boolean;            // Visualizar relatórios gerenciais e analíticos
-  partnersManage: boolean;         // Cadastrar e gerenciar parceiros e tabelas de preço
-  plansManage: boolean;            // Gerenciar planos e valores
-  systemSettings: boolean;         // Configurações da empresa, logotipo e banco
-  usersManage: boolean;            // Criar e gerenciar usuários e permissões
+  dashboardView: boolean;               // Visualizar Painel Geral e métricas
+  dashboardAdhesionsChurnView: boolean; // Visualizar widget de adesões e churn no Painel Geral
+  clientsView: boolean;                 // Ver lista de clientes e dependentes
+  clientsCreateEdit: boolean;           // Cadastrar e editar clientes
+  clientsDelete: boolean;               // Excluir clientes
+  billingView: boolean;                 // Ver faturamento e cobranças
+  billingGenerate: boolean;             // Gerar novas cobranças e lotes
+  billingSettle: boolean;               // Dar baixa manual de pagamentos recebidos
+  cashClosingGeneralView: boolean;      // Visualizar fechamento geral diário e fechamento mensal de todos os funcionários
+  guidesView: boolean;                  // Visualizar guias emitidas e histórico
+  guidesCreate: boolean;                // Emitir guias de atendimento
+  guidesAuthorizeOverdue: boolean;      // Autorizar emissão com senha para inadimplentes
+  cardsView: boolean;                   // Visualizar e imprimir carteirinhas
+  reportsView: boolean;                 // Visualizar relatórios gerenciais e analíticos
+  auditLogsView: boolean;               // Visualizar histórico de auditoria (Sistema e Relatórios)
+  partnersManage: boolean;              // Cadastrar e gerenciar parceiros e tabelas de preço
+  plansManage: boolean;                 // Gerenciar planos e valores
+  systemSettings: boolean;              // Configurações da empresa, logotipo e banco
+  usersManage: boolean;                 // Criar e gerenciar usuários e permissões
 }
 
 export interface User {
@@ -46,17 +49,20 @@ export interface User {
 
 export const DEFAULT_DEVELOPER_PERMISSIONS: UserPermissions = {
   dashboardView: true,
+  dashboardAdhesionsChurnView: true,
   clientsView: true,
   clientsCreateEdit: true,
   clientsDelete: true,
   billingView: true,
   billingGenerate: true,
   billingSettle: true,
+  cashClosingGeneralView: true,
   guidesView: true,
   guidesCreate: true,
   guidesAuthorizeOverdue: true,
   cardsView: true,
   reportsView: true,
+  auditLogsView: true,
   partnersManage: true,
   plansManage: true,
   systemSettings: true,
@@ -65,17 +71,20 @@ export const DEFAULT_DEVELOPER_PERMISSIONS: UserPermissions = {
 
 export const DEFAULT_ADMIN_PERMISSIONS: UserPermissions = {
   dashboardView: true,
+  dashboardAdhesionsChurnView: true,
   clientsView: true,
   clientsCreateEdit: true,
   clientsDelete: true,
   billingView: true,
   billingGenerate: true,
   billingSettle: true,
+  cashClosingGeneralView: true,
   guidesView: true,
   guidesCreate: true,
   guidesAuthorizeOverdue: true,
   cardsView: true,
   reportsView: true,
+  auditLogsView: true,
   partnersManage: true,
   plansManage: true,
   systemSettings: true,
@@ -84,17 +93,20 @@ export const DEFAULT_ADMIN_PERMISSIONS: UserPermissions = {
 
 export const DEFAULT_SUPERVISOR_PERMISSIONS: UserPermissions = {
   dashboardView: true,
+  dashboardAdhesionsChurnView: true,
   clientsView: true,
   clientsCreateEdit: true,
   clientsDelete: false,
   billingView: true,
   billingGenerate: true,
   billingSettle: true,
+  cashClosingGeneralView: false,
   guidesView: true,
   guidesCreate: true,
   guidesAuthorizeOverdue: true, // Supervisor tem poder de liberação com sua senha pessoal
   cardsView: true,
   reportsView: true,
+  auditLogsView: false,
   partnersManage: true,
   plansManage: false,
   systemSettings: false,
@@ -103,17 +115,20 @@ export const DEFAULT_SUPERVISOR_PERMISSIONS: UserPermissions = {
 
 export const DEFAULT_ATTENDANT_PERMISSIONS: UserPermissions = {
   dashboardView: true,
+  dashboardAdhesionsChurnView: false,
   clientsView: true,
   clientsCreateEdit: true,
   clientsDelete: false,
   billingView: true,
   billingGenerate: false,
   billingSettle: true,
+  cashClosingGeneralView: false,
   guidesView: true,
   guidesCreate: true,
   guidesAuthorizeOverdue: false, // Atendente necessita de liberação de supervisor
   cardsView: true,
   reportsView: false,
+  auditLogsView: false,
   partnersManage: false,
   plansManage: false,
   systemSettings: false,
@@ -164,6 +179,8 @@ export interface Client {
   clientCode?: string; // Código numérico estável do cliente, ex: "1001"
   clientType?: ClientType; // 'conveniado' (padrão) ou 'particular' (avulso)
   membershipDate?: string; // Data de adesão do convênio (ex: "24/10/2026")
+  cancelledAt?: string; // Data de cancelamento do contrato no padrão BR (DD/MM/AAAA)
+  reactivatedAt?: string; // Data da última reativação do contrato no padrão BR (DD/MM/AAAA)
   name: string;
   cpf: string;
   rg: string;
@@ -318,3 +335,96 @@ export interface CompanySettings {
   logoUrl?: string;
   whatsappBillingTemplate?: string;
 }
+
+export type AuditModule =
+  | 'clients'
+  | 'billing'
+  | 'guides'
+  | 'plans'
+  | 'partners'
+  | 'users'
+  | 'settings'
+  | 'audit';
+
+export type AuditAction =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'settle'
+  | 'cancel'
+  | 'reactivate'
+  | 'migrate'
+  | 'authorize_override'
+  | 'prune';
+
+export interface AuditLog {
+  id: string;
+  createdAt: string;      // DD/MM/AAAA HH:mm:ss (Brasília GMT-3)
+  createdAtIso: string;   // ISO UTC para ordenação cronológica e filtros
+  actorUserId: string;
+  actorName: string;
+  actorUsername: string;
+  actorRole: string;
+  module: AuditModule;
+  action: AuditAction;
+  entityId: string;
+  entityLabel: string;
+  summary: string;
+  beforeData?: Record<string, any> | null;
+  afterData?: Record<string, any> | null;
+  changedFields?: string[];
+}
+
+export type CashReceiptOrigin = 'invoice' | 'guide';
+
+export interface CashReceiptItem {
+  id: string;
+  origin: CashReceiptOrigin;
+  documentCode: string;
+  clientId: string;
+  clientName: string;
+  patientName?: string;
+  description: string;
+  paymentMethod: PaymentMethod;
+  paidAt: string;       // DD/MM/AAAA HH:mm:ss
+  paidDateIso: string;  // YYYY-MM-DD
+  amount: number;
+  operatorUserId: string;
+  operatorName: string;
+}
+
+export interface CashClosingBreakdown {
+  totalAmount: number;
+  transactionsCount: number;
+  totalPix: number;
+  totalCash: number;
+  totalCreditCard: number;
+  totalBoleto: number;
+  invoicesTotal: number;
+  guidesTotal: number;
+  invoicesCount: number;
+  guidesCount: number;
+}
+
+export interface CashClosing extends CashClosingBreakdown {
+  id: string;
+  closingDate: string;      // YYYY-MM-DD
+  closingDateBR: string;    // DD/MM/AAAA
+  operatorUserId: string;
+  operatorName: string;
+  operatorUsername: string;
+  notes?: string;
+  closedAt: string;         // DD/MM/AAAA HH:mm:ss
+  closedAtIso: string;      // ISO UTC
+  closedByUserId: string;
+  closedByUserName: string;
+  itemsSnapshot: CashReceiptItem[];
+}
+
+export interface MonthlyEmployeeCashSummary extends CashClosingBreakdown {
+  operatorUserId: string;
+  operatorName: string;
+  operatorUsername: string;
+  closedDaysCount: number;
+}
+

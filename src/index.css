@@ -48,7 +48,7 @@
   }
 
   /* Oculta toda a aplicação externa quando um modal de impressão estiver ativo */
-  body:has(#printable-boletos-content, #printable-cards-content) > #root > *:not(:has(#printable-boletos-content, #printable-cards-content)) {
+  body:has(#printable-boletos-content, #printable-cards-content, #printable-cash-closing-content) > #root > *:not(:has(#printable-boletos-content, #printable-cards-content, #printable-cash-closing-content)) {
     display: none !important;
   }
 
@@ -62,9 +62,10 @@
     overflow: visible !important;
   }
 
-  /* Contêiner do conteúdo dos boletos e carteirinhas */
+  /* Contêiner do conteúdo dos boletos, carteirinhas e fechamento de caixa */
   #printable-boletos-content,
-  #printable-cards-content {
+  #printable-cards-content,
+  #printable-cash-closing-content {
     overflow: visible !important;
     height: auto !important;
     max-height: none !important;

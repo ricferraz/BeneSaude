@@ -39,6 +39,7 @@ import {
   formatCurrency,
   formatCPF,
   formatDateBR,
+  formatDateTimeBR,
   generateGuideNumber,
   getCurrentDateTimeBR,
   getLocalDateTimeInputValue,
@@ -48,6 +49,8 @@ import {
   getClientCode,
   formatRelationshipBR,
   formatCategoryBR,
+  getCurrentDateIsoBR,
+  isInvoiceOverdue,
 } from '../utils/formatters';
 import { SupervisorApprovalModal } from './SupervisorApprovalModal';
 import { MedicalGuidePrintModal } from './MedicalGuidePrintModal';
@@ -140,13 +143,13 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
   const [historyStatusFilter, setHistoryStatusFilter] = useState<'all' | 'pending' | 'paid'>('all');
 
   // --- Verificação de Débitos do Cliente Selecionado ---
-  const todayIso = new Date().toISOString().split('T')[0];
+  const todayIso = getCurrentDateIsoBR();
   const overdueInvoices = useMemo(() => {
-    if (!selectedClient) return [];
+    if (!selectedClient || selectedClient.status === 'cancelled' || selectedClient.clientType === 'particular') {
+      return [];
+    }
     return invoices.filter(
-      (inv) =>
-        inv.clientId === selectedClient.id &&
-        (inv.status === 'overdue' || (inv.status === 'pending' && inv.dueDate < todayIso))
+      (inv) => inv.clientId === selectedClient.id && isInvoiceOverdue(inv, todayIso)
     );
   }, [selectedClient, invoices, todayIso]);
 
@@ -817,7 +820,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                             </span>
                           </div>
                           <span className="text-[10px] text-emerald-800 font-mono">
-                            ({supervisorApproval.authorizedAt})
+                            ({formatDateTimeBR(supervisorApproval.authorizedAt)})
                           </span>
                         </div>
                       ) : (
@@ -1331,7 +1334,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                           </span>
                         </td>
                         <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
-                          <div>{g.issuedAt}</div>
+                          <div>{formatDateTimeBR(g.issuedAt)}</div>
                           {g.receivedByUserName && (
                             <div className="text-[10px] text-slate-400">
                               Operador: {g.receivedByUserName.split(' ')[0]}
@@ -1899,7 +1902,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                     <span>Autorizado pelo Supervisor: {selectedGuideForAudit.authorizedByUserName}</span>
                   </div>
                   <div className="text-[11px] text-amber-800">
-                    Data/Hora da Liberação: {selectedGuideForAudit.authorizedAt}
+                    Data/Hora da Liberação: {formatDateTimeBR(selectedGuideForAudit.authorizedAt)}
                   </div>
                   <div className="text-[11px] text-amber-900 font-medium pt-1">
                     <strong>Justificativa da liberação:</strong>{' '}
@@ -1916,7 +1919,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                     <span>Pagamento Recebido por: {selectedGuideForAudit.receivedByUserName}</span>
                   </div>
                   <div className="text-[11px] text-emerald-800">
-                    Data/Hora da Baixa: {selectedGuideForAudit.paidAt || selectedGuideForAudit.issuedAt}
+                    Data/Hora da Baixa: {formatDateTimeBR(selectedGuideForAudit.paidAt || selectedGuideForAudit.issuedAt)}
                   </div>
                   <div className="text-[11px] text-emerald-800">
                     Forma de Pagamento:{' '}

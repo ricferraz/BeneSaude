@@ -162,7 +162,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
                 </div>
                 <div className="flex justify-between text-[10px]">
                   <span>DATA/HORA:</span>
-                  <span>{receipt.paidAt}</span>
+                  <span>{formatDateTimeBR(receipt.paidAt)}</span>
                 </div>
               </div>
 
@@ -230,7 +230,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
                 </div>
                 <div className="text-right">
                   <span className="text-[11px] text-emerald-800 block">Forma de Pagamento: <strong className="uppercase">{receipt.paymentMethod}</strong></span>
-                  <span className="text-[11px] text-emerald-800">Data e Hora (GMT-3): <strong>{receipt.paidAt}</strong></span>
+                  <span className="text-[11px] text-emerald-800">Data e Hora (GMT-3): <strong>{formatDateTimeBR(receipt.paidAt)}</strong></span>
                 </div>
               </div>
 

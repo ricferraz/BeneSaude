@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Invoice, PaymentMethod, CompanySettings } from '../types';
 import { QRCodeDisplay } from './QRCodeDisplay';
-import { formatCurrency, formatDateBR, createWhatsAppBillingUrl, generatePixCode, generateBoletoCode } from '../utils/formatters';
+import { formatCurrency, formatDateBR, createWhatsAppBillingUrl, generatePixCode, generateBoletoCode, getEffectiveInvoiceStatus } from '../utils/formatters';
 import { X, Copy, Check, MessageSquare, CheckCircle, Smartphone } from 'lucide-react';
 
 interface PixBillingModalProps {
@@ -100,9 +100,9 @@ export const PixBillingModal: React.FC<PixBillingModalProps> = ({
                 {formatCurrency(invoice.totalAmount)}
               </div>
               <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-sm uppercase ${
-                invoice.status === 'overdue' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'
+                getEffectiveInvoiceStatus(invoice) === 'overdue' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'
               }`}>
-                {invoice.status === 'overdue' ? 'Em Atraso' : 'Pendente'}
+                {getEffectiveInvoiceStatus(invoice) === 'overdue' ? 'Em Atraso' : 'Pendente'}
               </span>
             </div>
           </div>

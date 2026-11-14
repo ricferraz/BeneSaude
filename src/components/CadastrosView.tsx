@@ -5,7 +5,9 @@ import { PartnersView } from './PartnersView';
 import { CompanySettingsView } from './CompanySettingsView';
 import { UsersManagementView } from './UsersManagementView';
 import { DatabaseSettingsView } from './DatabaseSettingsView';
-import { Layers, Building2, Settings, Users, ShieldAlert, Database } from 'lucide-react';
+import { AuditLogsView } from './AuditLogsView';
+import { canViewAuditLogs } from '../utils/formatters';
+import { Layers, Building2, Settings, Users, ShieldAlert, Database, History } from 'lucide-react';
 import { DatabaseStatus } from '../services/api';
 
 interface CadastrosViewProps {
@@ -60,19 +62,21 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
   const canUsers = Boolean(isDeveloper || currentUser?.permissions?.usersManage);
   const canPlans = Boolean(isDeveloper || currentUser?.permissions?.plansManage);
   const canPartners = Boolean(isDeveloper || currentUser?.permissions?.partnersManage);
+  const canAuditLogs = canViewAuditLogs(currentUser);
 
-  const getInitialTab = (): 'settings' | 'plans' | 'partners' | 'users' | 'database' => {
+  const getInitialTab = (): 'settings' | 'plans' | 'partners' | 'users' | 'audit' | 'database' => {
     if (canSettings) return 'settings';
     if (canUsers) return 'users';
     if (canPlans) return 'plans';
     if (canPartners) return 'partners';
+    if (canAuditLogs) return 'audit';
     if (isDeveloper) return 'database';
     return 'settings';
   };
 
-  const [activeTab, setActiveTab] = useState<'settings' | 'plans' | 'partners' | 'users' | 'database'>(getInitialTab);
+  const [activeTab, setActiveTab] = useState<'settings' | 'plans' | 'partners' | 'users' | 'audit' | 'database'>(getInitialTab);
 
-  const hasAnyPermission = canSettings || canUsers || canPlans || canPartners || isDeveloper;
+  const hasAnyPermission = canSettings || canUsers || canPlans || canPartners || canAuditLogs || isDeveloper;
 
   if (!hasAnyPermission) {
     return (
@@ -98,7 +102,7 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
             <span className="text-xs font-normal text-slate-400">· {settings.systemName}</span>
           </h2>
           <p className="text-xs text-slate-500">
-            Gerenciamento administrativo da empresa, controle de usuários (RBAC), planos e parceiros credenciados.
+            Gerenciamento administrativo da empresa, controle de usuários (RBAC), auditoria, planos e parceiros credenciados.
           </p>
         </div>
 
@@ -160,6 +164,20 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
             </button>
           )}
 
+          {canAuditLogs && (
+            <button
+              onClick={() => setActiveTab('audit')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                activeTab === 'audit'
+                  ? 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>Log de Auditoria</span>
+            </button>
+          )}
+
           {isDeveloper && (
             <button
               onClick={() => setActiveTab('database')}
@@ -213,6 +231,16 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
           onOpenNewPartner={onOpenNewPartner}
           onEditPartner={onEditPartner}
           onDeletePartner={onDeletePartner}
+        />
+      )}
+
+      {activeTab === 'audit' && canAuditLogs && (
+        <AuditLogsView
+          currentUser={currentUser}
+          users={users}
+          settings={settings}
+          variant="system"
+          showToast={showToast}
         />
       )}
 

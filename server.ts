@@ -25,6 +25,8 @@ import {
   benefitUsagesTable,
   usersTable,
   medicalGuidesTable,
+  auditLogsTable,
+  cashClosingsTable,
 } from './src/db/schema';
 import { seedInitialDatabase } from './src/db/seed';
 import {
@@ -44,8 +46,13 @@ import {
   DEFAULT_ATTENDANT_PERMISSIONS,
   DEFAULT_DEVELOPER_PERMISSIONS,
   UserPermissions,
+  AuditLog,
+  AuditModule,
+  AuditAction,
+  CashClosing,
+  CashReceiptItem,
 } from './src/types';
-import { eq, inArray, desc, sql } from 'drizzle-orm';
+import { eq, inArray, desc, sql, lt } from 'drizzle-orm';
 import {
   DEFAULT_COMPANY_SETTINGS,
   INITIAL_PLANS,
@@ -57,6 +64,19 @@ import {
   INITIAL_GUIDES,
 } from './src/data/mockData';
 import { generateSqlDump, generateJsonDump, DatabaseDumpData } from './src/utils/dbDump';
+import {
+  syncClientsAndInvoicesStatus,
+  getEffectiveClientStatus,
+  getCurrentDateIsoBR,
+  getCurrentDateTimeBR,
+  sanitizeAuditSnapshot,
+  computeAuditDiffItems,
+  canViewAuditLogs,
+  canViewCashClosingGeneral,
+  computeCashClosingBreakdown,
+  formatDateBR,
+  normalizeDateToIso,
+} from './src/utils/formatters';
 
 dotenv.config({ path: ['.env', '.env.local', '.env.example'] });
 
@@ -102,6 +122,38 @@ function sendSafeError(res: Response, statusCode: number, err: any, publicMessag
     success: false,
     error: publicMessage,
   });
+}
+
+async function syncClientStatusInDb(db: ReturnType<typeof getDb>, clientId?: string | null) {
+  if (!db || !clientId) return null;
+  try {
+    const [clientRows, clientInvoices] = await Promise.all([
+      db.select().from(clientsTable).where(eq(clientsTable.id, clientId)),
+      db.select().from(invoicesTable).where(eq(invoicesTable.clientId, clientId)),
+    ]);
+    const clientRow = clientRows[0];
+    if (!clientRow) return null;
+    const effectiveStatus = getEffectiveClientStatus(
+      {
+        id: clientRow.id,
+        status: (clientRow.status || 'active') as any,
+        clientType: (clientRow.clientType || 'conveniado') as any,
+      },
+      clientInvoices.map((inv) => ({
+        clientId: inv.clientId,
+        status: (inv.status || 'pending') as any,
+        dueDate: inv.dueDate,
+      })),
+      getCurrentDateIsoBR()
+    );
+    if (clientRow.status !== effectiveStatus) {
+      await db.update(clientsTable).set({ status: effectiveStatus }).where(eq(clientsTable.id, clientId));
+    }
+    return effectiveStatus;
+  } catch (err) {
+    console.warn('Aviso ao sincronizar status do cliente no PostgreSQL:', err);
+    return null;
+  }
 }
 
 /**
@@ -193,6 +245,79 @@ function requirePermission(permKey: keyof UserPermissions) {
       error: `Acesso negado: seu usuário não possui a permissão '${permKey}' habilitada.`,
     });
   };
+}
+
+// Armazenamento em memória para redundância quando operando sem PostgreSQL ativo
+const IN_MEMORY_AUDIT_LOGS: AuditLog[] = [];
+const IN_MEMORY_CASH_CLOSINGS: CashClosing[] = [];
+
+async function recordAuditLog(
+  db: ReturnType<typeof getDb>,
+  req: Request,
+  params: {
+    module: AuditModule;
+    action: AuditAction;
+    entityId: string;
+    entityLabel: string;
+    summary: string;
+    beforeData?: any;
+    afterData?: any;
+  }
+) {
+  try {
+    const authUser = (req as any).user as SessionTokenPayload | undefined;
+    const nowDate = new Date();
+    const createdAt = getCurrentDateTimeBR();
+    const createdAtIso = nowDate.toISOString();
+    const sanitizedBefore = sanitizeAuditSnapshot(params.beforeData);
+    const sanitizedAfter = sanitizeAuditSnapshot(params.afterData);
+    const changedFields = computeAuditDiffItems(sanitizedBefore, sanitizedAfter).map((d) => d.fieldLabel);
+
+    const logEntry: AuditLog = {
+      id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      createdAt,
+      createdAtIso,
+      actorUserId: authUser?.userId || 'system',
+      actorName: authUser?.name || 'Sistema',
+      actorUsername: authUser?.username || 'system',
+      actorRole: authUser?.role || 'system',
+      module: params.module,
+      action: params.action,
+      entityId: String(params.entityId || ''),
+      entityLabel: String(params.entityLabel || ''),
+      summary: params.summary,
+      beforeData: sanitizedBefore,
+      afterData: sanitizedAfter,
+      changedFields,
+    };
+
+    if (db) {
+      await db.insert(auditLogsTable).values({
+        id: logEntry.id,
+        createdAt: logEntry.createdAt,
+        createdAtIso: nowDate,
+        actorUserId: logEntry.actorUserId,
+        actorName: logEntry.actorName,
+        actorUsername: logEntry.actorUsername,
+        actorRole: logEntry.actorRole,
+        module: logEntry.module,
+        action: logEntry.action,
+        entityId: logEntry.entityId,
+        entityLabel: logEntry.entityLabel,
+        summary: logEntry.summary,
+        beforeData: logEntry.beforeData,
+        afterData: logEntry.afterData,
+        changedFields: logEntry.changedFields || [],
+      });
+    } else {
+      IN_MEMORY_AUDIT_LOGS.unshift(logEntry);
+      if (IN_MEMORY_AUDIT_LOGS.length > 2000) {
+        IN_MEMORY_AUDIT_LOGS.length = 2000;
+      }
+    }
+  } catch (err) {
+    console.warn('Aviso ao registrar log de auditoria:', err);
+  }
 }
 
 // Tentativa de inicialização do PostgreSQL na inicialização do servidor
@@ -537,10 +662,11 @@ app.get('/api/bootstrap', async (_req: Request, res: Response) => {
   const db = getDb();
 
   if (!db) {
+    const syncedFallback = syncClientsAndInvoicesStatus(INITIAL_CLIENTS, INITIAL_INVOICES);
     return res.json({
       isPostgres: false,
-      clients: INITIAL_CLIENTS,
-      invoices: INITIAL_INVOICES,
+      clients: syncedFallback.clients,
+      invoices: syncedFallback.invoices,
       usages: INITIAL_USAGES,
       plans: INITIAL_PLANS,
       partners: INITIAL_PARTNERS,
@@ -570,10 +696,26 @@ app.get('/api/bootstrap', async (_req: Request, res: Response) => {
       dependents: rawDependents.filter((d) => d.clientId === c.id),
     }));
 
+    const baseClients = clients.length > 0 ? clients : INITIAL_CLIENTS;
+    const baseInvoices = rawInvoices.length > 0 ? rawInvoices : INITIAL_INVOICES;
+    const syncedData = syncClientsAndInvoicesStatus(baseClients as any[], baseInvoices as any[]);
+
+    // Persiste eventuais status de cliente divergentes no PostgreSQL de forma silenciosa
+    if (clients.length > 0) {
+      const staleClients = syncedData.clients.filter((sc, idx) => sc.status !== baseClients[idx]?.status);
+      if (staleClients.length > 0) {
+        Promise.all(
+          staleClients.map((sc) =>
+            db.update(clientsTable).set({ status: sc.status }).where(eq(clientsTable.id, sc.id))
+          )
+        ).catch((err) => console.warn('Aviso ao sincronizar status no bootstrap:', err));
+      }
+    }
+
     res.json({
       isPostgres: true,
-      clients: clients.length > 0 ? clients : INITIAL_CLIENTS,
-      invoices: rawInvoices.length > 0 ? rawInvoices : INITIAL_INVOICES,
+      clients: syncedData.clients,
+      invoices: syncedData.invoices,
       usages: rawUsages.length > 0 ? rawUsages : INITIAL_USAGES,
       plans: rawPlans.length > 0 ? rawPlans : INITIAL_PLANS,
       partners: rawPartners.length > 0 ? rawPartners : INITIAL_PARTNERS,
@@ -583,11 +725,12 @@ app.get('/api/bootstrap', async (_req: Request, res: Response) => {
     });
   } catch (err) {
     console.error('Erro no bootstrap do PostgreSQL:', err);
+    const syncedFallback = syncClientsAndInvoicesStatus(INITIAL_CLIENTS, INITIAL_INVOICES);
     res.json({
       isPostgres: false,
       error: String(err),
-      clients: INITIAL_CLIENTS,
-      invoices: INITIAL_INVOICES,
+      clients: syncedFallback.clients,
+      invoices: syncedFallback.invoices,
       usages: INITIAL_USAGES,
       plans: INITIAL_PLANS,
       partners: INITIAL_PARTNERS,
@@ -634,6 +777,8 @@ app.post('/api/clients', authenticateToken, requirePermission('clientsCreateEdit
       clientCode: clientData.clientCode || '1001',
       clientType: clientData.clientType || 'conveniado',
       membershipDate: clientData.membershipDate || null,
+      cancelledAt: clientData.cancelledAt || null,
+      reactivatedAt: clientData.reactivatedAt || null,
       name: clientData.name,
       cpf: clientData.cpf,
       rg: clientData.rg || '',
@@ -666,6 +811,15 @@ app.post('/api/clients', authenticateToken, requirePermission('clientsCreateEdit
     }
 
     res.status(201).json({ success: true, client: clientData });
+    await recordAuditLog(db, req, {
+      module: 'clients',
+      action: 'create',
+      entityId: clientData.id,
+      entityLabel: `${clientData.name} (${clientData.clientCode || 'S/N'})`,
+      summary: `Cadastrou cliente ${clientData.clientType === 'particular' ? 'particular' : 'conveniado'}: ${clientData.name}`,
+      beforeData: null,
+      afterData: clientData,
+    });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível cadastrar o cliente.');
   }
@@ -679,12 +833,22 @@ app.put('/api/clients/:id', authenticateToken, requirePermission('clientsCreateE
   const clientData = req.body;
 
   try {
+    const [existingRows, existingDeps] = await Promise.all([
+      db.select().from(clientsTable).where(eq(clientsTable.id, id)),
+      db.select().from(dependentsTable).where(eq(dependentsTable.clientId, id)),
+    ]);
+    const beforeClient = existingRows[0]
+      ? { ...existingRows[0], dependents: existingDeps }
+      : null;
+
     await db
       .update(clientsTable)
       .set({
         clientCode: clientData.clientCode,
         clientType: clientData.clientType || 'conveniado',
         membershipDate: clientData.membershipDate || null,
+        cancelledAt: clientData.cancelledAt || null,
+        reactivatedAt: clientData.reactivatedAt || null,
         name: clientData.name,
         cpf: clientData.cpf,
         rg: clientData.rg,
@@ -718,6 +882,29 @@ app.put('/api/clients/:id', authenticateToken, requirePermission('clientsCreateE
       }
     }
 
+    let action: AuditAction = 'update';
+    let summary = `Atualizou cadastro do cliente ${clientData.name}`;
+    if (beforeClient && beforeClient.status !== 'cancelled' && clientData.status === 'cancelled') {
+      action = 'cancel';
+      summary = `Cancelou assinatura do cliente ${clientData.name}`;
+    } else if (beforeClient && beforeClient.status === 'cancelled' && clientData.status !== 'cancelled') {
+      action = 'reactivate';
+      summary = `Reativou assinatura do cliente ${clientData.name}`;
+    } else if (beforeClient && beforeClient.clientType === 'particular' && clientData.clientType === 'conveniado') {
+      action = 'migrate';
+      summary = `Migrou cliente particular para conveniado: ${clientData.name}`;
+    }
+
+    await recordAuditLog(db, req, {
+      module: 'clients',
+      action,
+      entityId: id,
+      entityLabel: `${clientData.name} (${clientData.clientCode || 'S/N'})`,
+      summary,
+      beforeData: beforeClient,
+      afterData: clientData,
+    });
+
     res.json({ success: true, client: clientData });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível atualizar o cliente.');
@@ -730,8 +917,27 @@ app.delete('/api/clients/:id', authenticateToken, requirePermission('clientsDele
 
   const { id } = req.params;
   try {
+    const [existingRows, existingDeps] = await Promise.all([
+      db.select().from(clientsTable).where(eq(clientsTable.id, id)),
+      db.select().from(dependentsTable).where(eq(dependentsTable.clientId, id)),
+    ]);
+    const beforeClient = existingRows[0]
+      ? { ...existingRows[0], dependents: existingDeps }
+      : null;
+
     await db.delete(dependentsTable).where(eq(dependentsTable.clientId, id));
     await db.delete(clientsTable).where(eq(clientsTable.id, id));
+
+    await recordAuditLog(db, req, {
+      module: 'clients',
+      action: 'delete',
+      entityId: id,
+      entityLabel: beforeClient ? `${beforeClient.name} (${beforeClient.clientCode || 'S/N'})` : id,
+      summary: `Excluiu permanentemente o cliente ${beforeClient?.name || id}`,
+      beforeData: beforeClient,
+      afterData: null,
+    });
+
     res.json({ success: true });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível excluir o cliente.');
@@ -780,6 +986,16 @@ app.post('/api/invoices', authenticateToken, requirePermission('billingGenerate'
       paidAt: inv.paidAt || null,
       pixCode: inv.pixCode || '',
     });
+    await syncClientStatusInDb(db, inv.clientId);
+    await recordAuditLog(db, req, {
+      module: 'billing',
+      action: 'create',
+      entityId: inv.id,
+      entityLabel: `${inv.boletoCode || inv.id} · ${inv.clientName}`,
+      summary: `Gerou fatura ${inv.referenceMonth} para ${inv.clientName} (R$ ${Number(inv.totalAmount || 0).toFixed(2)})`,
+      beforeData: null,
+      afterData: inv,
+    });
     res.status(201).json({ success: true, invoice: inv });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível gerar a fatura.');
@@ -818,6 +1034,27 @@ app.post('/api/invoices/batch', authenticateToken, requirePermission('billingGen
         pixCode: inv.pixCode || '',
       });
     }
+    const distinctClientIds = Array.from(new Set(invoices.map((i: any) => i.clientId).filter(Boolean)));
+    for (const cId of distinctClientIds) {
+      await syncClientStatusInDb(db, cId as string);
+    }
+
+    const totalBatch = invoices.reduce((acc: number, i: any) => acc + Number(i.totalAmount || 0), 0);
+    await recordAuditLog(db, req, {
+      module: 'billing',
+      action: 'create',
+      entityId: `batch_${Date.now()}`,
+      entityLabel: `Lote de ${invoices.length} fatura(s)`,
+      summary: `Gerou lote com ${invoices.length} cobrança(s) (${distinctClientIds.length} cliente(s), total R$ ${totalBatch.toFixed(2)})`,
+      beforeData: null,
+      afterData: {
+        totalInvoices: invoices.length,
+        distinctClients: distinctClientIds.length,
+        totalAmount: totalBatch,
+        competences: Array.from(new Set(invoices.map((i: any) => i.referenceMonth))).slice(0, 10),
+      },
+    });
+
     res.status(201).json({ success: true, count: invoices.length });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível processar o lote de faturas.');
@@ -832,7 +1069,10 @@ app.put('/api/invoices/:id', authenticateToken, requirePermission('billingSettle
   const inv = req.body;
 
   try {
-    await db
+    const existingRows = await db.select().from(invoicesTable).where(eq(invoicesTable.id, id));
+    const beforeInv = existingRows[0] || null;
+
+    const updatedRows = await db
       .update(invoicesTable)
       .set({
         status: inv.status,
@@ -842,7 +1082,27 @@ app.put('/api/invoices/:id', authenticateToken, requirePermission('billingSettle
         pixCode: inv.pixCode,
         boletoCode: inv.boletoCode,
       })
-      .where(eq(invoicesTable.id, id));
+      .where(eq(invoicesTable.id, id))
+      .returning();
+
+    const targetClientId = inv.clientId || updatedRows[0]?.clientId;
+    if (targetClientId) {
+      await syncClientStatusInDb(db, targetClientId);
+    }
+
+    const afterInv = updatedRows[0] || inv;
+    const isSettlement = beforeInv?.status !== 'paid' && afterInv?.status === 'paid';
+    await recordAuditLog(db, req, {
+      module: 'billing',
+      action: isSettlement ? 'settle' : 'update',
+      entityId: id,
+      entityLabel: `${afterInv?.boletoCode || id} · ${afterInv?.clientName || ''}`,
+      summary: isSettlement
+        ? `Registrou baixa da fatura ${afterInv?.boletoCode || id} (${afterInv?.clientName || ''}) - R$ ${Number(afterInv?.totalAmount || 0).toFixed(2)}`
+        : `Atualizou fatura ${afterInv?.boletoCode || id} (${afterInv?.clientName || ''})`,
+      beforeData: beforeInv,
+      afterData: afterInv,
+    });
 
     res.json({ success: true, invoice: inv });
   } catch (err) {
@@ -873,6 +1133,7 @@ app.post('/api/settings', authenticateToken, requirePermission('systemSettings')
   const s = req.body;
   try {
     const existing = await db.select().from(companySettingsTable).limit(1);
+    const beforeSettings = existing[0] || null;
     if (existing.length === 0) {
       await db.insert(companySettingsTable).values({
         id: 'default',
@@ -910,6 +1171,16 @@ app.post('/api/settings', authenticateToken, requirePermission('systemSettings')
         .where(eq(companySettingsTable.id, 'default'));
     }
 
+    await recordAuditLog(db, req, {
+      module: 'settings',
+      action: existing.length === 0 ? 'create' : 'update',
+      entityId: 'default',
+      entityLabel: s.systemName || s.companyName || 'Configurações da Empresa',
+      summary: `Atualizou configurações da empresa e dados Pix (${s.systemName || 'Sistema'})`,
+      beforeData: beforeSettings,
+      afterData: s,
+    });
+
     res.json({ success: true, settings: s });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível salvar as configurações do sistema.');
@@ -937,11 +1208,12 @@ app.post('/api/plans', authenticateToken, requirePermission('plansManage'), asyn
     return res.status(400).json({ success: false, error: 'Dados do plano incompletos.' });
   }
 
+  const planId = plan.id || `plan_${Date.now()}`;
   const db = getDb();
   if (db) {
     try {
       await db.insert(plansTable).values({
-        id: plan.id || `plan_${Date.now()}`,
+        id: planId,
         name: plan.name,
         description: plan.description || '',
         basePrice: Number(plan.basePrice),
@@ -955,6 +1227,16 @@ app.post('/api/plans', authenticateToken, requirePermission('plansManage'), asyn
     }
   }
 
+  await recordAuditLog(db, req, {
+    module: 'plans',
+    action: 'create',
+    entityId: planId,
+    entityLabel: plan.name,
+    summary: `Criou plano comercial "${plan.name}" (R$ ${Number(plan.basePrice).toFixed(2)}/mês)`,
+    beforeData: null,
+    afterData: { ...plan, id: planId },
+  });
+
   return res.json({ success: true, plan });
 });
 
@@ -966,8 +1248,12 @@ app.put('/api/plans/:id', authenticateToken, requirePermission('plansManage'), a
   }
 
   const db = getDb();
+  let beforePlan: any = null;
   if (db) {
     try {
+      const existing = await db.select().from(plansTable).where(eq(plansTable.id, planId));
+      beforePlan = existing[0] || null;
+
       await db
         .update(plansTable)
         .set({
@@ -985,6 +1271,16 @@ app.put('/api/plans/:id', authenticateToken, requirePermission('plansManage'), a
     }
   }
 
+  await recordAuditLog(db, req, {
+    module: 'plans',
+    action: 'update',
+    entityId: planId,
+    entityLabel: plan.name,
+    summary: `Atualizou plano comercial "${plan.name}" (R$ ${Number(plan.basePrice).toFixed(2)}/mês)`,
+    beforeData: beforePlan,
+    afterData: plan,
+  });
+
   return res.json({ success: true, plan });
 });
 
@@ -995,13 +1291,26 @@ app.delete('/api/plans/:id', authenticateToken, requirePermission('plansManage')
   }
 
   const db = getDb();
+  let beforePlan: any = null;
   if (db) {
     try {
+      const existing = await db.select().from(plansTable).where(eq(plansTable.id, planId));
+      beforePlan = existing[0] || null;
       await db.delete(plansTable).where(eq(plansTable.id, planId));
     } catch (err) {
       console.warn('Erro ao excluir plano no PostgreSQL:', err);
     }
   }
+
+  await recordAuditLog(db, req, {
+    module: 'plans',
+    action: 'delete',
+    entityId: planId,
+    entityLabel: beforePlan?.name || planId,
+    summary: `Excluiu plano comercial "${beforePlan?.name || planId}"`,
+    beforeData: beforePlan,
+    afterData: null,
+  });
 
   return res.json({ success: true, message: 'Plano excluído com sucesso.' });
 });
@@ -1298,6 +1607,16 @@ app.post('/api/users', authenticateToken, requireRole('admin'), async (req: Requ
       INITIAL_USERS.push(userToStore as any);
     }
 
+    await recordAuditLog(db, req, {
+      module: 'users',
+      action: 'create',
+      entityId: userToStore.id,
+      entityLabel: `${userToStore.name} (@${userToStore.username})`,
+      summary: `Cadastrou novo usuário ${userToStore.name} (@${userToStore.username})`,
+      beforeData: null,
+      afterData: sanitizeUser(userToStore),
+    });
+
     res.status(201).json({ success: true, user: sanitizeUser(userToStore) });
   } catch (err: any) {
     return sendSafeError(res, 500, err, 'Não foi possível cadastrar o usuário.');
@@ -1312,6 +1631,15 @@ app.put('/api/users/:id', authenticateToken, requireRole('admin'), async (req: R
   const cleanUsername = String(u.username || '').trim().toLowerCase();
 
   try {
+    let beforeUser: any = null;
+    if (db) {
+      const existing = await db.select().from(usersTable).where(eq(usersTable.id, id));
+      beforeUser = existing[0] ? sanitizeUser(existing[0]) : null;
+    } else {
+      const mem = INITIAL_USERS.find((usr) => usr.id === id);
+      beforeUser = mem ? sanitizeUser(mem) : null;
+    }
+
     const defaultPerms = u.role === 'admin'
       ? DEFAULT_ADMIN_PERMISSIONS
       : u.role === 'supervisor'
@@ -1355,6 +1683,16 @@ app.put('/api/users/:id', authenticateToken, requireRole('admin'), async (req: R
       };
     }
 
+    await recordAuditLog(db, req, {
+      module: 'users',
+      action: 'update',
+      entityId: id,
+      entityLabel: `${u.name} (@${cleanUsername || beforeUser?.username || id})`,
+      summary: `Atualizou dados e permissões de ${u.name}${u.password ? ' (inclui alteração de senha)' : ''}`,
+      beforeData: beforeUser,
+      afterData: sanitizeUser({ ...u, username: cleanUsername || beforeUser?.username, permissions }),
+    });
+
     res.json({ success: true, user: sanitizeUser(u) });
   } catch (err: any) {
     return sendSafeError(res, 500, err, 'Não foi possível atualizar o usuário.');
@@ -1366,15 +1704,32 @@ app.delete('/api/users/:id', authenticateToken, requireRole('admin'), async (req
   const { id } = req.params;
 
   try {
+    let beforeUser: any = null;
     if (db) {
+      const existing = await db.select().from(usersTable).where(eq(usersTable.id, id));
+      beforeUser = existing[0] ? sanitizeUser(existing[0]) : null;
       await db.delete(usersTable).where(eq(usersTable.id, id));
     }
     const idx = INITIAL_USERS.findIndex((usr) => usr.id === id);
+    if (!beforeUser && idx >= 0) {
+      beforeUser = sanitizeUser(INITIAL_USERS[idx]);
+    }
     if (idx >= 0) {
       INITIAL_USERS.splice(idx, 1);
     }
+
+    await recordAuditLog(db, req, {
+      module: 'users',
+      action: 'delete',
+      entityId: id,
+      entityLabel: beforeUser ? `${beforeUser.name} (@${beforeUser.username})` : id,
+      summary: `Excluiu usuário ${beforeUser?.name || id}`,
+      beforeData: beforeUser,
+      afterData: null,
+    });
+
     res.json({ success: true });
-  } catch (err) {
+  } catch (err: any) {
     return sendSafeError(res, 500, err, 'Não foi possível excluir o usuário.');
   }
 });
@@ -1402,6 +1757,15 @@ app.post('/api/partners', authenticateToken, requirePermission('partnersManage')
         specialties: pt.specialties || [],
       });
     }
+    await recordAuditLog(db, req, {
+      module: 'partners',
+      action: 'create',
+      entityId: pt.id,
+      entityLabel: pt.name,
+      summary: `Cadastrou parceiro credenciado "${pt.name}" (${pt.city || ''})`,
+      beforeData: null,
+      afterData: pt,
+    });
     res.status(201).json({ success: true, partner: pt });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível cadastrar o parceiro.');
@@ -1413,7 +1777,10 @@ app.put('/api/partners/:id', authenticateToken, requirePermission('partnersManag
   const { id } = req.params;
   const pt = req.body;
   try {
+    let beforePartner: any = null;
     if (db) {
+      const existing = await db.select().from(partnersTable).where(eq(partnersTable.id, id));
+      beforePartner = existing[0] || null;
       await db
         .update(partnersTable)
         .set({
@@ -1430,6 +1797,15 @@ app.put('/api/partners/:id', authenticateToken, requirePermission('partnersManag
         })
         .where(eq(partnersTable.id, id));
     }
+    await recordAuditLog(db, req, {
+      module: 'partners',
+      action: 'update',
+      entityId: id,
+      entityLabel: pt.name,
+      summary: `Atualizou parceiro credenciado "${pt.name}"`,
+      beforeData: beforePartner,
+      afterData: pt,
+    });
     res.json({ success: true, partner: pt });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível atualizar o parceiro.');
@@ -1440,9 +1816,21 @@ app.delete('/api/partners/:id', authenticateToken, requirePermission('partnersMa
   const db = getDb();
   const { id } = req.params;
   try {
+    let beforePartner: any = null;
     if (db) {
+      const existing = await db.select().from(partnersTable).where(eq(partnersTable.id, id));
+      beforePartner = existing[0] || null;
       await db.delete(partnersTable).where(eq(partnersTable.id, id));
     }
+    await recordAuditLog(db, req, {
+      module: 'partners',
+      action: 'delete',
+      entityId: id,
+      entityLabel: beforePartner?.name || id,
+      summary: `Excluiu parceiro credenciado "${beforePartner?.name || id}"`,
+      beforeData: beforePartner,
+      afterData: null,
+    });
     res.json({ success: true });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível excluir o parceiro.');
@@ -1541,6 +1929,18 @@ app.post('/api/guides', authenticateToken, requirePermission('guidesCreate'), as
       }
     }
 
+    await recordAuditLog(db, req, {
+      module: 'guides',
+      action: guide.hasOverdueAlert ? 'authorize_override' : 'create',
+      entityId: guide.id,
+      entityLabel: `${guide.guideNumber} · ${guide.patientName}`,
+      summary: guide.hasOverdueAlert
+        ? `Emitiu guia ${guide.guideNumber} com autorização de exceção (${guide.authorizedByUserName || 'Supervisor'}) para ${guide.patientName}`
+        : `Emitiu guia médica ${guide.guideNumber} para ${guide.patientName} (${guide.partnerName})`,
+      beforeData: null,
+      afterData: guide,
+    });
+
     res.status(201).json({ success: true, guide, invoice });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível emitir a guia médica.');
@@ -1560,7 +1960,10 @@ app.put('/api/guides/:id', authenticateToken, requirePermission('guidesCreate'),
   }
 
   try {
+    let beforeGuide: any = null;
     if (db) {
+      const existing = await db.select().from(medicalGuidesTable).where(eq(medicalGuidesTable.id, id));
+      beforeGuide = existing[0] || null;
       await db
         .update(medicalGuidesTable)
         .set({
@@ -1573,6 +1976,20 @@ app.put('/api/guides/:id', authenticateToken, requirePermission('guidesCreate'),
         })
         .where(eq(medicalGuidesTable.id, id));
     }
+
+    const isPayment = beforeGuide?.paymentStatus !== 'paid' && guide.paymentStatus === 'paid';
+    await recordAuditLog(db, req, {
+      module: 'guides',
+      action: isPayment ? 'settle' : 'update',
+      entityId: id,
+      entityLabel: `${guide.guideNumber || beforeGuide?.guideNumber || id} · ${guide.patientName || beforeGuide?.patientName || ''}`,
+      summary: isPayment
+        ? `Registrou recebimento da guia ${guide.guideNumber || id} (R$ ${Number(guide.chargedAmount || beforeGuide?.chargedAmount || 0).toFixed(2)})`
+        : `Atualizou guia médica ${guide.guideNumber || id}`,
+      beforeData: beforeGuide,
+      afterData: guide,
+    });
+
     res.json({ success: true, guide });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível atualizar a guia médica.');
@@ -1596,8 +2013,14 @@ app.post('/api/invoices/:id/settle', authenticateToken, requirePermission('billi
   }
 
   try {
+    let newClientStatus: string | null = null;
+    let beforeInv: any = null;
+    let afterInv: any = null;
     if (db) {
-      await db
+      const existingRows = await db.select().from(invoicesTable).where(eq(invoicesTable.id, id));
+      beforeInv = existingRows[0] || null;
+
+      const updatedRows = await db
         .update(invoicesTable)
         .set({
           status: 'paid',
@@ -1606,11 +2029,450 @@ app.post('/api/invoices/:id/settle', authenticateToken, requirePermission('billi
           receivedByUserId,
           receivedByUserName,
         })
-        .where(eq(invoicesTable.id, id));
+        .where(eq(invoicesTable.id, id))
+        .returning();
+
+      afterInv = updatedRows[0] || null;
+      const targetClientId = updatedRows[0]?.clientId;
+      if (targetClientId) {
+        newClientStatus = await syncClientStatusInDb(db, targetClientId);
+      }
     }
-    res.json({ success: true, id, paidAt, receivedByUserName });
+
+    await recordAuditLog(db, req, {
+      module: 'billing',
+      action: 'settle',
+      entityId: id,
+      entityLabel: `${afterInv?.boletoCode || beforeInv?.boletoCode || id} · ${afterInv?.clientName || beforeInv?.clientName || ''}`,
+      summary: `Registrou baixa de pagamento (${paymentMethod}) da fatura ${afterInv?.boletoCode || id} - ${afterInv?.clientName || ''} (R$ ${Number(afterInv?.totalAmount || beforeInv?.totalAmount || 0).toFixed(2)})`,
+      beforeData: beforeInv,
+      afterData: afterInv || { id, status: 'paid', paidAt, paymentMethod, receivedByUserName },
+    });
+
+    res.json({ success: true, id, paidAt, receivedByUserName, clientStatus: newClientStatus });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível registrar a baixa da fatura.');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Consulta e Gestão de Logs de Auditoria (RBAC Granular + Limpeza DEV)
+// ---------------------------------------------------------------------------
+
+app.get('/api/audit-logs', authenticateToken, async (req: Request, res: Response) => {
+  const authUser = (req as any).user as SessionTokenPayload | undefined;
+  const db = getDb();
+
+  let effectiveUser: { role: string; permissions?: UserPermissions } | undefined = authUser;
+  if (authUser && authUser.userId && authUser.userId !== 'legacy_session') {
+    if (db) {
+      try {
+        const rows = await db.select().from(usersTable).where(eq(usersTable.id, authUser.userId));
+        if (rows[0]) {
+          effectiveUser = {
+            role: rows[0].role,
+            permissions: (rows[0].permissions as UserPermissions) || authUser.permissions,
+          };
+        }
+      } catch {
+        // Fallback para token
+      }
+    } else {
+      const memUser = INITIAL_USERS.find((u) => u.id === authUser.userId);
+      if (memUser) {
+        effectiveUser = { role: memUser.role, permissions: memUser.permissions };
+      }
+    }
+  }
+
+  if (!effectiveUser || !canViewAuditLogs(effectiveUser as any)) {
+    return res.status(403).json({
+      success: false,
+      error: 'Acesso negado: seu usuário não possui permissão para visualizar os logs de auditoria.',
+    });
+  }
+
+  const { module: modFilter, action: actionFilter, actorUserId, startDate, endDate, search, limit } = req.query as Record<string, string>;
+  const maxRows = Math.min(2000, Math.max(1, parseInt(limit || '1000', 10) || 1000));
+
+  try {
+    let rows: AuditLog[] = [];
+    if (db) {
+      const raw = await db
+        .select()
+        .from(auditLogsTable)
+        .orderBy(desc(auditLogsTable.createdAtIso))
+        .limit(maxRows);
+      rows = raw.map((r) => ({
+        id: r.id,
+        createdAt: r.createdAt,
+        createdAtIso: r.createdAtIso instanceof Date ? r.createdAtIso.toISOString() : String(r.createdAtIso),
+        actorUserId: r.actorUserId,
+        actorName: r.actorName,
+        actorUsername: r.actorUsername,
+        actorRole: r.actorRole,
+        module: r.module as AuditModule,
+        action: r.action as AuditAction,
+        entityId: r.entityId,
+        entityLabel: r.entityLabel,
+        summary: r.summary,
+        beforeData: r.beforeData ?? null,
+        afterData: r.afterData ?? null,
+        changedFields: r.changedFields || [],
+      }));
+    } else {
+      rows = [...IN_MEMORY_AUDIT_LOGS];
+    }
+
+    const cleanSearch = (search || '').trim().toLowerCase();
+    const filtered = rows.filter((log) => {
+      if (modFilter && modFilter !== 'all' && log.module !== modFilter) return false;
+      if (actionFilter && actionFilter !== 'all' && log.action !== actionFilter) return false;
+      if (actorUserId && actorUserId !== 'all' && log.actorUserId !== actorUserId) return false;
+
+      if (startDate || endDate) {
+        const isoDay = normalizeDateToIso(log.createdAt);
+        if (startDate && isoDay < startDate) return false;
+        if (endDate && isoDay > endDate) return false;
+      }
+
+      if (cleanSearch) {
+        const hay = `${log.summary} ${log.entityLabel} ${log.entityId} ${log.actorName} ${log.actorUsername}`.toLowerCase();
+        if (!hay.includes(cleanSearch)) return false;
+      }
+      return true;
+    });
+
+    res.json({ success: true, logs: filtered, total: filtered.length });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível consultar os logs de auditoria.');
+  }
+});
+
+app.delete('/api/audit-logs/prune', authenticateToken, async (req: Request, res: Response) => {
+  const authUser = (req as any).user as SessionTokenPayload | undefined;
+  const db = getDb();
+  let effectiveRole: string | undefined = authUser?.role;
+  if (authUser && authUser.userId && authUser.userId !== 'legacy_session') {
+    if (db) {
+      try {
+        const rows = await db.select().from(usersTable).where(eq(usersTable.id, authUser.userId));
+        if (rows[0]) effectiveRole = rows[0].role;
+      } catch {
+        // Fallback para token
+      }
+    } else {
+      const memUser = INITIAL_USERS.find((u) => u.id === authUser.userId);
+      if (memUser) effectiveRole = memUser.role;
+    }
+  }
+
+  // Regra estrita: APENAS usuários com perfil DEV ('developer') podem limpar logs antigos
+  if (!authUser || effectiveRole !== 'developer') {
+    return res.status(403).json({
+      success: false,
+      error: 'Operação restrita exclusivamente ao perfil Programador (DEV).',
+    });
+  }
+
+  const olderThanDays = Math.max(0, Number(req.body?.olderThanDays ?? 90));
+  const cutoffDate = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000);
+  const cutoffIso = cutoffDate.toISOString();
+
+  try {
+    let deletedCount = 0;
+    if (db) {
+      const deleted = await db
+        .delete(auditLogsTable)
+        .where(lt(auditLogsTable.createdAtIso, cutoffDate))
+        .returning({ id: auditLogsTable.id });
+      deletedCount = deleted.length;
+    } else {
+      const beforeLen = IN_MEMORY_AUDIT_LOGS.length;
+      const kept = IN_MEMORY_AUDIT_LOGS.filter((l) => l.createdAtIso >= cutoffIso);
+      deletedCount = beforeLen - kept.length;
+      IN_MEMORY_AUDIT_LOGS.length = 0;
+      IN_MEMORY_AUDIT_LOGS.push(...kept);
+    }
+
+    await recordAuditLog(db, req, {
+      module: 'audit',
+      action: 'prune',
+      entityId: `prune_${Date.now()}`,
+      entityLabel: `Limpeza > ${olderThanDays} dias`,
+      summary: `Limpeza de auditoria executada por DEV: ${deletedCount} registro(s) anterior(es) a ${olderThanDays} dia(s) removido(s).`,
+      beforeData: null,
+      afterData: { deletedCount, olderThanDays, cutoffDate: getCurrentDateTimeBR() },
+    });
+
+    res.json({
+      success: true,
+      deletedCount,
+      olderThanDays,
+      message: `${deletedCount} registro(s) de auditoria antigo(s) removido(s) com sucesso.`,
+    });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível limpar os logs antigos de auditoria.');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Rotas de Fechamento de Caixa Diário & Fechamento Geral (RBAC Granular)
+// ---------------------------------------------------------------------------
+
+async function resolveEffectiveSessionUser(
+  db: ReturnType<typeof getDb>,
+  authUser?: SessionTokenPayload
+): Promise<{ userId: string; name: string; username: string; role: string; permissions?: UserPermissions } | null> {
+  if (!authUser) return null;
+  let effective: { userId: string; name: string; username: string; role: string; permissions?: UserPermissions } = {
+    userId: authUser.userId,
+    name: authUser.name,
+    username: authUser.username,
+    role: authUser.role,
+    permissions: authUser.permissions,
+  };
+  if (authUser.userId && authUser.userId !== 'legacy_session') {
+    if (db) {
+      try {
+        const rows = await db.select().from(usersTable).where(eq(usersTable.id, authUser.userId));
+        if (rows[0]) {
+          effective = {
+            userId: rows[0].id,
+            name: rows[0].name,
+            username: rows[0].username,
+            role: rows[0].role,
+            permissions: (rows[0].permissions as UserPermissions) || authUser.permissions,
+          };
+        }
+      } catch {
+        // Fallback para payload do token
+      }
+    } else {
+      const memUser = INITIAL_USERS.find((u) => u.id === authUser.userId);
+      if (memUser) {
+        effective = {
+          userId: memUser.id,
+          name: memUser.name,
+          username: memUser.username,
+          role: memUser.role,
+          permissions: memUser.permissions,
+        };
+      }
+    }
+  }
+  return effective;
+}
+
+app.get('/api/cash-closings', authenticateToken, async (req: Request, res: Response) => {
+  const authUser = (req as any).user as SessionTokenPayload | undefined;
+  const db = getDb();
+  const effectiveUser = await resolveEffectiveSessionUser(db, authUser);
+
+  const hasGeneralAccess = Boolean(effectiveUser && canViewCashClosingGeneral(effectiveUser as any));
+  const hasOwnAccess = Boolean(
+    effectiveUser &&
+    (effectiveUser.role === 'developer' || effectiveUser.permissions?.billingSettle === true || hasGeneralAccess)
+  );
+
+  if (!effectiveUser || !hasOwnAccess) {
+    return res.status(403).json({
+      success: false,
+      error: 'Acesso negado: seu usuário não possui permissão para consultar fechamento de caixa.',
+    });
+  }
+
+  const { date, month, operatorUserId } = req.query as Record<string, string>;
+
+  try {
+    let rows: CashClosing[] = [];
+    if (db) {
+      const raw = await db
+        .select()
+        .from(cashClosingsTable)
+        .orderBy(desc(cashClosingsTable.closingDate), desc(cashClosingsTable.closedAtIso));
+
+      rows = raw.map((r) => ({
+        id: r.id,
+        closingDate: r.closingDate,
+        closingDateBR: r.closingDateBR,
+        operatorUserId: r.operatorUserId,
+        operatorName: r.operatorName,
+        operatorUsername: r.operatorUsername,
+        totalAmount: Number(r.totalAmount || 0),
+        transactionsCount: Number(r.transactionsCount || 0),
+        totalPix: Number(r.totalPix || 0),
+        totalCash: Number(r.totalCash || 0),
+        totalCreditCard: Number(r.totalCreditCard || 0),
+        totalBoleto: Number(r.totalBoleto || 0),
+        invoicesTotal: Number(r.invoicesTotal || 0),
+        guidesTotal: Number(r.guidesTotal || 0),
+        invoicesCount: Number(r.invoicesCount || 0),
+        guidesCount: Number(r.guidesCount || 0),
+        notes: r.notes || '',
+        closedAt: r.closedAt,
+        closedAtIso: r.closedAtIso instanceof Date ? r.closedAtIso.toISOString() : String(r.closedAtIso),
+        closedByUserId: r.closedByUserId,
+        closedByUserName: r.closedByUserName,
+        itemsSnapshot: Array.isArray(r.itemsSnapshot) ? r.itemsSnapshot : [],
+      }));
+    } else {
+      rows = [...IN_MEMORY_CASH_CLOSINGS].sort((a, b) => {
+        if (b.closingDate !== a.closingDate) return b.closingDate.localeCompare(a.closingDate);
+        return b.closedAtIso.localeCompare(a.closedAtIso);
+      });
+    }
+
+    const filtered = rows.filter((c) => {
+      // Sem permissão geral, o operador enxerga EXCLUSIVAMENTE os próprios fechamentos
+      if (!hasGeneralAccess && c.operatorUserId !== effectiveUser.userId) {
+        return false;
+      }
+      if (hasGeneralAccess && operatorUserId && operatorUserId !== 'all' && c.operatorUserId !== operatorUserId) {
+        return false;
+      }
+      if (date && c.closingDate !== date) return false;
+      if (month && !c.closingDate.startsWith(month)) return false;
+      return true;
+    });
+
+    res.json({ success: true, closings: filtered, hasGeneralAccess });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível consultar os fechamentos de caixa.');
+  }
+});
+
+app.post('/api/cash-closings', authenticateToken, async (req: Request, res: Response) => {
+  const authUser = (req as any).user as SessionTokenPayload | undefined;
+  const db = getDb();
+  const effectiveUser = await resolveEffectiveSessionUser(db, authUser);
+
+  const hasGeneralAccess = Boolean(effectiveUser && canViewCashClosingGeneral(effectiveUser as any));
+  const canCloseCash = Boolean(
+    effectiveUser &&
+    (effectiveUser.role === 'developer' || effectiveUser.permissions?.billingSettle === true || hasGeneralAccess)
+  );
+
+  if (!effectiveUser || !canCloseCash) {
+    return res.status(403).json({
+      success: false,
+      error: 'Acesso negado: seu usuário não possui permissão para realizar fechamento de caixa.',
+    });
+  }
+
+  const body = req.body || {};
+  const closingDate = normalizeDateToIso(body.closingDate) || getCurrentDateIsoBR();
+  const requestedOpId = body.operatorUserId ? String(body.operatorUserId) : effectiveUser.userId;
+
+  if (!hasGeneralAccess && requestedOpId !== effectiveUser.userId) {
+    return res.status(403).json({
+      success: false,
+      error: 'Acesso negado: você só pode fechar o seu próprio caixa diário.',
+    });
+  }
+
+  let targetOperatorId = hasGeneralAccess ? requestedOpId : effectiveUser.userId;
+  let targetOperatorName = String(body.operatorName || effectiveUser.name);
+  let targetOperatorUsername = String(body.operatorUsername || effectiveUser.username);
+
+  if (targetOperatorId === effectiveUser.userId) {
+    targetOperatorName = effectiveUser.name;
+    targetOperatorUsername = effectiveUser.username;
+  } else if (db) {
+    try {
+      const opRows = await db.select().from(usersTable).where(eq(usersTable.id, targetOperatorId));
+      if (opRows[0]) {
+        targetOperatorName = opRows[0].name;
+        targetOperatorUsername = opRows[0].username;
+      }
+    } catch {
+      // Mantém valores enviados
+    }
+  } else {
+    const memOp = INITIAL_USERS.find((u) => u.id === targetOperatorId);
+    if (memOp) {
+      targetOperatorName = memOp.name;
+      targetOperatorUsername = memOp.username;
+    }
+  }
+
+  const rawItems: CashReceiptItem[] = Array.isArray(body.itemsSnapshot) ? body.itemsSnapshot : [];
+  const breakdown = computeCashClosingBreakdown(rawItems);
+  const nowDate = new Date();
+  const closedAt = getCurrentDateTimeBR();
+  const closedAtIso = nowDate.toISOString();
+  const closingId = `cc_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const closingDateBR = formatDateBR(closingDate);
+
+  const newClosing: CashClosing = {
+    id: closingId,
+    closingDate,
+    closingDateBR,
+    operatorUserId: targetOperatorId,
+    operatorName: targetOperatorName,
+    operatorUsername: targetOperatorUsername,
+    ...breakdown,
+    notes: body.notes ? String(body.notes) : '',
+    closedAt,
+    closedAtIso,
+    closedByUserId: effectiveUser.userId,
+    closedByUserName: effectiveUser.name,
+    itemsSnapshot: rawItems,
+  };
+
+  try {
+    if (db) {
+      await db.insert(cashClosingsTable).values({
+        id: newClosing.id,
+        closingDate: newClosing.closingDate,
+        closingDateBR: newClosing.closingDateBR,
+        operatorUserId: newClosing.operatorUserId,
+        operatorName: newClosing.operatorName,
+        operatorUsername: newClosing.operatorUsername,
+        totalAmount: newClosing.totalAmount,
+        transactionsCount: newClosing.transactionsCount,
+        totalPix: newClosing.totalPix,
+        totalCash: newClosing.totalCash,
+        totalCreditCard: newClosing.totalCreditCard,
+        totalBoleto: newClosing.totalBoleto,
+        invoicesTotal: newClosing.invoicesTotal,
+        guidesTotal: newClosing.guidesTotal,
+        invoicesCount: newClosing.invoicesCount,
+        guidesCount: newClosing.guidesCount,
+        notes: newClosing.notes || '',
+        closedAt: newClosing.closedAt,
+        closedAtIso: nowDate,
+        closedByUserId: newClosing.closedByUserId,
+        closedByUserName: newClosing.closedByUserName,
+        itemsSnapshot: newClosing.itemsSnapshot,
+      });
+    } else {
+      IN_MEMORY_CASH_CLOSINGS.unshift(newClosing);
+    }
+
+    await recordAuditLog(db, req, {
+      module: 'billing',
+      action: 'create',
+      entityId: newClosing.id,
+      entityLabel: `Caixa ${newClosing.closingDateBR} · ${newClosing.operatorName}`,
+      summary: `Registrou fechamento de caixa diário (${newClosing.closingDateBR}) de ${newClosing.operatorName}: ${newClosing.transactionsCount} recebimento(s), total R$ ${newClosing.totalAmount.toFixed(2)}`,
+      beforeData: null,
+      afterData: {
+        id: newClosing.id,
+        closingDate: newClosing.closingDateBR,
+        operatorName: newClosing.operatorName,
+        totalAmount: newClosing.totalAmount,
+        transactionsCount: newClosing.transactionsCount,
+        totalPix: newClosing.totalPix,
+        totalCash: newClosing.totalCash,
+        totalCreditCard: newClosing.totalCreditCard,
+        totalBoleto: newClosing.totalBoleto,
+      },
+    });
+
+    res.status(201).json({ success: true, closing: newClosing });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível registrar o fechamento de caixa.');
   }
 });
 

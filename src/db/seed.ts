@@ -162,6 +162,10 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
         await db.insert(clientsTable).values({
           id: c.id,
           clientCode: c.clientCode || '1001',
+          clientType: c.clientType || 'conveniado',
+          membershipDate: c.membershipDate || null,
+          cancelledAt: c.cancelledAt || null,
+          reactivatedAt: c.reactivatedAt || null,
           name: c.name,
           cpf: c.cpf,
           rg: c.rg || '',

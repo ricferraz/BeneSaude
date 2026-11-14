@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Client, Plan, Invoice } from '../types';
-import { formatCurrency, formatCPF, calculateDependentsBilling, getClientCode } from '../utils/formatters';
+import { formatCurrency, formatCPF, formatDateBR, calculateDependentsBilling, getClientCode, getEffectiveClientStatus, isInvoiceOverdue } from '../utils/formatters';
 import {
   Search, Plus, Users, User, CreditCard, ChevronRight,
   Filter, Smartphone, AlertCircle, CheckCircle, FileText
@@ -30,10 +30,13 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
   const [clientTypeFilter, setClientTypeFilter] = useState<'all' | 'conveniado' | 'particular'>('all');
   const [planFilter, setPlanFilter] = useState<string>('all');
 
-  // Contadores
-  const cancelledCount = clients.filter((c) => c.status === 'cancelled').length;
-  const overdueCount = clients.filter((c) => c.status === 'overdue' || c.status === 'blocked').length;
-  const activeCount = clients.filter((c) => c.status === 'active').length;
+  // Contadores baseados no status efetivo (sincronizado com faturas vencidas)
+  const cancelledCount = clients.filter((c) => getEffectiveClientStatus(c, invoices) === 'cancelled').length;
+  const overdueCount = clients.filter((c) => {
+    const s = getEffectiveClientStatus(c, invoices);
+    return s === 'overdue' || s === 'blocked';
+  }).length;
+  const activeCount = clients.filter((c) => getEffectiveClientStatus(c, invoices) === 'active').length;
   const totalNonCancelled = clients.length - cancelledCount;
   const conveniadoCount = clients.filter((c) => c.clientType !== 'particular').length;
   const particularCount = clients.filter((c) => c.clientType === 'particular').length;
@@ -42,6 +45,7 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
   const filteredClients = useMemo(() => {
     const cleanSearch = searchTerm.trim().toLowerCase();
     return clients.filter((client) => {
+      const effectiveStatus = getEffectiveClientStatus(client, invoices);
       // Busca por nome do titular, dependente, CPF, cartão, código do cliente ou identificador do boleto
       const matchSearch =
         client.name.toLowerCase().includes(cleanSearch) ||
@@ -67,12 +71,12 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
       // Filtro de status (regra confirmada: cancelados ocultos por padrão)
       const matchStatus =
         statusFilter === 'all'
-          ? client.status !== 'cancelled'
+          ? effectiveStatus !== 'cancelled'
           : statusFilter === 'active'
-          ? client.status === 'active'
+          ? effectiveStatus === 'active'
           : statusFilter === 'overdue'
-          ? (client.status === 'overdue' || client.status === 'blocked')
-          : client.status === 'cancelled';
+          ? (effectiveStatus === 'overdue' || effectiveStatus === 'blocked')
+          : effectiveStatus === 'cancelled';
 
       // Filtro de plano
       const matchPlan = planFilter === 'all' || client.planId === planFilter;
@@ -258,11 +262,12 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
                   const plan = plans.find((p) => p.id === client.planId) || plans[0];
                   const billing = calculateDependentsBilling(client.dependents, plan);
                   const totalMonthly = isParticular ? 0 : plan.basePrice + billing.totalDependentsAmount;
-                  const isOverdue = client.status === 'overdue' || client.status === 'blocked';
+                  const effectiveStatus = getEffectiveClientStatus(client, invoices);
+                  const isOverdue = effectiveStatus === 'overdue' || effectiveStatus === 'blocked';
 
                   // Fatura em atraso deste cliente, se houver
                   const overdueInv = invoices.find(
-                    (inv) => inv.clientId === client.id && inv.status === 'overdue'
+                    (inv) => inv.clientId === client.id && isInvoiceOverdue(inv)
                   );
 
                   return (
@@ -320,7 +325,7 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
                             </span>
                             {client.membershipDate && (
                               <div className="text-[10px] text-slate-500">
-                                Adesão: {client.membershipDate}
+                                Adesão: {formatDateBR(client.membershipDate)}
                               </div>
                             )}
                           </div>

@@ -29,6 +29,12 @@ import {
   generateBoletoCode,
   getClientCode,
   getCurrentDateTimeBR,
+  getCurrentDateIsoBR,
+  isInvoiceOverdue,
+  getEffectiveClientStatus,
+  syncClientsAndInvoicesStatus,
+  calculateOverdueSummary,
+  canViewAuditLogs,
 } from "./utils/formatters";
 
 import { TopBar } from "./components/TopBar";
@@ -48,6 +54,8 @@ import { PartnerModal } from "./components/PartnerModal";
 import { PlanModal } from "./components/PlanModal";
 import { LoginView } from "./components/LoginView";
 import { ReportsView, ReportModelType } from "./components/ReportsView";
+import { OfflineIndicator } from "./components/OfflineIndicator";
+import { clearServiceWorkerCaches } from "./utils/pwa";
 
 import {
   LayoutDashboard,
@@ -92,7 +100,15 @@ export default function App() {
     settings?: CompanySettings;
     users?: User[];
     guides?: MedicalGuide[];
-  }>(() => loadStoredData());
+  }>(() => {
+    const loaded = loadStoredData();
+    const synced = syncClientsAndInvoicesStatus(loaded.clients, loaded.invoices);
+    return {
+      ...loaded,
+      clients: synced.clients,
+      invoices: synced.invoices,
+    };
+  });
   const { clients, invoices, usages, plans, partners } = data;
   const users = data.users || INITIAL_USERS;
   const guides = data.guides || INITIAL_GUIDES;
@@ -174,9 +190,13 @@ export default function App() {
         if (isMounted) {
           setDbStatus(status);
           if (initData && initData.clients) {
+            const synced = syncClientsAndInvoicesStatus(
+              initData.clients,
+              initData.invoices || [],
+            );
             setData({
-              clients: initData.clients,
-              invoices: initData.invoices,
+              clients: synced.clients,
+              invoices: synced.invoices,
               usages: initData.usages,
               plans: initData.plans,
               partners: initData.partners,
@@ -223,25 +243,27 @@ export default function App() {
     );
   }, [clients, invoices, usages, plans, partners, settings, users, guides]);
 
-  // Contagem de inadimplência
-  const overdueInvoicesCount = invoices.filter(
-    (i: Invoice) => i.status === "overdue",
-  ).length;
+  // Contagem de inadimplência ativa unificada (exclui clientes cancelados)
+  const overdueInvoicesCount = calculateOverdueSummary(clients, invoices).overdueCount;
 
   // Permissão de acesso ao menu Sistema (Configurações, Usuários, Planos, Parceiros, Banco de Dados)
   // O dropdown 'Perfil base' serve apenas de rótulo; as permissões refletem 100% as opções granulares
-  const isDeveloper = currentUser?.role === "developer";
+  const liveCurrentUser = currentUser
+    ? users.find((u) => u.id === currentUser.id) || currentUser
+    : null;
+  const isDeveloper = liveCurrentUser?.role === "developer";
   const canAccessSystem = Boolean(
     isDeveloper ||
-      currentUser?.permissions?.systemSettings ||
-      currentUser?.permissions?.usersManage ||
-      currentUser?.permissions?.plansManage ||
-      currentUser?.permissions?.partnersManage,
+      liveCurrentUser?.permissions?.systemSettings ||
+      liveCurrentUser?.permissions?.usersManage ||
+      liveCurrentUser?.permissions?.plansManage ||
+      liveCurrentUser?.permissions?.partnersManage ||
+      canViewAuditLogs(liveCurrentUser),
   );
 
   // Permissão de acesso ao menu Relatórios Gerenciais
   const canAccessReports = Boolean(
-    isDeveloper || currentUser?.permissions?.reportsView,
+    isDeveloper || liveCurrentUser?.permissions?.reportsView,
   );
 
   // Redireciona automaticamente para o dashboard caso o operador ativo não tenha permissão de Sistema
@@ -269,11 +291,15 @@ export default function App() {
     showToast(`Bem-vindo(a), ${user.name}! Sessão iniciada como ${user.role}.`);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setCurrentUser(null);
     setStoredCurrentUser(null);
     setAuthToken(null);
-    showToast("Sessão encerrada com sucesso.");
+    await clearServiceWorkerCaches();
+    if (dbStatus?.connected) {
+      resetStoredData();
+    }
+    showToast("Sessão encerrada e caches locais limpos com sucesso.");
   };
 
   // Atualização da lista de guias
@@ -284,20 +310,35 @@ export default function App() {
     }));
   };
 
-  // Atualização da lista de faturas
+  // Atualização da lista de faturas com sincronização automática dos status de clientes
   const handleUpdateInvoices = (updatedInvoices: Invoice[]) => {
-    setData((prev) => ({
-      ...prev,
-      invoices: updatedInvoices,
-    }));
+    setData((prev) => {
+      const synced = syncClientsAndInvoicesStatus(prev.clients, updatedInvoices);
+      return {
+        ...prev,
+        clients: synced.clients,
+        invoices: synced.invoices,
+      };
+    });
   };
 
-  // Atualização da lista de usuários
+  // Atualização da lista de usuários (sincroniza operador logado caso suas permissões tenham sido alteradas)
   const handleUpdateUsers = (updatedUsers: User[]) => {
     setData((prev) => ({
       ...prev,
       users: updatedUsers,
     }));
+    if (currentUser) {
+      const updatedSelf = updatedUsers.find((u) => u.id === currentUser.id);
+      if (updatedSelf) {
+        const mergedSelf: User = {
+          ...updatedSelf,
+          token: currentUser.token,
+        };
+        setCurrentUser(mergedSelf);
+        setStoredCurrentUser(mergedSelf, Boolean(localStorage.getItem('benesaude_current_user')));
+      }
+    }
   };
 
   // Salvar novo cliente
@@ -352,7 +393,7 @@ export default function App() {
       clientCpf: finalizedClient.cpf,
       clientPhone: finalizedClient.phone,
       referenceMonth: "Adesão",
-      dueDate: new Date().toISOString().split("T")[0],
+      dueDate: getCurrentDateIsoBR(),
       baseAmount: plan.basePrice,
       dependentsCount: billing.totalCount,
       chargeableDependentsCount: billing.chargeableCount,
@@ -369,11 +410,17 @@ export default function App() {
       ),
     };
 
-    setData((prev) => ({
-      ...prev,
-      clients: [finalizedClient, ...prev.clients],
-      invoices: [initialInvoice, ...prev.invoices],
-    }));
+    setData((prev) => {
+      const synced = syncClientsAndInvoicesStatus(
+        [finalizedClient, ...prev.clients],
+        [initialInvoice, ...prev.invoices],
+      );
+      return {
+        ...prev,
+        clients: synced.clients,
+        invoices: synced.invoices,
+      };
+    });
 
     saveClientApi(finalizedClient, true);
     saveInvoiceApi(initialInvoice, true);
@@ -385,14 +432,18 @@ export default function App() {
   };
 
   const handleUpdateClient = (updatedClient: Client) => {
+    const syncedClient: Client = {
+      ...updatedClient,
+      status: getEffectiveClientStatus(updatedClient, invoices),
+    };
     setData((prev) => ({
       ...prev,
       clients: prev.clients.map((c: Client) =>
-        c.id === updatedClient.id ? updatedClient : c,
+        c.id === syncedClient.id ? syncedClient : c,
       ),
     }));
-    saveClientApi(updatedClient, false);
-    showToast(`Dados de ${updatedClient.name} atualizados com sucesso.`);
+    saveClientApi(syncedClient, false);
+    showToast(`Dados de ${syncedClient.name} atualizados com sucesso.`);
     setSelectedClientForDetail(null);
   };
 
@@ -437,25 +488,15 @@ export default function App() {
 
     const clientStillHasOverdue = updatedInvoices.some(
       (inv: Invoice) =>
-        inv.clientId === targetInvoice?.clientId && inv.status === "overdue",
+        inv.clientId === targetInvoice?.clientId && isInvoiceOverdue(inv),
     );
 
-    const updatedClients = clients.map((c: Client) => {
-      if (c.id === targetInvoice?.clientId) {
-        return {
-          ...c,
-          status: clientStillHasOverdue
-            ? ("overdue" as const)
-            : ("active" as const),
-        };
-      }
-      return c;
-    });
+    const synced = syncClientsAndInvoicesStatus(clients, updatedInvoices);
 
     setData((prev) => ({
       ...prev,
-      invoices: updatedInvoices,
-      clients: updatedClients,
+      invoices: synced.invoices,
+      clients: synced.clients,
     }));
 
     settleInvoiceApi(invoiceId, {
@@ -497,10 +538,17 @@ export default function App() {
     });
 
     if (newlyCreated.length > 0) {
-      setData((prev) => ({
-        ...prev,
-        invoices: [...newlyCreated, ...prev.invoices],
-      }));
+      setData((prev) => {
+        const synced = syncClientsAndInvoicesStatus(
+          prev.clients,
+          [...newlyCreated, ...prev.invoices],
+        );
+        return {
+          ...prev,
+          clients: synced.clients,
+          invoices: synced.invoices,
+        };
+      });
       saveInvoicesBatchApi(newlyCreated);
     }
 
@@ -672,12 +720,16 @@ export default function App() {
   // Se o operador não estiver logado, exibe tela inicial de login
   if (!currentUser) {
     return (
-      <LoginView settings={settings} onLoginSuccess={handleLoginSuccess} />
+      <>
+        <LoginView settings={settings} onLoginSuccess={handleLoginSuccess} />
+        <OfflineIndicator />
+      </>
     );
   }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col text-slate-900">
+      <OfflineIndicator />
       {/* Toast flutuante de notificação */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl animate-in slide-in-from-bottom-3 duration-200 border border-slate-700">
@@ -698,7 +750,7 @@ export default function App() {
         guidesCount={guides.length}
         settings={settings}
         dbConnected={Boolean(dbStatus?.connected)}
-        currentUser={currentUser}
+        currentUser={liveCurrentUser || currentUser}
         onSwitchUser={() => setIsSwitchUserModalOpen(true)}
         onLogout={handleLogout}
       />
@@ -791,6 +843,7 @@ export default function App() {
             invoices={invoices}
             plans={plans}
             settings={settings}
+            currentUser={users.find((u) => u.id === currentUser.id) || currentUser}
             onSelectTab={(tab) => {
               if (tab === "reports") {
                 setReportsInitialModel("dependents_age_limit");
@@ -840,10 +893,11 @@ export default function App() {
         {currentTab === "billing" && (
           <BillingView
             invoices={invoices}
+            guides={guides}
             clients={clients}
             plans={plans}
             settings={settings}
-            currentUser={currentUser}
+            currentUser={liveCurrentUser || currentUser}
             users={users}
             onOpenPixModal={(inv) => setSelectedInvoiceForPix(inv)}
             onSettleInvoice={handleSettleInvoice}
@@ -851,6 +905,7 @@ export default function App() {
               setSelectedInvoicesForBoletoPrint(invs)
             }
             onBatchGenerateInvoices={handleBatchGenerateInvoices}
+            showToast={showToast}
           />
         )}
 
@@ -872,7 +927,7 @@ export default function App() {
               partners={partners}
               plans={plans}
               settings={settings}
-              currentUser={currentUser}
+              currentUser={liveCurrentUser || currentUser}
               users={users}
               initialModel={reportsInitialModel}
               onPromoteDependent={handlePromoteDependent}
@@ -911,7 +966,7 @@ export default function App() {
               clients={clients}
               settings={settings}
               users={users}
-              currentUser={currentUser}
+              currentUser={liveCurrentUser || currentUser}
               onUpdateUsers={handleUpdateUsers}
               showToast={showToast}
               onSaveSettings={handleSaveSettings}

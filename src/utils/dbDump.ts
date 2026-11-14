@@ -375,12 +375,14 @@ ON CONFLICT (id) DO UPDATE SET
   if (data.clients && data.clients.length > 0) {
     lines.push(`-- Tabela: clients (${data.clients.length} registros)`);
     data.clients.forEach((c) => {
-      lines.push(`INSERT INTO clients (id, client_code, client_type, membership_date, name, cpf, rg, birth_date, email, phone, address, plan_id, due_day, status, card_number, created_at)
-VALUES (${sqlVal(c.id)}, ${sqlVal(c.clientCode || c.id.slice(0, 6))}, ${sqlVal(c.clientType || 'conveniado')}, ${sqlVal(c.membershipDate || null)}, ${sqlVal(c.name)}, ${sqlVal(c.cpf)}, ${sqlVal(c.rg || '')}, ${sqlVal(c.birthDate)}, ${sqlVal(c.email)}, ${sqlVal(c.phone)}, ${sqlVal(c.address)}, ${sqlVal(c.planId || '')}, ${sqlVal(c.dueDay || 10)}, ${sqlVal(c.status || 'active')}, ${sqlVal(c.cardNumber || '')}, ${sqlVal(c.createdAt || timestamp)})
+      lines.push(`INSERT INTO clients (id, client_code, client_type, membership_date, cancelled_at, reactivated_at, name, cpf, rg, birth_date, email, phone, address, plan_id, due_day, status, card_number, created_at)
+VALUES (${sqlVal(c.id)}, ${sqlVal(c.clientCode || c.id.slice(0, 6))}, ${sqlVal(c.clientType || 'conveniado')}, ${sqlVal(c.membershipDate || null)}, ${sqlVal(c.cancelledAt || null)}, ${sqlVal(c.reactivatedAt || null)}, ${sqlVal(c.name)}, ${sqlVal(c.cpf)}, ${sqlVal(c.rg || '')}, ${sqlVal(c.birthDate)}, ${sqlVal(c.email)}, ${sqlVal(c.phone)}, ${sqlVal(c.address)}, ${sqlVal(c.planId || '')}, ${sqlVal(c.dueDay || 10)}, ${sqlVal(c.status || 'active')}, ${sqlVal(c.cardNumber || '')}, ${sqlVal(c.createdAt || timestamp)})
 ON CONFLICT (id) DO UPDATE SET
   client_code = EXCLUDED.client_code,
   client_type = EXCLUDED.client_type,
   membership_date = EXCLUDED.membership_date,
+  cancelled_at = EXCLUDED.cancelled_at,
+  reactivated_at = EXCLUDED.reactivated_at,
   name = EXCLUDED.name,
   cpf = EXCLUDED.cpf,
   rg = EXCLUDED.rg,
