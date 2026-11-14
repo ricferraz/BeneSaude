@@ -1,27 +1,28 @@
 import React, { useState } from 'react';
-import { Invoice, PaymentMethod, CompanySettings } from '../types';
+import { Invoice, CompanySettings } from '../types';
 import { QRCodeDisplay } from './QRCodeDisplay';
+import { PaymentSettleTarget } from './PaymentSettleModal';
 import { formatCurrency, formatDateBR, createWhatsAppBillingUrl, generatePixCode, generateBoletoCode, getEffectiveInvoiceStatus } from '../utils/formatters';
-import { X, Copy, Check, MessageSquare, CheckCircle, Smartphone } from 'lucide-react';
+import { X, Copy, Check, MessageSquare, Smartphone } from 'lucide-react';
 
 interface PixBillingModalProps {
   invoice: Invoice;
   settings?: CompanySettings;
   planName?: string;
+  canSettle?: boolean;
   onClose: () => void;
-  onSettleInvoice: (invoiceId: string, method: PaymentMethod) => void;
+  onRequestSettlePayment: (target: PaymentSettleTarget) => void;
 }
 
 export const PixBillingModal: React.FC<PixBillingModalProps> = ({
   invoice,
   settings,
   planName,
+  canSettle = true,
   onClose,
-  onSettleInvoice,
+  onRequestSettlePayment,
 }) => {
   const [copied, setCopied] = useState<boolean>(false);
-  const [selectedMethod, setSelectedMethod] = useState<PaymentMethod>('pix');
-  const [isSettling, setIsSettling] = useState<boolean>(false);
 
   const boletoCode = invoice.boletoCode || generateBoletoCode(invoice.clientId || '1001', invoice.id);
 
@@ -51,12 +52,6 @@ export const PixBillingModal: React.FC<PixBillingModalProps> = ({
     planName,
     boletoCode
   );
-
-  const handleConfirmPayment = () => {
-    onSettleInvoice(invoice.id, selectedMethod);
-    setIsSettling(false);
-    onClose();
-  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
@@ -175,62 +170,18 @@ export const PixBillingModal: React.FC<PixBillingModalProps> = ({
           </a>
         </div>
 
-        {/* Seção de Baixa Manual */}
-        <div className="pt-4 border-t border-slate-100">
-          {!isSettling ? (
+        {/* Ação Unificada de Baixa Manual */}
+        {canSettle && invoice.status !== 'paid' && (
+          <div className="pt-4 border-t border-slate-100">
             <button
-              onClick={() => setIsSettling(true)}
-              className="w-full py-2 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors cursor-pointer"
+              type="button"
+              onClick={() => onRequestSettlePayment({ invoice })}
+              className="w-full py-2.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer"
             >
               Registrar Pagamento / Dar Baixa nesta Fatura
             </button>
-          ) : (
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-              <div className="text-xs font-bold text-slate-800">
-                Confirmar recebimento de {formatCurrency(invoice.totalAmount)}
-              </div>
-              <div className="flex gap-2">
-                {(['pix', 'credit_card', 'boleto', 'cash'] as PaymentMethod[]).map((method) => {
-                  const labels: Record<PaymentMethod, string> = {
-                    pix: 'Pix',
-                    credit_card: 'Cartão',
-                    boleto: 'Boleto',
-                    cash: 'Dinheiro',
-                  };
-                  return (
-                    <button
-                      key={method}
-                      onClick={() => setSelectedMethod(method)}
-                      className={`flex-1 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
-                        selectedMethod === method
-                          ? 'bg-sky-600 text-white border-sky-600'
-                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                      }`}
-                    >
-                      {labels[method]}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setIsSettling(false)}
-                  className="flex-1 py-1.5 text-xs text-slate-600 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  onClick={handleConfirmPayment}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg cursor-pointer"
-                >
-                  <CheckCircle className="w-3.5 h-3.5" />
-                  <span>Confirmar Baixa</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

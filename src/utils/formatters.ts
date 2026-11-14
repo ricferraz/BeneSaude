@@ -1231,6 +1231,49 @@ export const canAccessCashClosing = (
   );
 };
 
+/**
+ * Regra única de delegação de recebimento:
+ * Apenas Administrador ('admin') e Programador/DEV ('developer') podem selecionar
+ * outro funcionário responsável no momento da baixa de pagamentos.
+ */
+export const canDelegatePaymentOperator = (
+  user?: { role?: string | null } | null
+): boolean => {
+  if (!user) return false;
+  return user.role === 'admin' || user.role === 'developer';
+};
+
+/**
+ * Valida se o operador possui permissão para registrar baixas de pagamento.
+ */
+export const canSettlePayments = (
+  user?: { role?: string | null; permissions?: User['permissions'] } | null,
+  options?: { allowGuideFallback?: boolean }
+): boolean => {
+  if (!user) return false;
+  if (user.role === 'developer') return true;
+  if (user.permissions?.billingSettle === true) return true;
+  if (options?.allowGuideFallback && user.permissions?.guidesCreate === true) {
+    return true;
+  }
+  return false;
+};
+
+export const formatUserRoleLabelBR = (role?: string | null): string => {
+  switch (role) {
+    case 'developer':
+      return 'Programador (DEV)';
+    case 'admin':
+      return 'Administrador';
+    case 'supervisor':
+      return 'Supervisor';
+    case 'attendant':
+      return 'Atendente';
+    default:
+      return String(role || 'Operador');
+  }
+};
+
 export const formatPaymentMethodBR = (method?: PaymentMethod | string): string => {
   switch (method) {
     case 'pix':
@@ -1241,6 +1284,21 @@ export const formatPaymentMethodBR = (method?: PaymentMethod | string): string =
       return 'Cartão';
     case 'boleto':
       return 'Boleto';
+    default:
+      return String(method || 'Pix');
+  }
+};
+
+export const formatPaymentMethodLabel = (method?: PaymentMethod | string): string => {
+  switch (method) {
+    case 'pix':
+      return 'Pix';
+    case 'cash':
+      return 'Dinheiro';
+    case 'credit_card':
+      return 'Cartão de Débito / Crédito';
+    case 'boleto':
+      return 'Boleto Bancário';
     default:
       return String(method || 'Pix');
   }

@@ -9,7 +9,6 @@ import {
   MedicalGuideItem,
   User,
   CompanySettings,
-  PaymentMethod,
 } from '../types';
 import {
   Search,
@@ -18,22 +17,17 @@ import {
   AlertTriangle,
   CheckCircle2,
   Printer,
-  FileText,
-  UserCheck,
-  Calendar,
-  Sparkles,
-  ShieldAlert,
-  ArrowRight,
   Info,
   Clock,
   KeyRound,
   Filter,
-  Plus,
   Check,
   X,
   Layers,
   QrCode,
   Copy,
+  Receipt,
+  ArrowRight,
 } from 'lucide-react';
 import {
   formatCurrency,
@@ -42,8 +36,6 @@ import {
   formatDateTimeBR,
   generateGuideNumber,
   getCurrentDateTimeBR,
-  getLocalDateTimeInputValue,
-  formatInputDateTimeToBR,
   generatePixCode,
   generateBoletoCode,
   getClientCode,
@@ -51,12 +43,15 @@ import {
   formatCategoryBR,
   getCurrentDateIsoBR,
   isInvoiceOverdue,
+  canSettlePayments,
+  formatPaymentMethodLabel,
 } from '../utils/formatters';
 import { SupervisorApprovalModal } from './SupervisorApprovalModal';
 import { MedicalGuidePrintModal } from './MedicalGuidePrintModal';
 import { PaymentReceiptModal, PaymentReceiptData } from './PaymentReceiptModal';
+import { PaymentSettleTarget } from './PaymentSettleModal';
 import { QRCodeDisplay } from './QRCodeDisplay';
-import { saveMedicalGuideApi, updateMedicalGuideApi, settleInvoiceApi } from '../services/api';
+import { saveMedicalGuideApi } from '../services/api';
 
 interface MedicalGuideViewProps {
   clients: Client[];
@@ -68,6 +63,8 @@ interface MedicalGuideViewProps {
   settings?: CompanySettings;
   onUpdateGuides: (updatedGuides: MedicalGuide[]) => void;
   onUpdateInvoices: (updatedInvoices: Invoice[]) => void;
+  onRequestSettlePayment: (target: PaymentSettleTarget) => void;
+  onOpenReceipt?: (receipt: PaymentReceiptData) => void;
   showToast: (msg: string) => void;
 }
 
@@ -81,8 +78,11 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
   settings,
   onUpdateGuides,
   onUpdateInvoices,
+  onRequestSettlePayment,
+  onOpenReceipt,
   showToast,
 }) => {
+  const canSettle = canSettlePayments(currentUser, { allowGuideFallback: true });
   const [activeTab, setActiveTab] = useState<'emitir' | 'historico'>('emitir');
 
   // --- Estados da Emissão ---
@@ -128,15 +128,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
 
   // Modal de Auditoria Gerencial
   const [selectedGuideForAudit, setSelectedGuideForAudit] = useState<MedicalGuide | null>(null);
-
-  // Modal de Confirmação de baixa / pagamento manual
-  const [guideToSettle, setGuideToSettle] = useState<MedicalGuide | null>(null);
-  const [settleMethod, setSettleMethod] = useState<PaymentMethod>('pix');
-  const [settleDateTime, setSettleDateTime] = useState<string>('');
-  const [settleOperatorId, setSettleOperatorId] = useState<string>('');
-  const [isSettling, setIsSettling] = useState(false);
-
-  const isAdmin = currentUser?.role === 'admin';
+  const [isIssuing, setIsIssuing] = useState(false);
 
   // Filtros do Histórico
   const [historySearch, setHistorySearch] = useState('');
@@ -318,7 +310,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
   // Clique no botão "Emitir e Imprimir Guia A4": Valida e abre a confirmação
   const handlePreIssueClick = () => {
     if (!selectedClient || !patientData || !selectedPartner || selectedSpecialties.length === 0) {
-      alert('Por favor, selecione o paciente, o prestador credenciado e ao menos um procedimento ou exame.');
+      showToast('Por favor, selecione o paciente, o prestador credenciado e ao menos um procedimento ou exame.');
       return;
     }
 
@@ -333,9 +325,10 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
 
   // Executa a Emissão da Guia após a confirmação do operador
   const handleExecuteIssueGuide = async () => {
-    if (!selectedClient || !patientData || !selectedPartner || selectedSpecialties.length === 0) {
+    if (isIssuing || !selectedClient || !patientData || !selectedPartner || selectedSpecialties.length === 0) {
       return;
     }
+    setIsIssuing(true);
 
     const guideId = `gui_${Date.now()}`;
     const guideNumber = generateGuideNumber();
@@ -430,106 +423,29 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
       notes: notes.trim() || undefined,
     };
 
-    const updatedGuides = [newGuide, ...guides];
-    const updatedInvoices = [linkedInvoice, ...invoices];
+    try {
+      const updatedGuides = [newGuide, ...guides];
+      const updatedInvoices = [linkedInvoice, ...invoices];
 
-    onUpdateGuides(updatedGuides);
-    onUpdateInvoices(updatedInvoices);
-
-    saveMedicalGuideApi(newGuide, linkedInvoice);
-
-    showToast(`Guia ${guideNumber} emitida com sucesso! Status: A pagar.`);
-
-    // Fecha modal de confirmação
-    setIsConfirmEmitModalOpen(false);
-
-    // Reseta formulário de emissão
-    setSelectedSpecialties([]);
-    setNotes('');
-
-    // Abre o modal de QR Code Pix para pagamento imediato
-    setPixModalGuide(newGuide);
-  };
-
-  // Abre modal de confirmação de baixa manual
-  const handleOpenSettleConfirmation = (guide: MedicalGuide) => {
-    setGuideToSettle(guide);
-    setSettleMethod(guide.paymentMethod || 'pix');
-    setSettleDateTime(getLocalDateTimeInputValue());
-    setSettleOperatorId(currentUser?.id || '');
-  };
-
-  // Executa a baixa com confirmação e registro do operador
-  const handleConfirmSettle = async () => {
-    if (!guideToSettle) return;
-    setIsSettling(true);
-
-    const paidAt = formatInputDateTimeToBR(settleDateTime);
-    const selectedUser = users?.find((u) => u.id === settleOperatorId);
-    const finalOperatorId = isAdmin && selectedUser ? selectedUser.id : (currentUser?.id || 'usr_operador');
-    const finalOperatorName = isAdmin && selectedUser ? selectedUser.name : (currentUser?.name || 'Operador BeneSaúde');
-
-    const updatedGuide: MedicalGuide = {
-      ...guideToSettle,
-      paymentStatus: 'paid',
-      paymentMethod: settleMethod,
-      paidAt,
-      receivedByUserId: finalOperatorId,
-      receivedByUserName: finalOperatorName,
-    };
-
-    const updatedGuides = guides.map((g) => (g.id === guideToSettle.id ? updatedGuide : g));
-    onUpdateGuides(updatedGuides);
-    updateMedicalGuideApi(updatedGuide);
-
-    // Atualiza fatura vinculada se houver
-    if (guideToSettle.invoiceId) {
-      const updatedInvoices = invoices.map((inv) =>
-        inv.id === guideToSettle.invoiceId
-          ? {
-              ...inv,
-              status: 'paid' as const,
-              paymentMethod: settleMethod,
-              paidAt,
-              receivedByUserId: finalOperatorId,
-              receivedByUserName: finalOperatorName,
-            }
-          : inv
-      );
+      onUpdateGuides(updatedGuides);
       onUpdateInvoices(updatedInvoices);
-      settleInvoiceApi(guideToSettle.invoiceId, {
-        paidAt,
-        paymentMethod: settleMethod,
-        receivedByUserId: finalOperatorId,
-        receivedByUserName: finalOperatorName,
-      });
+
+      await saveMedicalGuideApi(newGuide, linkedInvoice);
+
+      showToast(`Guia ${guideNumber} emitida com sucesso! Status: A pagar.`);
+
+      // Fecha modal de confirmação
+      setIsConfirmEmitModalOpen(false);
+
+      // Reseta formulário de emissão
+      setSelectedSpecialties([]);
+      setNotes('');
+
+      // Abre o modal de QR Code Pix para pagamento imediato
+      setPixModalGuide(newGuide);
+    } finally {
+      setIsIssuing(false);
     }
-
-    showToast(`Baixa da Guia ${guideToSettle.guideNumber} confirmada com sucesso!`);
-
-    // Abre recibo com opção de térmica ou A4
-    setReceiptData({
-      receiptNumber: `REC-${guideToSettle.guideNumber.replace('GUA-', '')}`,
-      clientName: guideToSettle.clientName,
-      clientCpf: guideToSettle.patientCpf,
-      description: `Guia de Atendimento Médico Nº ${guideToSettle.guideNumber}`,
-      partnerName: guideToSettle.partnerName,
-      specialtyName: guideToSettle.specialtyName,
-      amount: guideToSettle.chargedAmount,
-      paymentMethod:
-        settleMethod === 'pix'
-          ? 'Pix'
-          : settleMethod === 'cash'
-          ? 'Dinheiro'
-          : settleMethod === 'credit_card'
-          ? 'Cartão de Crédito'
-          : 'Boleto Bancário',
-      paidAt,
-      receivedByUserName: finalOperatorName,
-    });
-
-    setIsSettling(false);
-    setGuideToSettle(null);
   };
 
   // Copia código Pix para a área de transferência
@@ -1375,15 +1291,45 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                               <Info className="w-4 h-4" />
                             </button>
 
-                            {/* Dar Baixa se Pendente (com confirmação prévia) */}
-                            {g.paymentStatus === 'pending' && (
+                            {/* Dar Baixa se Pendente (via modal unificado) */}
+                            {g.paymentStatus === 'pending' && canSettle && (
                               <button
                                 type="button"
-                                onClick={() => handleOpenSettleConfirmation(g)}
+                                onClick={() => onRequestSettlePayment({ guide: g })}
                                 className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition-colors cursor-pointer shadow-2xs"
                                 title="Confirmar pagamento recebido e emitir recibo"
                               >
                                 Dar Baixa
+                              </button>
+                            )}
+
+                            {/* Ver/Imprimir Recibo se Pago */}
+                            {g.paymentStatus === 'paid' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const payload: PaymentReceiptData = {
+                                    receiptNumber: `REC-${g.guideNumber.replace('GUA-', '')}`,
+                                    clientName: g.clientName,
+                                    clientCpf: g.patientCpf,
+                                    description: `Guia de Atendimento Médico Nº ${g.guideNumber}`,
+                                    partnerName: g.partnerName,
+                                    specialtyName: g.specialtyName,
+                                    amount: g.chargedAmount,
+                                    paymentMethod: formatPaymentMethodLabel(g.paymentMethod),
+                                    paidAt: formatDateTimeBR(g.paidAt || g.issuedAt) || '-',
+                                    receivedByUserName: g.receivedByUserName || currentUser?.name || 'Operador BeneSaúde',
+                                  };
+                                  if (onOpenReceipt) {
+                                    onOpenReceipt(payload);
+                                  } else {
+                                    setReceiptData(payload);
+                                  }
+                                }}
+                                className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded-lg border border-emerald-200 transition-colors cursor-pointer"
+                                title="Ver/Imprimir Recibo (Térmica ou A4)"
+                              >
+                                <Receipt className="w-4 h-4" />
                               </button>
                             )}
                           </div>
@@ -1490,18 +1436,20 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
             <div className="pt-4 mt-3 border-t border-slate-100 flex items-center justify-end gap-2.5">
               <button
                 type="button"
+                disabled={isIssuing}
                 onClick={() => setIsConfirmEmitModalOpen(false)}
-                className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
               >
                 Voltar / Ajustar
               </button>
               <button
                 type="button"
+                disabled={isIssuing}
                 onClick={handleExecuteIssueGuide}
-                className="px-5 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                className="px-5 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
               >
                 <Check className="w-4 h-4" />
-                <span>Confirmar e Gerar Guia Pix</span>
+                <span>{isIssuing ? 'Gerando Guia...' : 'Confirmar e Gerar Guia Pix'}</span>
               </button>
             </div>
           </div>
@@ -1564,15 +1512,20 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
               {/* QR Code Pix */}
               <div className="flex flex-col items-center justify-center p-3 bg-white border border-slate-200 rounded-xl shadow-2xs">
                 {(() => {
-                  const clientCode = pixModalGuide.clientId.replace(/\D/g, '') || '1001';
-                  const boletoCode = generateBoletoCode(clientCode, pixModalGuide.id);
-                  const pixPayload = generatePixCode(
-                    pixModalGuide.invoiceId || `inv_gui_${pixModalGuide.id}`,
-                    pixModalGuide.chargedAmount,
-                    clientCode,
-                    settings,
-                    boletoCode
+                  const linkedInv = invoices.find(
+                    (inv) => inv.id === pixModalGuide.invoiceId || inv.guideId === pixModalGuide.id
                   );
+                  const clientCode = pixModalGuide.clientId.replace(/\D/g, '') || '1001';
+                  const boletoCode = linkedInv?.boletoCode || generateBoletoCode(clientCode, pixModalGuide.id);
+                  const pixPayload =
+                    linkedInv?.pixCode ||
+                    generatePixCode(
+                      pixModalGuide.invoiceId || `inv_gui_${pixModalGuide.id}`,
+                      pixModalGuide.chargedAmount,
+                      clientCode,
+                      settings,
+                      boletoCode
+                    );
 
                   return (
                     <>
@@ -1636,18 +1589,20 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
               </button>
 
               <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const guideToPay = pixModalGuide;
-                    setPixModalGuide(null);
-                    handleOpenSettleConfirmation(guideToPay);
-                  }}
-                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>Dar Baixa Agora</span>
-                </button>
+                {canSettle && pixModalGuide.paymentStatus !== 'paid' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const guideToPay = pixModalGuide;
+                      setPixModalGuide(null);
+                      onRequestSettlePayment({ guide: guideToPay });
+                    }}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Dar Baixa Agora</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPixModalGuide(null)}
@@ -1694,158 +1649,6 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
           settings={settings}
           onClose={() => setReceiptData(null)}
         />
-      )}
-
-      {/* MODAL 6: Confirmação Antes de Efetuar a Baixa / Pagamento */}
-      {guideToSettle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                  <CheckCircle2 className="w-5 h-5" />
-                </div>
-                <h3 className="font-bold text-slate-900 text-sm">
-                  Confirmar Baixa de Pagamento
-                </h3>
-              </div>
-              <button
-                onClick={() => setGuideToSettle(null)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer p-1"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Guia:</span>
-                  <span className="font-mono font-bold text-slate-900">{guideToSettle.guideNumber}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Paciente:</span>
-                  <span className="font-bold text-slate-900">{guideToSettle.patientName}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Prestador:</span>
-                  <span className="font-semibold text-slate-800">{guideToSettle.partnerName}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Procedimento(s):</span>
-                  <span className="font-semibold text-slate-800 truncate max-w-[200px]" title={guideToSettle.specialtyName}>
-                    {guideToSettle.specialtyName}
-                  </span>
-                </div>
-                <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline">
-                  <span className="font-bold text-slate-700">Valor a Receber:</span>
-                  <span className="text-lg font-black font-mono text-emerald-700">
-                    {formatCurrency(guideToSettle.chargedAmount)}
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Forma de Pagamento Recebida *
-                </label>
-                <select
-                  value={settleMethod}
-                  onChange={(e) => setSettleMethod(e.target.value as PaymentMethod)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium cursor-pointer"
-                >
-                  <option value="pix">Pix (Transferência / QR Code)</option>
-                  <option value="cash">Dinheiro em Espécie</option>
-                  <option value="credit_card">Cartão de Débito / Crédito</option>
-                  <option value="boleto">Boleto Bancário</option>
-                </select>
-              </div>
-
-              {/* Data e Hora da Baixa com ajuste manual */}
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Data e Hora da Baixa *</span>
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-normal">Ajuste manual permitido</span>
-                </label>
-                <input
-                  type="datetime-local"
-                  value={settleDateTime}
-                  onChange={(e) => setSettleDateTime(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono text-xs text-slate-800 cursor-pointer"
-                  required
-                />
-              </div>
-
-              {/* Funcionário Responsável pelo Recebimento */}
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Funcionário Responsável *</span>
-                  </span>
-                  {isAdmin ? (
-                    <span className="text-[10px] text-amber-700 font-semibold bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                      Administrador (Pode lançar por outros)
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-slate-500 font-normal">
-                      Exclusivo no próprio nome
-                    </span>
-                  )}
-                </label>
-
-                {isAdmin && users && users.length > 0 ? (
-                  <select
-                    value={settleOperatorId || currentUser?.id}
-                    onChange={(e) => setSettleOperatorId(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs font-medium text-slate-800 cursor-pointer"
-                  >
-                    {users
-                      .filter((u) => u.active !== false)
-                      .map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name} ({u.role === 'admin' ? 'Administrador' : u.role === 'supervisor' ? 'Supervisor' : 'Atendente'})
-                        </option>
-                      ))}
-                  </select>
-                ) : (
-                  <div className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 flex items-center justify-between">
-                    <span>{currentUser?.name || 'Operador BeneSaúde'}</span>
-                    <span className="text-[10px] uppercase font-bold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
-                      {currentUser?.role === 'supervisor' ? 'Supervisor' : 'Atendente'}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-emerald-900">
-                A baixa registrará a data/hora exata e o operador para fins de conferência, caixa e emissão de relatórios gerenciais.
-              </div>
-            </div>
-
-            <div className="pt-4 mt-2 border-t border-slate-100 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setGuideToSettle(null)}
-                className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={isSettling}
-                onClick={handleConfirmSettle}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
-              >
-                <Check className="w-4 h-4" />
-                <span>{isSettling ? 'Registrando...' : 'Confirmar Baixa e Recibo'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* MODAL 7: Histórico Gerencial Sigiloso da Guia */}
@@ -1923,7 +1726,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                   </div>
                   <div className="text-[11px] text-emerald-800">
                     Forma de Pagamento:{' '}
-                    {selectedGuideForAudit.paymentMethod?.toUpperCase() || 'PIX'}
+                    {formatPaymentMethodLabel(selectedGuideForAudit.paymentMethod)}
                   </div>
                 </div>
               )}

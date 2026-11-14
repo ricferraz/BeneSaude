@@ -28,13 +28,15 @@ import {
   calculateDependentsBilling,
   generateBoletoCode,
   getClientCode,
-  getCurrentDateTimeBR,
   getCurrentDateIsoBR,
+  formatDateTimeBR,
   isInvoiceOverdue,
   getEffectiveClientStatus,
   syncClientsAndInvoicesStatus,
   calculateOverdueSummary,
   canViewAuditLogs,
+  canSettlePayments,
+  formatPaymentMethodLabel,
 } from "./utils/formatters";
 
 import { TopBar } from "./components/TopBar";
@@ -52,6 +54,15 @@ import { PixBillingModal } from "./components/PixBillingModal";
 import { BoletoPrintModal } from "./components/BoletoPrintModal";
 import { PartnerModal } from "./components/PartnerModal";
 import { PlanModal } from "./components/PlanModal";
+import {
+  PaymentSettleModal,
+  PaymentSettleTarget,
+  PaymentSettleConfirmPayload,
+} from "./components/PaymentSettleModal";
+import {
+  PaymentReceiptModal,
+  PaymentReceiptData,
+} from "./components/PaymentReceiptModal";
 import { LoginView } from "./components/LoginView";
 import { ReportsView, ReportModelType } from "./components/ReportsView";
 import { OfflineIndicator } from "./components/OfflineIndicator";
@@ -79,7 +90,7 @@ import {
   deleteClientApi,
   saveInvoiceApi,
   saveInvoicesBatchApi,
-  settleInvoiceApi,
+  settlePaymentApi,
   saveSettingsApi,
   savePartnerApi,
   deletePartnerApi,
@@ -144,6 +155,12 @@ export default function App() {
     useState<Invoice | null>(null);
   const [selectedInvoicesForBoletoPrint, setSelectedInvoicesForBoletoPrint] =
     useState<Invoice[] | null>(null);
+  const [paymentTargetToSettle, setPaymentTargetToSettle] =
+    useState<PaymentSettleTarget | null>(null);
+  const [isSettlingPayment, setIsSettlingPayment] = useState(false);
+  const [settleErrorMessage, setSettleErrorMessage] = useState<string | null>(null);
+  const [selectedPaymentReceipt, setSelectedPaymentReceipt] =
+    useState<PaymentReceiptData | null>(null);
 
   // Atalho do operador: mover dependente com limite/expirado para plano individual
   const handlePromoteDependent = (dependent: Dependent, titularClient: Client) => {
@@ -459,58 +476,205 @@ export default function App() {
     setSelectedClientForDetail(null);
   };
 
-  // Liquidação de fatura com registro auditado de data/hora e operador
-  const handleSettleInvoice = (
-    invoiceId: string,
-    method: PaymentMethod,
-    customPaidAt?: string,
-    customOperatorId?: string,
-    customOperatorName?: string,
+  // Abertura centralizada do modal único de baixa (resolve Guia + Fatura vinculada)
+  const handleRequestSettlePayment = (target: PaymentSettleTarget) => {
+    const resolvedInvoice =
+      target.invoice ||
+      (target.guide
+        ? invoices.find(
+            (i: Invoice) =>
+              i.id === target.guide!.invoiceId || i.guideId === target.guide!.id
+          ) || null
+        : null);
+    const resolvedGuide =
+      target.guide ||
+      (target.invoice
+        ? guides.find(
+            (g: MedicalGuide) =>
+              g.id === target.invoice!.guideId || g.invoiceId === target.invoice!.id
+          ) || null
+        : null);
+
+    const effectiveUser = liveCurrentUser || currentUser;
+    if (
+      !canSettlePayments(effectiveUser, {
+        allowGuideFallback: Boolean(resolvedGuide),
+      })
+    ) {
+      showToast("Seu perfil não possui permissão para registrar baixas de pagamento.");
+      return;
+    }
+
+    const invoicePaid = resolvedInvoice ? resolvedInvoice.status === "paid" : true;
+    const guidePaid = resolvedGuide ? resolvedGuide.paymentStatus === "paid" : true;
+    if ((resolvedInvoice || resolvedGuide) && invoicePaid && guidePaid) {
+      showToast("Este documento já se encontra quitado no sistema.");
+      return;
+    }
+
+    setSelectedInvoiceForPix(null);
+    setSettleErrorMessage(null);
+    setPaymentTargetToSettle({
+      invoice: resolvedInvoice,
+      guide: resolvedGuide,
+    });
+  };
+
+  // Execução atômica da baixa unificada (backend transacional + atualização simultânea de Guia e Fatura)
+  const handleConfirmUnifiedSettlement = async (
+    payload: PaymentSettleConfirmPayload
   ) => {
-    const paidAt = customPaidAt || getCurrentDateTimeBR();
-    const operatorId = customOperatorId || currentUser?.id || "usr_operador";
-    const operatorName = customOperatorName || currentUser?.name || "Operador BeneSaúde";
+    if (!paymentTargetToSettle || isSettlingPayment) return;
+    setIsSettlingPayment(true);
+    setSettleErrorMessage(null);
 
-    const targetInvoice = invoices.find((i: Invoice) => i.id === invoiceId);
-    const updatedInvoices = invoices.map((inv: Invoice) => {
-      if (inv.id === invoiceId) {
-        return {
-          ...inv,
-          status: "paid" as const,
-          paymentMethod: method,
-          paidAt,
-          receivedByUserId: operatorId,
-          receivedByUserName: operatorName,
-        };
+    const targetInvoice = paymentTargetToSettle.invoice || null;
+    const targetGuide = paymentTargetToSettle.guide || null;
+
+    try {
+      const result = await settlePaymentApi({
+        invoiceId: targetInvoice?.id,
+        guideId: targetGuide?.id,
+        paidAt: payload.paidAt,
+        paymentMethod: payload.paymentMethod,
+        receivedByUserId: payload.receivedByUserId,
+        receivedByUserName: payload.receivedByUserName,
+        invoiceSnapshot: targetInvoice || undefined,
+        guideSnapshot: targetGuide || undefined,
+      });
+
+      if (!result.success && !result.isNetworkError) {
+        setSettleErrorMessage(
+          result.error || "Não foi possível registrar a baixa. Tente novamente."
+        );
+        return;
       }
-      return inv;
-    });
 
-    const clientStillHasOverdue = updatedInvoices.some(
-      (inv: Invoice) =>
-        inv.clientId === targetInvoice?.clientId && isInvoiceOverdue(inv),
-    );
+      const finalPaidAt = result.paidAt || payload.paidAt;
+      const finalMethod = (result.paymentMethod ||
+        payload.paymentMethod) as PaymentMethod;
+      const finalOperatorId =
+        result.receivedByUserId || payload.receivedByUserId;
+      const finalOperatorName =
+        result.receivedByUserName || payload.receivedByUserName;
 
-    const synced = syncClientsAndInvoicesStatus(clients, updatedInvoices);
+      const resolvedInvoiceId = result.invoice?.id || targetInvoice?.id;
+      const resolvedGuideId = result.guide?.id || targetGuide?.id;
+      const resolvedClientId =
+        result.invoice?.clientId ||
+        targetInvoice?.clientId ||
+        result.guide?.clientId ||
+        targetGuide?.clientId;
 
-    setData((prev) => ({
-      ...prev,
-      invoices: synced.invoices,
-      clients: synced.clients,
-    }));
+      let updatedInvoicesSnapshot: Invoice[] = [];
 
-    settleInvoiceApi(invoiceId, {
-      paidAt,
-      paymentMethod: method,
-      receivedByUserId: operatorId,
-      receivedByUserName: operatorName,
-    });
+      setData((prev) => {
+        const currentGuides = prev.guides || [];
+        let foundInvoice = false;
+        let nextInvoices = prev.invoices.map((inv: Invoice) => {
+          const isMatch =
+            (resolvedInvoiceId && inv.id === resolvedInvoiceId) ||
+            (resolvedGuideId && inv.guideId === resolvedGuideId);
+          if (isMatch) {
+            foundInvoice = true;
+            return {
+              ...inv,
+              ...(result.invoice || {}),
+              status: "paid" as const,
+              paymentMethod: finalMethod,
+              paidAt: finalPaidAt,
+              receivedByUserId: finalOperatorId,
+              receivedByUserName: finalOperatorName,
+            };
+          }
+          return inv;
+        });
 
-    showToast(
-      !clientStillHasOverdue
-        ? `Pagamento confirmado por ${operatorName}! Cartão desbloqueado.`
-        : `Pagamento registrado por ${operatorName}.`,
-    );
+        if (!foundInvoice && result.invoice) {
+          nextInvoices = [result.invoice, ...nextInvoices];
+        }
+
+        let foundGuide = false;
+        let nextGuides = currentGuides.map((g: MedicalGuide) => {
+          const isMatch =
+            (resolvedGuideId && g.id === resolvedGuideId) ||
+            (resolvedInvoiceId && g.invoiceId === resolvedInvoiceId);
+          if (isMatch) {
+            foundGuide = true;
+            return {
+              ...g,
+              ...(result.guide || {}),
+              paymentStatus: "paid" as const,
+              paymentMethod: finalMethod,
+              paidAt: finalPaidAt,
+              receivedByUserId: finalOperatorId,
+              receivedByUserName: finalOperatorName,
+            };
+          }
+          return g;
+        });
+
+        if (!foundGuide && result.guide) {
+          nextGuides = [result.guide, ...nextGuides];
+        }
+
+        const synced = syncClientsAndInvoicesStatus(prev.clients, nextInvoices);
+        updatedInvoicesSnapshot = synced.invoices;
+
+        return {
+          ...prev,
+          clients: synced.clients,
+          invoices: synced.invoices,
+          guides: nextGuides,
+        };
+      });
+
+      const finalInvoice = result.invoice || targetInvoice;
+      const finalGuide = result.guide || targetGuide;
+
+      setPaymentTargetToSettle(null);
+      setSelectedPaymentReceipt({
+        receiptNumber: finalGuide
+          ? `REC-${finalGuide.guideNumber.replace("GUA-", "")}`
+          : `REC-${finalInvoice?.boletoCode || finalInvoice?.id || Date.now()}`,
+        clientName:
+          finalGuide?.clientName || finalInvoice?.clientName || "Cliente",
+        clientCpf:
+          finalGuide?.patientCpf || finalInvoice?.clientCpf || "",
+        description: finalGuide
+          ? `Guia de Atendimento Médico Nº ${finalGuide.guideNumber}`
+          : `Mensalidade Ref. ${finalInvoice?.referenceMonth || "-"}`,
+        partnerName: finalGuide?.partnerName,
+        specialtyName: finalGuide?.specialtyName,
+        amount: finalGuide
+          ? Number(finalGuide.chargedAmount || 0)
+          : Number(finalInvoice?.totalAmount || 0),
+        paymentMethod: formatPaymentMethodLabel(finalMethod),
+        paidAt: formatDateTimeBR(finalPaidAt) || finalPaidAt,
+        receivedByUserName: finalOperatorName,
+      });
+
+      const clientStillHasOverdue = resolvedClientId
+        ? updatedInvoicesSnapshot.some(
+            (inv: Invoice) =>
+              inv.clientId === resolvedClientId && isInvoiceOverdue(inv)
+          )
+        : false;
+
+      if (result.isNetworkError) {
+        showToast(
+          `Baixa salva offline por ${finalOperatorName}. Será sincronizada ao restabelecer conexão.`
+        );
+      } else {
+        showToast(
+          resolvedClientId && !clientStillHasOverdue && !finalGuide
+            ? `Pagamento confirmado por ${finalOperatorName}! Cartão desbloqueado.`
+            : `Baixa registrada por ${finalOperatorName} com sucesso!`
+        );
+      }
+    } finally {
+      setIsSettlingPayment(false);
+    }
   };
 
   const handleBatchGenerateInvoices = (
@@ -881,11 +1045,13 @@ export default function App() {
             invoices={invoices}
             partners={partners}
             guides={guides}
-            currentUser={currentUser}
+            currentUser={liveCurrentUser || currentUser}
             users={users}
             settings={settings}
             onUpdateGuides={handleUpdateGuides}
             onUpdateInvoices={handleUpdateInvoices}
+            onRequestSettlePayment={handleRequestSettlePayment}
+            onOpenReceipt={setSelectedPaymentReceipt}
             showToast={showToast}
           />
         )}
@@ -900,7 +1066,8 @@ export default function App() {
             currentUser={liveCurrentUser || currentUser}
             users={users}
             onOpenPixModal={(inv) => setSelectedInvoiceForPix(inv)}
-            onSettleInvoice={handleSettleInvoice}
+            onRequestSettlePayment={handleRequestSettlePayment}
+            onOpenReceipt={setSelectedPaymentReceipt}
             onOpenBoletoPrint={(invs) =>
               setSelectedInvoicesForBoletoPrint(invs)
             }
@@ -1148,8 +1315,9 @@ export default function App() {
                 )?.planId,
             )?.name
           }
+          canSettle={canSettlePayments(liveCurrentUser || currentUser)}
           onClose={() => setSelectedInvoiceForPix(null)}
-          onSettleInvoice={handleSettleInvoice}
+          onRequestSettlePayment={handleRequestSettlePayment}
         />
       )}
 
@@ -1185,6 +1353,33 @@ export default function App() {
             setEditingPlan(null);
           }}
           onSave={handleSavePlan}
+        />
+      )}
+
+      {/* Modal Unificado de Confirmação de Baixa / Recebimento */}
+      {paymentTargetToSettle && (
+        <PaymentSettleModal
+          target={paymentTargetToSettle}
+          currentUser={liveCurrentUser || currentUser}
+          users={users}
+          isSubmitting={isSettlingPayment}
+          errorMessage={settleErrorMessage}
+          onClose={() => {
+            if (!isSettlingPayment) {
+              setPaymentTargetToSettle(null);
+              setSettleErrorMessage(null);
+            }
+          }}
+          onConfirm={handleConfirmUnifiedSettlement}
+        />
+      )}
+
+      {/* Modal Global de Comprovante / Recibo */}
+      {selectedPaymentReceipt && (
+        <PaymentReceiptModal
+          receipt={selectedPaymentReceipt}
+          settings={settings}
+          onClose={() => setSelectedPaymentReceipt(null)}
         />
       )}
     </div>

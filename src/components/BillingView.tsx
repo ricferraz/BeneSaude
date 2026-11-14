@@ -1,25 +1,23 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Invoice, Client, Plan, PaymentMethod, CompanySettings, User, MedicalGuide } from '../types';
+import { Invoice, Client, Plan, CompanySettings, User, MedicalGuide } from '../types';
 import {
   formatCurrency,
   formatDateBR,
   formatDateTimeBR,
-  createWhatsAppBillingUrl,
-  getLocalDateTimeInputValue,
-  formatInputDateTimeToBR,
-  getCurrentDateTimeBR,
   calculateOverdueSummary,
-  isInvoiceOverdue,
   isInvoicePendingOnTime,
   getEffectiveInvoiceStatus,
   canAccessCashClosing,
+  canSettlePayments,
+  formatPaymentMethodLabel,
 } from '../utils/formatters';
 import { BoletoGeneratorView } from './BoletoGeneratorView';
 import { CashClosingView } from './CashClosingView';
 import { PaymentReceiptModal, PaymentReceiptData } from './PaymentReceiptModal';
+import { PaymentSettleTarget } from './PaymentSettleModal';
 import {
-  Search, Filter, Smartphone, CheckCircle, AlertCircle,
-  Clock, Check, Printer, FileText, Receipt, ArrowRight, UserCheck, Calendar, Wallet
+  Search, Smartphone, CheckCircle, AlertCircle,
+  Clock, Check, Printer, Receipt, Wallet
 } from 'lucide-react';
 
 interface BillingViewProps {
@@ -31,13 +29,8 @@ interface BillingViewProps {
   currentUser?: User;
   users?: User[];
   onOpenPixModal: (invoice: Invoice) => void;
-  onSettleInvoice: (
-    invoiceId: string,
-    method: PaymentMethod,
-    customPaidAt?: string,
-    customOperatorId?: string,
-    customOperatorName?: string
-  ) => void;
+  onRequestSettlePayment: (target: PaymentSettleTarget) => void;
+  onOpenReceipt?: (receipt: PaymentReceiptData) => void;
   onOpenBoletoPrint: (invoices: Invoice[]) => void;
   onBatchGenerateInvoices?: (invoices: Invoice[], andPrint?: boolean) => void;
   showToast?: (msg: string) => void;
@@ -52,7 +45,8 @@ export const BillingView: React.FC<BillingViewProps> = ({
   currentUser,
   users,
   onOpenPixModal,
-  onSettleInvoice,
+  onRequestSettlePayment,
+  onOpenReceipt,
   onOpenBoletoPrint,
   onBatchGenerateInvoices,
   showToast,
@@ -61,18 +55,13 @@ export const BillingView: React.FC<BillingViewProps> = ({
   const hasBillingViewAccess = Boolean(
     currentUser?.role === 'developer' || currentUser?.permissions?.billingView !== false
   );
+  const canSettle = canSettlePayments(currentUser);
   const [activeSubTab, setActiveSubTab] = useState<'invoices' | 'boletos' | 'cash_closing'>(
     hasBillingViewAccess ? 'invoices' : hasCashClosingAccess ? 'cash_closing' : 'invoices'
   );
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'overdue' | 'pending' | 'paid'>('all');
   const [selectedReceipt, setSelectedReceipt] = useState<PaymentReceiptData | null>(null);
-  const [invoiceToSettle, setInvoiceToSettle] = useState<Invoice | null>(null);
-  const [settleMethod, setSettleMethod] = useState<PaymentMethod>('pix');
-  const [settleDateTime, setSettleDateTime] = useState<string>('');
-  const [settleOperatorId, setSettleOperatorId] = useState<string>('');
-
-  const isAdmin = currentUser?.role === 'admin';
 
   useEffect(() => {
     if (activeSubTab === 'cash_closing' && !hasCashClosingAccess) {
@@ -417,37 +406,48 @@ export const BillingView: React.FC<BillingViewProps> = ({
                                     <Smartphone className="w-3.5 h-3.5" />
                                     <span>Pix / Zap</span>
                                   </button>
-                                  <button
-                                    onClick={() => {
-                                      setInvoiceToSettle(inv);
-                                      setSettleMethod('pix');
-                                      setSettleDateTime(getLocalDateTimeInputValue());
-                                      setSettleOperatorId(currentUser?.id || '');
-                                    }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 p-1 text-emerald-700 hover:bg-emerald-50 rounded-md border border-emerald-200 transition-colors cursor-pointer"
-                                    title="Dar Baixa e Emitir Recibo"
-                                  >
-                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                    <span>Baixa</span>
-                                  </button>
+                                  {canSettle && (
+                                    <button
+                                      onClick={() => onRequestSettlePayment({ invoice: inv })}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-emerald-700 hover:bg-emerald-50 rounded-md border border-emerald-200 transition-colors cursor-pointer font-semibold"
+                                      title="Dar Baixa e Emitir Recibo"
+                                    >
+                                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                      <span>Baixa</span>
+                                    </button>
+                                  )}
                                 </>
                               ) : (
                                 <div className="flex items-center gap-1.5">
                                   <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 text-[10px] font-semibold px-2 py-0.5 rounded-md" title={inv.receivedByUserName ? `Recebido por: ${inv.receivedByUserName} em ${formatDateTimeBR(inv.paidAt)}` : undefined}>
-                                    Liquidado ({inv.paymentMethod?.toUpperCase() || 'PIX'})
+                                    Liquidado ({formatPaymentMethodLabel(inv.paymentMethod)})
                                   </span>
                                   <button
                                     onClick={() => {
-                                      setSelectedReceipt({
-                                        receiptNumber: `REC-${inv.boletoCode || inv.id}`,
+                                      const linkedGuide = guides.find(
+                                        (g) => g.id === inv.guideId || g.invoiceId === inv.id
+                                      );
+                                      const receiptPayload: PaymentReceiptData = {
+                                        receiptNumber: linkedGuide
+                                          ? `REC-${linkedGuide.guideNumber.replace('GUA-', '')}`
+                                          : `REC-${inv.boletoCode || inv.id}`,
                                         clientName: inv.clientName,
-                                        clientCpf: inv.clientCpf,
-                                        description: `Mensalidade Ref. ${inv.referenceMonth}`,
+                                        clientCpf: linkedGuide?.patientCpf || inv.clientCpf,
+                                        description: linkedGuide
+                                          ? `Guia de Atendimento Médico Nº ${linkedGuide.guideNumber}`
+                                          : `Mensalidade Ref. ${inv.referenceMonth}`,
+                                        partnerName: linkedGuide?.partnerName,
+                                        specialtyName: linkedGuide?.specialtyName,
                                         amount: inv.totalAmount,
-                                        paymentMethod: inv.paymentMethod || 'Pix',
-                                        paidAt: formatDateTimeBR(inv.paidAt) || '10/10/2026 14:00:00',
+                                        paymentMethod: formatPaymentMethodLabel(inv.paymentMethod),
+                                        paidAt: formatDateTimeBR(inv.paidAt) || '-',
                                         receivedByUserName: inv.receivedByUserName || currentUser?.name || 'Operador BeneSaúde',
-                                      });
+                                      };
+                                      if (onOpenReceipt) {
+                                        onOpenReceipt(receiptPayload);
+                                      } else {
+                                        setSelectedReceipt(receiptPayload);
+                                      }
                                     }}
                                     className="p-1 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-md border border-slate-200 transition-colors cursor-pointer"
                                     title="Ver/Imprimir Recibo (Térmica ou A4)"
@@ -469,188 +469,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
         </div>
       )}
 
-      {/* Modal de Confirmação Antes de Dar Baixa em Cobrança */}
-      {invoiceToSettle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                  <CheckCircle className="w-5 h-5" />
-                </div>
-                <h3 className="font-bold text-slate-900 text-sm">
-                  Confirmar Baixa de Cobrança
-                </h3>
-              </div>
-              <button
-                onClick={() => setInvoiceToSettle(null)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer p-1"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-3.5 text-xs">
-              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Cliente Titular:</span>
-                  <span className="font-bold text-slate-900">{invoiceToSettle.clientName}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">CPF:</span>
-                  <span className="font-mono text-slate-800">{invoiceToSettle.clientCpf}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Referência:</span>
-                  <span className="font-semibold text-slate-800">{invoiceToSettle.referenceMonth}</span>
-                </div>
-                {invoiceToSettle.boletoCode && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Identificador Boleto:</span>
-                    <span className="font-mono font-bold text-sky-800">{invoiceToSettle.boletoCode}</span>
-                  </div>
-                )}
-                <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline">
-                  <span className="font-bold text-slate-700">Valor a Receber:</span>
-                  <span className="text-lg font-black font-mono text-emerald-700">
-                    {formatCurrency(invoiceToSettle.totalAmount)}
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Forma de Pagamento Recebida *
-                </label>
-                <select
-                  value={settleMethod}
-                  onChange={(e) => setSettleMethod(e.target.value as PaymentMethod)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium cursor-pointer"
-                >
-                  <option value="pix">Pix (Transferência / QR Code)</option>
-                  <option value="cash">Dinheiro em Espécie</option>
-                  <option value="credit_card">Cartão de Débito / Crédito</option>
-                  <option value="boleto">Boleto Bancário</option>
-                </select>
-              </div>
-
-              {/* Data e Hora da Baixa (com ajuste manual) */}
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Data e Hora da Baixa *</span>
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-normal">Ajuste manual permitido</span>
-                </label>
-                <input
-                  type="datetime-local"
-                  value={settleDateTime}
-                  onChange={(e) => setSettleDateTime(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono text-xs text-slate-800 cursor-pointer"
-                  required
-                />
-              </div>
-
-              {/* Funcionário Responsável pelo Recebimento */}
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Funcionário Responsável *</span>
-                  </span>
-                  {isAdmin ? (
-                    <span className="text-[10px] text-amber-700 font-semibold bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                      Administrador (Pode lançar por outros)
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-slate-500 font-normal">
-                      Exclusivo no próprio nome
-                    </span>
-                  )}
-                </label>
-
-                {isAdmin && users && users.length > 0 ? (
-                  <select
-                    value={settleOperatorId || currentUser?.id}
-                    onChange={(e) => setSettleOperatorId(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs font-medium text-slate-800 cursor-pointer"
-                  >
-                    {users
-                      .filter((u) => u.active !== false)
-                      .map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name} ({u.role === 'admin' ? 'Administrador' : u.role === 'supervisor' ? 'Supervisor' : 'Atendente'})
-                        </option>
-                      ))}
-                  </select>
-                ) : (
-                  <div className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 flex items-center justify-between">
-                    <span>{currentUser?.name || 'Operador BeneSaúde'}</span>
-                    <span className="text-[10px] uppercase font-bold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
-                      {currentUser?.role === 'supervisor' ? 'Supervisor' : 'Atendente'}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-emerald-900">
-                A baixa registrará a data/hora exata e o operador para fins de conferência, caixa e emissão de relatórios gerenciais.
-              </div>
-            </div>
-
-            <div className="pt-4 mt-2 border-t border-slate-100 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setInvoiceToSettle(null)}
-                className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const inv = invoiceToSettle;
-                  const method = settleMethod;
-                  const paidAtFormatted = formatInputDateTimeToBR(settleDateTime);
-
-                  // Resolução do operador conforme regra de permissão
-                  const selectedUser = users?.find((u) => u.id === settleOperatorId);
-                  const finalOperatorId = isAdmin && selectedUser ? selectedUser.id : (currentUser?.id || 'usr_operador');
-                  const finalOperatorName = isAdmin && selectedUser ? selectedUser.name : (currentUser?.name || 'Operador BeneSaúde');
-
-                  onSettleInvoice(inv.id, method, paidAtFormatted, finalOperatorId, finalOperatorName);
-
-                  setSelectedReceipt({
-                    receiptNumber: `REC-${inv.boletoCode || inv.id}`,
-                    clientName: inv.clientName,
-                    clientCpf: inv.clientCpf,
-                    description: `Mensalidade Ref. ${inv.referenceMonth}`,
-                    amount: inv.totalAmount,
-                    paymentMethod:
-                      method === 'pix'
-                        ? 'Pix'
-                        : method === 'cash'
-                        ? 'Dinheiro'
-                        : method === 'credit_card'
-                        ? 'Cartão'
-                        : 'Boleto',
-                    paidAt: paidAtFormatted,
-                    receivedByUserName: finalOperatorName,
-                  });
-                  setInvoiceToSettle(null);
-                }}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
-              >
-                <Check className="w-4 h-4" />
-                <span>Confirmar Baixa e Emitir Recibo</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal de Impressão do Recibo (Térmico ou A4) */}
+      {/* Modal de Impressão do Recibo (Térmico ou A4) - Fallback Local */}
       {selectedReceipt && (
         <PaymentReceiptModal
           receipt={selectedReceipt}

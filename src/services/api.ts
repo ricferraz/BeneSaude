@@ -322,6 +322,68 @@ export async function saveInvoicesBatchApi(invoices: Invoice[]): Promise<boolean
   }
 }
 
+export interface SettlePaymentPayload {
+  invoiceId?: string;
+  guideId?: string;
+  paidAt: string;
+  paymentMethod: string;
+  receivedByUserId?: string;
+  receivedByUserName?: string;
+  invoiceSnapshot?: Invoice;
+  guideSnapshot?: MedicalGuide;
+}
+
+export interface SettlePaymentResult {
+  success: boolean;
+  isNetworkError?: boolean;
+  error?: string;
+  invoice?: Invoice | null;
+  guide?: MedicalGuide | null;
+  paidAt?: string;
+  paymentMethod?: string;
+  receivedByUserId?: string;
+  receivedByUserName?: string;
+  clientStatus?: string | null;
+}
+
+/**
+ * Serviço centralizado e atômico para baixa de pagamentos (Faturas e Guias Médicas vinculadas)
+ */
+export async function settlePaymentApi(payload: SettlePaymentPayload): Promise<SettlePaymentResult> {
+  try {
+    const res = await fetch('/api/payments/settle', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        success: false,
+        isNetworkError: false,
+        error: data.error || data.message || `Erro HTTP ${res.status} ao registrar baixa.`,
+      };
+    }
+    return {
+      success: true,
+      invoice: data.invoice ?? null,
+      guide: data.guide ?? null,
+      paidAt: data.paidAt,
+      paymentMethod: data.paymentMethod,
+      receivedByUserId: data.receivedByUserId,
+      receivedByUserName: data.receivedByUserName,
+      clientStatus: data.clientStatus ?? null,
+    };
+  } catch (err: any) {
+    console.warn('Falha de rede ao registrar baixa unificada no PostgreSQL:', err);
+    return {
+      success: false,
+      isNetworkError: true,
+      error: err?.message || 'Sem conexão com o servidor.',
+    };
+  }
+}
+
 /**
  * Registra a baixa de pagamento da fatura com identificação do operador e timestamp GMT-3
  */
@@ -332,19 +394,21 @@ export async function settleInvoiceApi(
     paymentMethod: string;
     receivedByUserId?: string;
     receivedByUserName?: string;
+    invoiceSnapshot?: Invoice;
+    guideSnapshot?: MedicalGuide;
   }
 ): Promise<boolean> {
-  try {
-    const res = await fetch(`/api/invoices/${invoiceId}/settle`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(data),
-    });
-    return res.ok;
-  } catch (err) {
-    console.warn('Falha ao registrar baixa da fatura no PostgreSQL:', err);
-    return false;
-  }
+  const result = await settlePaymentApi({
+    invoiceId,
+    guideId: data.guideSnapshot?.id || data.invoiceSnapshot?.guideId,
+    paidAt: data.paidAt,
+    paymentMethod: data.paymentMethod,
+    receivedByUserId: data.receivedByUserId,
+    receivedByUserName: data.receivedByUserName,
+    invoiceSnapshot: data.invoiceSnapshot,
+    guideSnapshot: data.guideSnapshot,
+  });
+  return result.success;
 }
 
 /**
