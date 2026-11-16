@@ -16,6 +16,7 @@ import { loadStoredData, persistAllData } from '../data/mockData';
 export interface DatabaseStatus {
   connected: boolean;
   configured: boolean;
+  isStaticHosting?: boolean;
   serverTime?: string;
   version?: string;
   error?: string;
@@ -54,14 +55,88 @@ export interface BootstrapData {
   guides: MedicalGuide[];
 }
 
+export const API_BASE_URL =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL
+    ? String(import.meta.env.VITE_API_BASE_URL).trim().replace(/\/+$/, '')
+    : '';
+
+export function buildApiUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return API_BASE_URL ? `${API_BASE_URL}${normalizedPath}` : normalizedPath;
+}
+
+const STATIC_HOSTING_HINT =
+  'O Cloudflare Pages/Workers publica apenas os arquivos estáticos do Vite (pasta dist) e não executa o servidor backend Node.js/Express (server.ts) nem conexões TCP com PostgreSQL. Para conectar ao Supabase/PostgreSQL: implante o projeto em um servidor Node.js ("npm start" ou "npx tsx server.ts", como Render, Railway, Fly.io, Cloud Run ou VPS) com DATABASE_URL configurada, ou defina a variável VITE_API_BASE_URL no build do Cloudflare Pages apontando para a URL do seu backend Express.';
+
+interface SafeJsonParseResult<T = any> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  rawText: string;
+  isHtmlOrEmpty: boolean;
+  isStaticHostingNoBackend: boolean;
+}
+
+async function safeParseJsonResponse<T = any>(res: Response): Promise<SafeJsonParseResult<T>> {
+  let rawText = '';
+  try {
+    rawText = await res.text();
+  } catch {
+    rawText = '';
+  }
+
+  const trimmed = rawText.trim();
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const looksLikeHtml =
+    contentType.includes('text/html') ||
+    trimmed.startsWith('<!') ||
+    trimmed.toLowerCase().startsWith('<html');
+
+  let data: T | null = null;
+  if (trimmed && !looksLikeHtml) {
+    try {
+      data = JSON.parse(trimmed) as T;
+    } catch {
+      data = null;
+    }
+  }
+
+  const isHtmlOrEmpty = !trimmed || looksLikeHtml || data === null;
+  const isStaticHostingNoBackend =
+    isHtmlOrEmpty && (res.status === 404 || res.status === 405 || res.status === 501 || res.ok);
+
+  return {
+    ok: res.ok,
+    status: res.status,
+    data,
+    rawText: trimmed,
+    isHtmlOrEmpty,
+    isStaticHostingNoBackend,
+  };
+}
+
 /**
  * Consulta o status atual de conexão com o banco de dados PostgreSQL
  */
 export async function fetchDatabaseStatus(): Promise<DatabaseStatus> {
   try {
-    const res = await fetch('/api/status');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    const res = await fetch(buildApiUrl('/api/status'));
+    const parsed = await safeParseJsonResponse<DatabaseStatus>(res);
+    if (parsed.isStaticHostingNoBackend || !parsed.data || !parsed.ok) {
+      return {
+        connected: false,
+        configured: false,
+        isStaticHosting: parsed.isStaticHostingNoBackend,
+        message: parsed.isStaticHostingNoBackend
+          ? 'Backend Node.js/Express (server.ts) não encontrado neste domínio.'
+          : 'Não foi possível se comunicar com o backend Express.',
+        error: parsed.isStaticHostingNoBackend
+          ? `HTTP ${res.status} sem resposta JSON da API (/api/status).`
+          : `HTTP ${res.status}`,
+        hint: parsed.isStaticHostingNoBackend ? STATIC_HOSTING_HINT : undefined,
+      };
+    }
+    return parsed.data;
   } catch (err: any) {
     return {
       connected: false,
@@ -78,11 +153,12 @@ export async function fetchDatabaseStatus(): Promise<DatabaseStatus> {
 export async function loadInitialData(): Promise<BootstrapData> {
   try {
     const token = getAuthToken();
-    const res = await fetch('/api/bootstrap', {
+    const res = await fetch(buildApiUrl('/api/bootstrap'), {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
-    if (res.ok) {
-      const data: BootstrapData = await res.json();
+    const parsed = await safeParseJsonResponse<BootstrapData>(res);
+    if (parsed.ok && parsed.data) {
+      const data = parsed.data;
       if (data && (data.isPostgres || (data.clients && data.clients.length > 0))) {
         persistAllData(
           data.clients || [],
@@ -184,7 +260,7 @@ export async function loginApi(
   rememberMe: boolean = true
 ): Promise<LoginApiResponse> {
   try {
-    const res = await fetch('/api/auth/login', {
+    const res = await fetch(buildApiUrl('/api/auth/login'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
@@ -261,11 +337,12 @@ export async function fetchCurrentSessionUserApi(): Promise<{
     return { success: false };
   }
   try {
-    const res = await fetch('/api/auth/me', {
+    const res = await fetch(buildApiUrl('/api/auth/me'), {
       method: 'GET',
       headers: getAuthHeaders(),
     });
-    const data = await res.json().catch(() => ({}));
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
     if (res.status === 401 || res.status === 403) {
       return {
         success: false,
@@ -294,12 +371,21 @@ export async function verifySupervisorApi(
   password: string
 ): Promise<{ success: boolean; supervisor?: { id: string; name: string; role: string }; message?: string }> {
   try {
-    const res = await fetch('/api/auth/verify-supervisor', {
+    const res = await fetch(buildApiUrl('/api/auth/verify-supervisor'), {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ username, password }),
     });
-    return await res.json();
+    const parsed = await safeParseJsonResponse(res);
+    if (!parsed.data) {
+      return {
+        success: false,
+        message: parsed.isStaticHostingNoBackend
+          ? 'Backend Node.js/Express indisponível para validar supervisor.'
+          : 'Falha ao validar supervisor.',
+      };
+    }
+    return parsed.data;
   } catch (err: any) {
     return { success: false, message: 'Falha ao validar supervisor.' };
   }
@@ -314,14 +400,15 @@ export async function saveUserApi(
   requesterRole?: string
 ): Promise<{ success: boolean; message?: string }> {
   try {
-    const url = isNew ? '/api/users' : `/api/users/${user.id}`;
+    const url = buildApiUrl(isNew ? '/api/users' : `/api/users/${user.id}`);
     const method = isNew ? 'POST' : 'PUT';
     const res = await fetch(url, {
       method,
       headers: getAuthHeaders(requesterRole),
       body: JSON.stringify(user),
     });
-    const data = await res.json().catch(() => ({}));
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
     if (!res.ok) {
       return { success: false, message: data.error || data.message || 'Erro ao salvar usuário no servidor.' };
     }
@@ -334,7 +421,7 @@ export async function saveUserApi(
 
 export async function deleteUserApi(userId: string, requesterRole?: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/users/${userId}`, {
+    const res = await fetch(buildApiUrl(`/api/users/${userId}`), {
       method: 'DELETE',
       headers: getAuthHeaders(requesterRole),
     });
@@ -349,7 +436,7 @@ export async function deleteUserApi(userId: string, requesterRole?: string): Pro
  */
 export async function saveClientApi(client: Client, isNew: boolean): Promise<boolean> {
   try {
-    const url = isNew ? '/api/clients' : `/api/clients/${client.id}`;
+    const url = buildApiUrl(isNew ? '/api/clients' : `/api/clients/${client.id}`);
     const method = isNew ? 'POST' : 'PUT';
     const res = await fetch(url, {
       method,
@@ -368,7 +455,7 @@ export async function saveClientApi(client: Client, isNew: boolean): Promise<boo
  */
 export async function deleteClientApi(clientId: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/clients/${clientId}`, {
+    const res = await fetch(buildApiUrl(`/api/clients/${clientId}`), {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });
@@ -384,7 +471,7 @@ export async function deleteClientApi(clientId: string): Promise<boolean> {
  */
 export async function saveInvoiceApi(invoice: Invoice, isNew: boolean = false): Promise<boolean> {
   try {
-    const url = isNew ? '/api/invoices' : `/api/invoices/${invoice.id}`;
+    const url = buildApiUrl(isNew ? '/api/invoices' : `/api/invoices/${invoice.id}`);
     const method = isNew ? 'POST' : 'PUT';
     const res = await fetch(url, {
       method,
@@ -403,7 +490,7 @@ export async function saveInvoiceApi(invoice: Invoice, isNew: boolean = false): 
  */
 export async function saveInvoicesBatchApi(invoices: Invoice[]): Promise<boolean> {
   try {
-    const res = await fetch('/api/invoices/batch', {
+    const res = await fetch(buildApiUrl('/api/invoices/batch'), {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ invoices }),
@@ -444,12 +531,20 @@ export interface SettlePaymentResult {
  */
 export async function settlePaymentApi(payload: SettlePaymentPayload): Promise<SettlePaymentResult> {
   try {
-    const res = await fetch('/api/payments/settle', {
+    const res = await fetch(buildApiUrl('/api/payments/settle'), {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    const data = await res.json().catch(() => ({}));
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (parsed.isStaticHostingNoBackend) {
+      return {
+        success: false,
+        isNetworkError: true,
+        error: 'Backend Node.js/Express indisponível neste host.',
+      };
+    }
     if (!res.ok) {
       return {
         success: false,
@@ -509,7 +604,7 @@ export async function settleInvoiceApi(
  */
 export async function savePartnerApi(partner: Partner, isNew: boolean): Promise<boolean> {
   try {
-    const url = isNew ? '/api/partners' : `/api/partners/${partner.id}`;
+    const url = buildApiUrl(isNew ? '/api/partners' : `/api/partners/${partner.id}`);
     const method = isNew ? 'POST' : 'PUT';
     const res = await fetch(url, {
       method,
@@ -525,7 +620,7 @@ export async function savePartnerApi(partner: Partner, isNew: boolean): Promise<
 
 export async function deletePartnerApi(partnerId: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/partners/${partnerId}`, {
+    const res = await fetch(buildApiUrl(`/api/partners/${partnerId}`), {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });
@@ -540,7 +635,7 @@ export async function deletePartnerApi(partnerId: string): Promise<boolean> {
  */
 export async function savePlanApi(plan: Plan, isNew: boolean): Promise<boolean> {
   try {
-    const url = isNew ? '/api/plans' : `/api/plans/${plan.id}`;
+    const url = buildApiUrl(isNew ? '/api/plans' : `/api/plans/${plan.id}`);
     const method = isNew ? 'POST' : 'PUT';
     const res = await fetch(url, {
       method,
@@ -559,7 +654,7 @@ export async function savePlanApi(plan: Plan, isNew: boolean): Promise<boolean> 
  */
 export async function deletePlanApi(planId: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/plans/${planId}`, {
+    const res = await fetch(buildApiUrl(`/api/plans/${planId}`), {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });
@@ -586,12 +681,20 @@ export async function saveMedicalGuideApi(
   invoice?: Invoice
 ): Promise<SaveMedicalGuideResult> {
   try {
-    const res = await fetch('/api/guides', {
+    const res = await fetch(buildApiUrl('/api/guides'), {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ guide, invoice }),
     });
-    const data = await res.json().catch(() => ({}));
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (parsed.isStaticHostingNoBackend) {
+      return {
+        success: false,
+        isNetworkError: true,
+        error: 'Backend Node.js/Express indisponível neste host.',
+      };
+    }
     if (!res.ok || data?.success === false) {
       return {
         success: false,
@@ -619,7 +722,7 @@ export async function saveMedicalGuideApi(
 
 export async function updateMedicalGuideApi(guide: MedicalGuide): Promise<boolean> {
   try {
-    const res = await fetch(`/api/guides/${guide.id}`, {
+    const res = await fetch(buildApiUrl(`/api/guides/${guide.id}`), {
       method: 'PUT',
       headers: getAuthHeaders(),
       body: JSON.stringify(guide),
@@ -635,7 +738,7 @@ export async function updateMedicalGuideApi(guide: MedicalGuide): Promise<boolea
  */
 export async function saveSettingsApi(settings: CompanySettings): Promise<boolean> {
   try {
-    const res = await fetch('/api/settings', {
+    const res = await fetch(buildApiUrl('/api/settings'), {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(settings),
@@ -652,8 +755,17 @@ export async function saveSettingsApi(settings: CompanySettings): Promise<boolea
  */
 export async function triggerDatabaseSeedApi(): Promise<{ success: boolean; message: string; counts?: any }> {
   try {
-    const res = await fetch('/api/seed', { method: 'POST' });
-    return await res.json();
+    const res = await fetch(buildApiUrl('/api/seed'), { method: 'POST' });
+    const parsed = await safeParseJsonResponse(res);
+    if (parsed.isStaticHostingNoBackend || !parsed.data) {
+      return {
+        success: false,
+        message: parsed.isStaticHostingNoBackend
+          ? 'Backend Node.js/Express não está ativo neste domínio (hospedagem estática). Implante o servidor server.ts em Node.js ou configure VITE_API_BASE_URL.'
+          : `Resposta inválida do servidor (HTTP ${res.status}).`,
+      };
+    }
+    return parsed.data;
   } catch (err: any) {
     return {
       success: false,
@@ -673,14 +785,35 @@ export async function testDatabaseConnectionApi(params?: {
   database?: string;
   ssl?: boolean;
   connectionString?: string;
-}): Promise<{ success: boolean; message: string; version?: string; serverTime?: string; error?: string; hint?: string; isLocalhost?: boolean }> {
+}): Promise<{
+  success: boolean;
+  message: string;
+  version?: string;
+  serverTime?: string;
+  error?: string;
+  hint?: string;
+  isLocalhost?: boolean;
+  isStaticHosting?: boolean;
+}> {
   try {
-    const res = await fetch('/api/test-connection', {
+    const res = await fetch(buildApiUrl('/api/test-connection'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params || {}),
     });
-    return await res.json();
+    const parsed = await safeParseJsonResponse(res);
+
+    if (parsed.isStaticHostingNoBackend || !parsed.data) {
+      return {
+        success: false,
+        isStaticHosting: true,
+        message: 'Backend Node.js/Express não está em execução neste endereço.',
+        error: `O servidor retornou HTTP ${res.status} sem resposta JSON para POST /api/test-connection.`,
+        hint: STATIC_HOSTING_HINT,
+      };
+    }
+
+    return parsed.data;
   } catch (err: any) {
     return {
       success: false,
@@ -701,14 +834,33 @@ export async function saveDatabaseConfigApi(params: {
   database?: string;
   ssl?: boolean;
   connectionString?: string;
-}): Promise<{ success: boolean; message: string; error?: string; config?: any }> {
+}): Promise<{
+  success: boolean;
+  message: string;
+  error?: string;
+  hint?: string;
+  isStaticHosting?: boolean;
+  config?: any;
+}> {
   try {
-    const res = await fetch('/api/save-db-config', {
+    const res = await fetch(buildApiUrl('/api/save-db-config'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });
-    return await res.json();
+    const parsed = await safeParseJsonResponse(res);
+
+    if (parsed.isStaticHostingNoBackend || !parsed.data) {
+      return {
+        success: false,
+        isStaticHosting: true,
+        message: 'Backend Node.js/Express não está em execução neste endereço.',
+        error: `O servidor retornou HTTP ${res.status} sem resposta JSON para POST /api/save-db-config.`,
+        hint: STATIC_HOSTING_HINT,
+      };
+    }
+
+    return parsed.data;
   } catch (err: any) {
     return {
       success: false,
@@ -716,6 +868,17 @@ export async function saveDatabaseConfigApi(params: {
       error: err.message || String(err),
     };
   }
+}
+
+export async function fetchRlsScriptApi(): Promise<string> {
+  const res = await fetch(buildApiUrl('/api/rls-script'));
+  const text = await res.text();
+  const trimmed = text.trim();
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!res.ok || contentType.includes('text/html') || trimmed.startsWith('<!') || trimmed.toLowerCase().startsWith('<html')) {
+    throw new Error('Backend Express indisponível para carregar /api/rls-script.');
+  }
+  return text;
 }
 
 /**
@@ -730,8 +893,9 @@ export async function downloadDatabaseDumpApi(
   const filename = format === 'sql' ? `dump_benesaude_${filenameDate}.sql` : `backup_benesaude_${filenameDate}.json`;
 
   try {
-    const res = await fetch(`/api/db/dump-${format}`);
-    if (res.ok) {
+    const res = await fetch(buildApiUrl(`/api/db/dump-${format}`));
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.ok && !contentType.includes('text/html')) {
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -790,12 +954,13 @@ export async function fetchAuditLogsApi(filters?: {
     if (filters?.limit) params.set('limit', String(filters.limit));
 
     const qs = params.toString();
-    const res = await fetch(`/api/audit-logs${qs ? `?${qs}` : ''}`, {
+    const res = await fetch(buildApiUrl(`/api/audit-logs${qs ? `?${qs}` : ''}`), {
       method: 'GET',
       headers: getAuthHeaders(),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (!res.ok || parsed.isStaticHostingNoBackend) {
       return {
         success: false,
         logs: [],
@@ -825,13 +990,14 @@ export async function pruneAuditLogsApi(
   olderThanDays: number
 ): Promise<{ success: boolean; deletedCount: number; message?: string; error?: string }> {
   try {
-    const res = await fetch('/api/audit-logs/prune', {
+    const res = await fetch(buildApiUrl('/api/audit-logs/prune'), {
       method: 'DELETE',
       headers: getAuthHeaders(),
       body: JSON.stringify({ olderThanDays }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (!res.ok || parsed.isStaticHostingNoBackend) {
       return {
         success: false,
         deletedCount: 0,
@@ -869,12 +1035,13 @@ export async function fetchCashClosingsApi(filters?: {
     }
 
     const qs = params.toString();
-    const res = await fetch(`/api/cash-closings${qs ? `?${qs}` : ''}`, {
+    const res = await fetch(buildApiUrl(`/api/cash-closings${qs ? `?${qs}` : ''}`), {
       method: 'GET',
       headers: getAuthHeaders(),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (!res.ok || parsed.isStaticHostingNoBackend) {
       return {
         success: false,
         closings: [],
@@ -907,13 +1074,14 @@ export async function createCashClosingApi(payload: {
   itemsSnapshot: CashReceiptItem[];
 }): Promise<{ success: boolean; closing?: CashClosing; error?: string }> {
   try {
-    const res = await fetch('/api/cash-closings', {
+    const res = await fetch(buildApiUrl('/api/cash-closings'), {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (!res.ok || parsed.isStaticHostingNoBackend) {
       return {
         success: false,
         error: data.error || data.message || `Erro HTTP ${res.status} ao registrar fechamento de caixa.`,

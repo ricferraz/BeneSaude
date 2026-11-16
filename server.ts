@@ -103,6 +103,39 @@ app.use((_req: Request, res: Response, next) => {
   next();
 });
 
+// Suporte a CORS configurável via ALLOWED_ORIGINS (ex.: frontend no Cloudflare Pages -> backend Node.js)
+const configuredOrigins = [
+  ...(process.env.ALLOWED_ORIGINS || '').split(','),
+  process.env.APP_URL || '',
+]
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+function isOriginAllowed(origin: string): boolean {
+  if (configuredOrigins.includes('*')) return true;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (configuredOrigins.includes(normalized)) return true;
+  return configuredOrigins.some((pattern) => {
+    if (!pattern.includes('*')) return false;
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    return new RegExp(`^${escaped}$`, 'i').test(normalized);
+  });
+}
+
+app.use((req: Request, res: Response, next) => {
+  const origin = req.headers.origin;
+  if (origin && isOriginAllowed(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-user-role');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+  }
+  next();
+});
+
 app.use(express.json({ limit: '10mb' }));
 
 // Middleware Global de Sanitização contra Injeção de Scripts & XSS (OWASP A03)
@@ -584,7 +617,8 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
     // 2. Aplica in-memory
     initializePool(targetUrl);
 
-    // 3. Persiste no arquivo .env
+    // 3. Persiste no arquivo .env quando o sistema de arquivos permitir escrita
+    let envPersisted = false;
     const envContent = [
       '# Variáveis de Conexão com o Banco PostgreSQL',
       `DATABASE_URL=${targetUrl}`,
@@ -596,7 +630,12 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
       ssl ? `PGSSL=true` : `PGSSL=false`,
     ].filter(Boolean).join('\n') + '\n';
 
-    fs.writeFileSync(path.join(process.cwd(), '.env'), envContent, 'utf-8');
+    try {
+      fs.writeFileSync(path.join(process.cwd(), '.env'), envContent, 'utf-8');
+      envPersisted = true;
+    } catch (fsErr: any) {
+      console.warn('Aviso: não foi possível gravar .env em disco (ambiente cloud/read-only):', fsErr?.message || fsErr);
+    }
 
     // 4. Cria tabelas e executa seed se estiver vazio
     await ensureDatabaseTables();
@@ -604,7 +643,10 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
 
     res.json({
       success: true,
-      message: 'Configuração salva e banco de dados conectado com sucesso!',
+      envPersisted,
+      message: envPersisted
+        ? 'Configuração salva e banco de dados conectado com sucesso!'
+        : 'Banco de dados conectado em memória! (Sistema de arquivos somente leitura: defina DATABASE_URL nas variáveis de ambiente do servidor para manter após reiniciar.)',
       config: getCurrentDbConfig(),
     });
   } catch (err: any) {

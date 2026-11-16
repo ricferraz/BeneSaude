@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
-import { DatabaseStatus, testDatabaseConnectionApi, saveDatabaseConfigApi, triggerDatabaseSeedApi, downloadDatabaseDumpApi } from '../services/api';
+import {
+  DatabaseStatus,
+  testDatabaseConnectionApi,
+  saveDatabaseConfigApi,
+  triggerDatabaseSeedApi,
+  downloadDatabaseDumpApi,
+  fetchRlsScriptApi,
+} from '../services/api';
 import { DatabaseDumpData } from '../utils/dbDump';
 import {
   Database, Server, RefreshCw, KeyRound, Save, Download, FileCode2,
@@ -110,11 +117,10 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
     if (!rlsScriptText) {
       setLoadingRlsScript(true);
       try {
-        const res = await fetch('/api/rls-script');
-        const text = await res.text();
+        const text = await fetchRlsScriptApi();
         setRlsScriptText(text);
       } catch {
-        setRlsScriptText('-- Falha ao obter script do servidor. Execute o arquivo /supabase-rls-hardening.sql');
+        setRlsScriptText('-- Backend Express indisponível nesta hospedagem estática. Consulte o arquivo /supabase-rls-hardening.sql no repositório GitHub.');
       } finally {
         setLoadingRlsScript(false);
       }
@@ -136,11 +142,10 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
     let script = rlsScriptText;
     if (!script) {
       try {
-        const res = await fetch('/api/rls-script');
-        script = await res.text();
+        script = await fetchRlsScriptApi();
         setRlsScriptText(script);
       } catch {
-        script = '-- Falha ao carregar script do servidor. Execute o arquivo /supabase-rls-hardening.sql';
+        script = '-- Backend Express indisponível nesta hospedagem estática. Consulte o arquivo /supabase-rls-hardening.sql no repositório GitHub.';
       }
     }
     try {
@@ -343,6 +348,26 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
           </div>
         )}
 
+        {!dbStatus?.connected && dbStatus?.isStaticHosting && (
+          <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2">
+            <div className="flex items-center gap-2 font-bold text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Hospedagem Estática Detectada (sem servidor backend Node.js / Express ativo)</span>
+            </div>
+            <p className="leading-relaxed text-amber-900">
+              Plataformas estáticas como <strong>Cloudflare Pages / Workers Static Assets</strong> publicam apenas a pasta compilada do frontend (<code>dist/</code>) e não executam o servidor <code>server.ts</code> (Express + driver PostgreSQL). Por isso, todas as rotas <code>/api/*</code> ficam indisponíveis e o sistema opera em modo local no navegador.
+            </p>
+            <ul className="list-disc list-inside space-y-1 text-[11px] text-amber-900">
+              <li>
+                <strong>Opção 1 (Full-Stack no mesmo servidor):</strong> Implante o repositório em uma hospedagem com suporte a Node.js contínuo (ex.: <strong>Render, Railway, Fly.io, Cloud Run ou VPS</strong>) com build <code>npm install &amp;&amp; npm run build</code>, start <code>npx tsx server.ts</code> (ou <code>npm start</code>) e variável <code>DATABASE_URL</code> apontando para o Supabase/PostgreSQL.
+              </li>
+              <li>
+                <strong>Opção 2 (Frontend no Cloudflare + Backend Node.js separado):</strong> Mantenha o frontend no Cloudflare Pages e defina a variável de build <code>VITE_API_BASE_URL</code> com a URL pública do seu backend Express (configurando <code>ALLOWED_ORIGINS</code> no backend para liberar o domínio <code>*.pages.dev</code>).
+              </li>
+            </ul>
+          </div>
+        )}
+
         {/* EDITOR INTERATIVO DE CONEXÃO POSTGRESQL */}
         {showDbEditor && (
           <div className="p-5 rounded-xl bg-slate-50 border border-sky-200 space-y-4">
@@ -508,6 +533,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
                 disabled={isSavingDb}
                 onClick={async () => {
                   setIsSavingDb(true);
+                  setDbTestResult(null);
                   const result = await saveDatabaseConfigApi({
                     host: dbForm.host,
                     port: dbForm.port,
@@ -523,6 +549,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
                     setShowDbEditor(false);
                     if (onRefreshDbStatus) onRefreshDbStatus();
                   } else {
+                    setDbTestResult(result);
                     showToast(`Falha ao conectar: ${result.error || result.message}`);
                   }
                 }}
