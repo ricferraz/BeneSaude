@@ -13,6 +13,7 @@ import {
   canViewReports,
 } from '../utils/formatters';
 import { AdhesionsChurnWidget } from './AdhesionsChurnWidget';
+import { MonthlyRevenueChartWidget } from './MonthlyRevenueChartWidget';
 import {
   Users, TrendingUp, AlertCircle, ArrowRight, Clock, Sparkles, ShieldAlert
 } from 'lucide-react';
@@ -22,7 +23,6 @@ interface DashboardViewProps {
   invoices: Invoice[];
   plans: Plan[];
   onSelectTab: (tab: string) => void;
-  onOpenNewClient: () => void;
   onSelectClient: (client: Client) => void;
   onOpenPixModal: (invoice: Invoice) => void;
   onPromoteDependent?: (dependent: Dependent, titularClient: Client) => void;
@@ -35,7 +35,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   invoices,
   plans,
   onSelectTab,
-  onOpenNewClient,
   onSelectClient,
   onOpenPixModal,
   onPromoteDependent,
@@ -248,13 +247,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
+      {/* Gráfico de Barras Comparativo: Receitas Recebidas nos Últimos 6 Meses (Mensalidades vs. Guias) */}
+      <MonthlyRevenueChartWidget invoices={invoices} />
+
       {/* Widget Combinado: Evolução Mensal de Adesões & Churn Rate (Controlado por Permissão Granular) */}
       {canViewAdhesionsChurnWidget && (
-        <AdhesionsChurnWidget
-          clients={clients}
-          onOpenNewClient={onOpenNewClient}
-          canCreateClient={canCreateClient}
-        />
+        <AdhesionsChurnWidget clients={clients} />
       )}
 
       {/* Seção de Clientes Recentes em Largura Total */}

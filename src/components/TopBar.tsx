@@ -3,7 +3,6 @@ import { CompanySettings, User } from '../types';
 import {
   canViewDashboard,
   canViewClients,
-  canCreateEditClients,
   canAccessGuidesModule,
   canAccessBillingModule,
   canViewCards,
@@ -11,13 +10,12 @@ import {
   canAccessSystemModule,
   getFirstPermittedTab,
 } from '../utils/formatters';
-import { ShieldCheck, Plus, Settings, Stethoscope, LogOut, ArrowRightLeft, FileBarChart2 } from 'lucide-react';
+import { ShieldCheck, Settings, Stethoscope, LogOut, ArrowRightLeft, FileBarChart2 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   currentTab: string;
   onSelectTab: (tab: string) => void;
-  onOpenNewClient: () => void;
   overdueCount: number;
   guidesCount?: number;
   settings?: CompanySettings;
@@ -30,7 +28,6 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   currentTab,
   onSelectTab,
-  onOpenNewClient,
   settings,
   currentUser,
   onSwitchUser,
@@ -41,7 +38,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const canAccessDashboard = canViewDashboard(currentUser);
   const canAccessClients = canViewClients(currentUser);
-  const canCreateClient = canCreateEditClients(currentUser);
   const canAccessGuides = canAccessGuidesModule(currentUser);
   const canAccessBilling = canAccessBillingModule(currentUser);
   const canAccessCards = canViewCards(currentUser);
@@ -76,19 +72,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Zone 2: Menus agrupados e filtrados 100% por permissões granulares */}
       <nav className="hidden lg:flex items-center gap-6 text-xs font-medium text-slate-600">
-        {canAccessDashboard && (
-          <button
-            onClick={() => onSelectTab('dashboard')}
-            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-              currentTab === 'dashboard'
-                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-                : 'hover:text-slate-900'
-            }`}
-          >
-            Painel Geral
-          </button>
-        )}
-
         {canAccessClients && (
           <button
             onClick={() => onSelectTab('clients')}
@@ -142,6 +125,19 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
+        {canAccessDashboard && (
+          <button
+            onClick={() => onSelectTab('dashboard')}
+            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
+              currentTab === 'dashboard'
+                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            Dashboard Gerencial
+          </button>
+        )}
+
         {canAccessReports && (
           <button
             onClick={() => onSelectTab('reports')}
@@ -171,7 +167,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
       </nav>
 
-      {/* Zone 3: Ação Primária & Controle do Operador */}
+      {/* Zone 3: Controle do Operador */}
       <div className="flex items-center gap-2.5 shrink-0">
         <PWAInstallButton />
 
@@ -205,16 +201,6 @@ export const TopBar: React.FC<TopBarProps> = ({
               <LogOut className="w-3.5 h-3.5" />
             </button>
           </div>
-        )}
-
-        {canCreateClient && (
-          <button
-            onClick={onOpenNewClient}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 rounded-lg hover:bg-sky-700 active:scale-98 transition-all shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Novo Cliente</span>
-          </button>
         )}
       </div>
     </header>

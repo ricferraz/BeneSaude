@@ -43,6 +43,7 @@ import {
   formatRelationshipBR,
   formatCategoryBR,
   getCurrentDateIsoBR,
+  normalizeDateToIso,
   isInvoiceOverdue,
   canSettlePayments,
   canCreateGuides,
@@ -144,6 +145,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
   // Modal de Auditoria Gerencial
   const [selectedGuideForAudit, setSelectedGuideForAudit] = useState<MedicalGuide | null>(null);
   const [isIssuing, setIsIssuing] = useState(false);
+  const [issueError, setIssueError] = useState<string | null>(null);
 
   // Filtros do Histórico
   const [historySearch, setHistorySearch] = useState('');
@@ -339,6 +341,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
     }
 
     // Abre modal de confirmação antes de emitir
+    setIssueError(null);
     setIsConfirmEmitModalOpen(true);
   };
 
@@ -348,6 +351,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
       return;
     }
     setIsIssuing(true);
+    setIssueError(null);
 
     const guideId = `gui_${Date.now()}`;
     const guideNumber = generateGuideNumber();
@@ -361,6 +365,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
     const invoiceId = `inv_gui_${guideId}`;
     const clientCode = selectedClient.clientCode || getClientCode(selectedClient);
     const boletoCode = generateBoletoCode(clientCode, guideId);
+    const normalizedDueDate = normalizeDateToIso(todayIso) || getCurrentDateIsoBR();
 
     const pixPayload = generatePixCode(
       invoiceId,
@@ -392,7 +397,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
       clientCpf: selectedClient.cpf,
       clientPhone: selectedClient.phone,
       referenceMonth: `Guia ${guideNumber}`,
-      dueDate: todayIso,
+      dueDate: normalizedDueDate,
       baseAmount: pricing.chargedAmount,
       dependentsCount: 0,
       chargeableDependentsCount: 0,
@@ -443,25 +448,44 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
     };
 
     try {
-      const updatedGuides = [newGuide, ...guides];
-      const updatedInvoices = [linkedInvoice, ...invoices];
+      const saveResult = await saveMedicalGuideApi(newGuide, linkedInvoice);
 
-      onUpdateGuides(updatedGuides);
-      onUpdateInvoices(updatedInvoices);
+      if (!saveResult.success && !saveResult.isNetworkError) {
+        const msg =
+          saveResult.error || 'Não foi possível emitir a guia médica no servidor.';
+        setIssueError(msg);
+        showToast(msg);
+        return;
+      }
 
-      await saveMedicalGuideApi(newGuide, linkedInvoice);
+      const finalGuide = saveResult.guide || newGuide;
+      const finalInvoice = saveResult.invoice || linkedInvoice;
 
-      showToast(`Guia ${guideNumber} emitida com sucesso! Status: A pagar.`);
+      onUpdateGuides([finalGuide, ...guides]);
+      onUpdateInvoices([finalInvoice, ...invoices]);
+
+      if (saveResult.isNetworkError) {
+        showToast(
+          `Guia ${guideNumber} salva offline! Será sincronizada ao restabelecer a conexão.`
+        );
+      } else {
+        showToast(`Guia ${guideNumber} emitida com sucesso! Status: A pagar.`);
+      }
 
       // Fecha modal de confirmação
       setIsConfirmEmitModalOpen(false);
+      setIssueError(null);
 
       // Reseta formulário de emissão
       setSelectedSpecialties([]);
       setNotes('');
 
       // Abre o modal de QR Code Pix para pagamento imediato
-      setPixModalGuide(newGuide);
+      setPixModalGuide(finalGuide);
+    } catch (err: any) {
+      const msg = err?.message || 'Erro inesperado ao emitir a guia médica.';
+      setIssueError(msg);
+      showToast(msg);
     } finally {
       setIsIssuing(false);
     }
@@ -1326,7 +1350,12 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                             {g.paymentStatus === 'pending' && canSettle && (
                               <button
                                 type="button"
-                                onClick={() => onRequestSettlePayment({ guide: g })}
+                                onClick={() => {
+                                  const linkedInv = invoices.find(
+                                    (inv) => inv.id === g.invoiceId || inv.guideId === g.id
+                                  );
+                                  onRequestSettlePayment({ guide: g, invoice: linkedInv || undefined });
+                                }}
                                 className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg transition-colors cursor-pointer shadow-2xs"
                                 title="Confirmar pagamento recebido e emitir recibo"
                               >
@@ -1389,7 +1418,12 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                 </h3>
               </div>
               <button
-                onClick={() => setIsConfirmEmitModalOpen(false)}
+                onClick={() => {
+                  if (!isIssuing) {
+                    setIsConfirmEmitModalOpen(false);
+                    setIssueError(null);
+                  }
+                }}
                 className="text-slate-400 hover:text-slate-700 cursor-pointer p-1"
               >
                 ✕
@@ -1462,13 +1496,23 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                   ✓ Na próxima tela será exibido o <strong>QR Code Pix</strong> para recebimento, devendo o atendente dar baixa manual após o pagamento.
                 </p>
               </div>
+
+              {issueError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-xs text-rose-800">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{issueError}</span>
+                </div>
+              )}
             </div>
 
             <div className="pt-4 mt-3 border-t border-slate-100 flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 disabled={isIssuing}
-                onClick={() => setIsConfirmEmitModalOpen(false)}
+                onClick={() => {
+                  setIsConfirmEmitModalOpen(false);
+                  setIssueError(null);
+                }}
                 className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
               >
                 Voltar / Ajustar
@@ -1625,8 +1669,11 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                     type="button"
                     onClick={() => {
                       const guideToPay = pixModalGuide;
+                      const linkedInv = invoices.find(
+                        (inv) => inv.id === guideToPay.invoiceId || inv.guideId === guideToPay.id
+                      );
                       setPixModalGuide(null);
-                      onRequestSettlePayment({ guide: guideToPay });
+                      onRequestSettlePayment({ guide: guideToPay, invoice: linkedInv || undefined });
                     }}
                     className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
                   >

@@ -14,12 +14,10 @@ import {
   calculateMonthlyAdhesionsAndChurn,
   MonthlyAdhesionChurnPoint,
 } from '../utils/formatters';
-import { TrendingUp, UserPlus, AlertCircle } from 'lucide-react';
+import { TrendingUp, AlertCircle } from 'lucide-react';
 
 interface AdhesionsChurnWidgetProps {
   clients: Client[];
-  onOpenNewClient: () => void;
-  canCreateClient?: boolean;
 }
 
 const formatPercentPTBR = (value: number): string => {
@@ -100,8 +98,6 @@ const CustomChartTooltip: React.FC<CustomTooltipProps> = ({ active, payload }) =
 
 export const AdhesionsChurnWidget: React.FC<AdhesionsChurnWidgetProps> = ({
   clients,
-  onOpenNewClient,
-  canCreateClient = true,
 }) => {
   const [monthsRange, setMonthsRange] = useState<6 | 12>(6);
 
@@ -223,16 +219,6 @@ export const AdhesionsChurnWidget: React.FC<AdhesionsChurnWidgetProps> = ({
           <p className="text-xs text-slate-500 mt-1 max-w-md">
             As barras de novas adesões e a curva de taxa de cancelamento são exibidas automaticamente conforme novos contratos conveniados forem registrados.
           </p>
-          {canCreateClient && (
-            <button
-              type="button"
-              onClick={onOpenNewClient}
-              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Cadastrar Primeiro Conveniado</span>
-            </button>
-          )}
         </div>
       ) : (
         <div className="space-y-3">

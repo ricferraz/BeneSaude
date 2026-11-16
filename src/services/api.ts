@@ -573,19 +573,47 @@ export async function deletePlanApi(planId: string): Promise<boolean> {
 /**
  * Cria uma Guia de Atendimento e opcionalmente sua fatura vinculada
  */
+export interface SaveMedicalGuideResult {
+  success: boolean;
+  isNetworkError?: boolean;
+  error?: string;
+  guide?: MedicalGuide;
+  invoice?: Invoice;
+}
+
 export async function saveMedicalGuideApi(
   guide: MedicalGuide,
   invoice?: Invoice
-): Promise<{ success: boolean; error?: string }> {
+): Promise<SaveMedicalGuideResult> {
   try {
     const res = await fetch('/api/guides', {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ guide, invoice }),
     });
-    return await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.success === false) {
+      return {
+        success: false,
+        isNetworkError: false,
+        error:
+          data?.error ||
+          data?.message ||
+          `Erro HTTP ${res.status} ao emitir a guia médica no servidor.`,
+      };
+    }
+    return {
+      success: true,
+      guide: data?.guide || guide,
+      invoice: data?.invoice || invoice,
+    };
   } catch (err: any) {
-    return { success: false, error: err.message || String(err) };
+    console.warn('Falha de rede ao salvar guia médica no PostgreSQL:', err);
+    return {
+      success: false,
+      isNetworkError: true,
+      error: err?.message || 'Sem conexão com o servidor.',
+    };
   }
 }
 

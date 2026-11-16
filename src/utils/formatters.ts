@@ -994,7 +994,7 @@ export const calculateMonthlyAdhesionsAndChurn = (
 };
 
 /**
- * Valida se o operador logado possui permissão explícita para visualizar o widget de Adesões & Churn no Painel Geral.
+ * Valida se o operador logado possui permissão explícita para visualizar o widget de Adesões & Churn no Dashboard Gerencial.
  * Respeita 100% as permissões granulares configuradas por usuário (independente do rótulo do Perfil base).
  */
 export const canViewDashboardAdhesionsChurnWidget = (
@@ -1376,11 +1376,11 @@ export type AppTabId =
 export const getPermittedTabs = (user: PermissionSubject): AppTabId[] => {
   if (!user || user.active === false) return [];
   const tabs: AppTabId[] = [];
-  if (canViewDashboard(user)) tabs.push('dashboard');
   if (canViewClients(user)) tabs.push('clients');
   if (canAccessGuidesModule(user)) tabs.push('guides');
   if (canAccessBillingModule(user)) tabs.push('billing');
   if (canViewCards(user)) tabs.push('cards');
+  if (canViewDashboard(user)) tabs.push('dashboard');
   if (canViewReports(user)) tabs.push('reports');
   if (canAccessSystemModule(user)) tabs.push('cadastros');
   return tabs;
@@ -1614,6 +1614,160 @@ export const computeMonthlyEmployeeSummary = (
   });
 };
 
+export interface MonthlyReceivedRevenuePoint {
+  monthKey: string;              // YYYY-MM
+  shortLabel: string;            // Ex: Nov/26
+  fullMonthLabel: string;        // Ex: Novembro de 2026
+  mensalidadesAmount: number;    // Faturas pagas de mensalidades/planos
+  guidesAmount: number;          // Faturas pagas vinculadas a guias médicas (guideId)
+  totalAmount: number;           // Receita total recebida no mês
+  mensalidadesCount: number;
+  guidesCount: number;
+  paidCount: number;
+  variationPercent: number | null; // Variação % comparada ao mês anterior
+}
 
+export interface MonthlyReceivedRevenueSeriesResult {
+  points: MonthlyReceivedRevenuePoint[];
+  totalReceivedAmount: number;
+  totalMensalidadesAmount: number;
+  totalGuidesAmount: number;
+  averageMonthlyAmount: number;
+  totalPaidCount: number;
+  fallbackDueDateCount: number;
+}
 
+/**
+ * Calcula a série comparativa dos últimos 6 meses de receitas recebidas,
+ * filtrando exclusivamente faturas com status 'paid' e agrupando pela data da baixa (paidAt).
+ * Separa mensalidades de convênio vs. guias de atendimento (guideId).
+ */
+export const calculateMonthlyReceivedRevenueSeries = (
+  invoices: Invoice[] = [],
+  monthsCount: number = 6,
+  referenceDateIso?: string
+): MonthlyReceivedRevenueSeriesResult => {
+  const todayIso = referenceDateIso || getCurrentDateIsoBR();
+  const [refYearStr, refMonthStr] = todayIso.split('-');
+  const refYear = parseInt(refYearStr, 10) || new Date().getFullYear();
+  const refMonth = parseInt(refMonthStr, 10) || (new Date().getMonth() + 1);
 
+  const buckets = new Map<
+    string,
+    {
+      mensalidadesAmount: number;
+      guidesAmount: number;
+      mensalidadesCount: number;
+      guidesCount: number;
+    }
+  >();
+
+  const monthOrder: Array<{
+    monthKey: string;
+    shortLabel: string;
+    fullMonthLabel: string;
+  }> = [];
+
+  for (let offset = monthsCount - 1; offset >= 0; offset--) {
+    let targetMonth = refMonth - offset;
+    let targetYear = refYear;
+    while (targetMonth <= 0) {
+      targetMonth += 12;
+      targetYear -= 1;
+    }
+
+    const monthKey = `${targetYear}-${String(targetMonth).padStart(2, '0')}`;
+    const shortLabel = `${SHORT_MONTH_NAMES[targetMonth - 1]}/${String(targetYear).slice(-2)}`;
+    const fullMonthLabel = `${MONTH_NAMES[targetMonth - 1]} de ${targetYear}`;
+
+    monthOrder.push({ monthKey, shortLabel, fullMonthLabel });
+    buckets.set(monthKey, {
+      mensalidadesAmount: 0,
+      guidesAmount: 0,
+      mensalidadesCount: 0,
+      guidesCount: 0,
+    });
+  }
+
+  let fallbackDueDateCount = 0;
+
+  for (const inv of invoices) {
+    // Filtro rigoroso: apenas faturas com status 'paid'
+    if (!inv || inv.status !== 'paid') continue;
+
+    const paidIso = normalizeDateToIso(inv.paidAt);
+    const effectiveIso = paidIso || normalizeDateToIso(inv.dueDate);
+    if (!effectiveIso) continue;
+
+    const monthKey = effectiveIso.slice(0, 7);
+    const bucket = buckets.get(monthKey);
+    if (!bucket) continue;
+
+    if (!paidIso) {
+      fallbackDueDateCount += 1;
+    }
+
+    const amount = Number(inv.totalAmount || 0);
+    const isGuideOrigin = Boolean(inv.guideId || (inv.id && inv.id.startsWith('inv_gui_')));
+
+    if (isGuideOrigin) {
+      bucket.guidesAmount += amount;
+      bucket.guidesCount += 1;
+    } else {
+      bucket.mensalidadesAmount += amount;
+      bucket.mensalidadesCount += 1;
+    }
+  }
+
+  const points: MonthlyReceivedRevenuePoint[] = monthOrder.map((meta, idx) => {
+    const b = buckets.get(meta.monthKey)!;
+    const mensalidadesAmount = Number(b.mensalidadesAmount.toFixed(2));
+    const guidesAmount = Number(b.guidesAmount.toFixed(2));
+    const totalAmount = Number((mensalidadesAmount + guidesAmount).toFixed(2));
+    const paidCount = b.mensalidadesCount + b.guidesCount;
+
+    let variationPercent: number | null = null;
+    if (idx > 0) {
+      const prevMeta = monthOrder[idx - 1];
+      const prevBucket = buckets.get(prevMeta.monthKey)!;
+      const prevTotal = Number((prevBucket.mensalidadesAmount + prevBucket.guidesAmount).toFixed(2));
+      if (prevTotal > 0) {
+        variationPercent = Number((((totalAmount - prevTotal) / prevTotal) * 100).toFixed(1));
+      }
+    }
+
+    return {
+      monthKey: meta.monthKey,
+      shortLabel: meta.shortLabel,
+      fullMonthLabel: meta.fullMonthLabel,
+      mensalidadesAmount,
+      guidesAmount,
+      totalAmount,
+      mensalidadesCount: b.mensalidadesCount,
+      guidesCount: b.guidesCount,
+      paidCount,
+      variationPercent,
+    };
+  });
+
+  const totalMensalidadesAmount = Number(
+    points.reduce((acc, p) => acc + p.mensalidadesAmount, 0).toFixed(2)
+  );
+  const totalGuidesAmount = Number(
+    points.reduce((acc, p) => acc + p.guidesAmount, 0).toFixed(2)
+  );
+  const totalReceivedAmount = Number((totalMensalidadesAmount + totalGuidesAmount).toFixed(2));
+  const totalPaidCount = points.reduce((acc, p) => acc + p.paidCount, 0);
+  const averageMonthlyAmount =
+    points.length > 0 ? Number((totalReceivedAmount / points.length).toFixed(2)) : 0;
+
+  return {
+    points,
+    totalReceivedAmount,
+    totalMensalidadesAmount,
+    totalGuidesAmount,
+    averageMonthlyAmount,
+    totalPaidCount,
+    fallbackDueDateCount,
+  };
+};

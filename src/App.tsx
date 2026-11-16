@@ -149,7 +149,7 @@ export default function App() {
   // Navegação iniciada automaticamente na primeira aba autorizada do operador
   const [currentTab, setCurrentTab] = useState<string>(() => {
     const stored = getStoredCurrentUser();
-    return getFirstPermittedTab(stored) || "dashboard";
+    return getFirstPermittedTab(stored) || "clients";
   });
 
   // Modais de Clientes e Faturamento
@@ -433,7 +433,7 @@ export default function App() {
     setCurrentUser(user);
     setStoredCurrentUser(user, rememberMe);
     setIsSwitchUserModalOpen(false);
-    setCurrentTab(getFirstPermittedTab(user) || "dashboard");
+    setCurrentTab(getFirstPermittedTab(user) || "clients");
 
     // Reidrata os dados autorizados com o Bearer Token da sessão recém-autenticada
     try {
@@ -1068,11 +1068,6 @@ export default function App() {
             setCurrentTab(firstPermittedTab);
           }
         }}
-        onOpenNewClient={() => {
-          if (!canCreateClients) return;
-          setInitialClientForNewModal(null);
-          setIsNewClientModalOpen(true);
-        }}
         overdueCount={overdueInvoicesCount}
         guidesCount={guides.length}
         settings={settings}
@@ -1084,18 +1079,6 @@ export default function App() {
 
       {/* Sub-header móvel para navegação limpa em telas menores (somente menus permitidos) */}
       <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto px-4 py-2.5 bg-white border-b border-slate-200">
-        {canAccessDashboard && (
-          <button
-            onClick={() => setCurrentTab("dashboard")}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-              currentTab === "dashboard"
-                ? "bg-sky-600 text-white font-semibold"
-                : "text-slate-600"
-            }`}
-          >
-            Painel
-          </button>
-        )}
         {canAccessClients && (
           <button
             onClick={() => setCurrentTab("clients")}
@@ -1143,6 +1126,18 @@ export default function App() {
             }`}
           >
             Carteirinhas
+          </button>
+        )}
+        {canAccessDashboard && (
+          <button
+            onClick={() => setCurrentTab("dashboard")}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
+              currentTab === "dashboard"
+                ? "bg-sky-600 text-white font-semibold"
+                : "text-slate-600"
+            }`}
+          >
+            Dashboard Gerencial
           </button>
         )}
         {canAccessReports && (
@@ -1207,11 +1202,6 @@ export default function App() {
                 setReportsInitialModel("dependents_age_limit");
               }
               setCurrentTab(tab);
-            }}
-            onOpenNewClient={() => {
-              if (!canCreateClients) return;
-              setInitialClientForNewModal(null);
-              setIsNewClientModalOpen(true);
             }}
             onSelectClient={(c) => {
               if (canAccessClients) setSelectedClientForDetail(c);
@@ -1330,10 +1320,10 @@ export default function App() {
                 não possui permissão para visualizar relatórios gerenciais e analíticos do sistema.
               </p>
               <button
-                onClick={() => setCurrentTab("dashboard")}
+                onClick={() => firstPermittedTab && setCurrentTab(firstPermittedTab)}
                 className="cursor-pointer rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-700"
               >
-                Voltar ao Painel Geral
+                Voltar à Tela Inicial
               </button>
             </div>
           ))}
@@ -1394,10 +1384,10 @@ export default function App() {
                 usuários, planos ou parceiros do sistema.
               </p>
               <button
-                onClick={() => setCurrentTab("dashboard")}
+                onClick={() => firstPermittedTab && setCurrentTab(firstPermittedTab)}
                 className="cursor-pointer rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-700"
               >
-                Voltar ao Painel Geral
+                Voltar à Tela Inicial
               </button>
             </div>
           ))}

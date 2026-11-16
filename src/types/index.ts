@@ -10,8 +10,8 @@ export type Relationship = 'spouse' | 'child' | 'parent' | 'other';
 export type UserRole = 'admin' | 'supervisor' | 'attendant' | 'developer';
 
 export interface UserPermissions {
-  dashboardView: boolean;               // Visualizar Painel Geral e métricas
-  dashboardAdhesionsChurnView: boolean; // Visualizar widget de adesões e churn no Painel Geral
+  dashboardView: boolean;               // Visualizar Dashboard Gerencial e métricas
+  dashboardAdhesionsChurnView: boolean; // Visualizar widget de adesões e churn no Dashboard Gerencial
   clientsView: boolean;                 // Ver lista de clientes e dependentes
   clientsCreateEdit: boolean;           // Cadastrar e editar clientes
   clientsDelete: boolean;               // Excluir clientes

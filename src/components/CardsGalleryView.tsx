@@ -97,8 +97,8 @@ export const CardsGalleryView: React.FC<CardsGalleryViewProps> = ({
   const hasActiveSearch = trimmedSearch.length >= MIN_SEARCH_CHARS;
   const remainingChars = Math.max(0, MIN_SEARCH_CHARS - trimmedSearch.length);
 
-  // Só filtra e retorna cartões para renderização visual quando houver ao menos 3 caracteres digitados
-  const filteredCards = useMemo(() => {
+  // Etapa 1: Filtra cartões que correspondem ao texto pesquisado (>= 3 caracteres)
+  const searchMatchedCards = useMemo(() => {
     if (!hasActiveSearch) return [];
 
     const lowerQuery = trimmedSearch.toLowerCase();
@@ -118,9 +118,33 @@ export const CardsGalleryView: React.FC<CardsGalleryViewProps> = ({
         digitsQuery.length >= MIN_SEARCH_CHARS &&
         (cardCpfDigits.includes(digitsQuery) || cardNumDigits.includes(digitsQuery));
 
-      const matchSearch = matchText || matchDigits;
-      if (!matchSearch) return false;
+      return matchText || matchDigits;
+    });
+  }, [allCards, trimmedSearch, hasActiveSearch]);
 
+  // Contadores dinâmicos dos botões de filtro refletem exclusivamente o resultado da busca (0 antes de 3 caracteres)
+  const searchFilterStats = useMemo(() => {
+    let titulares = 0;
+    let dependentes = 0;
+    let suspensos = 0;
+    searchMatchedCards.forEach((c) => {
+      if (c.role === 'Titular') titulares += 1;
+      else dependentes += 1;
+      if (c.status === 'overdue' || c.status === 'blocked') suspensos += 1;
+    });
+    return {
+      total: searchMatchedCards.length,
+      titulares,
+      dependentes,
+      suspensos,
+    };
+  }, [searchMatchedCards]);
+
+  // Etapa 2: Aplica o filtro selecionado (Todos, Titulares, Dependentes, Suspensos)
+  const filteredCards = useMemo(() => {
+    if (!hasActiveSearch) return [];
+
+    return searchMatchedCards.filter((card) => {
       const isBlocked = card.status === 'overdue' || card.status === 'blocked';
       if (filterType === 'titular') return card.role === 'Titular';
       if (filterType === 'dependent') return card.role === 'Dependente';
@@ -128,7 +152,7 @@ export const CardsGalleryView: React.FC<CardsGalleryViewProps> = ({
 
       return true;
     });
-  }, [allCards, trimmedSearch, hasActiveSearch, filterType]);
+  }, [searchMatchedCards, hasActiveSearch, filterType]);
 
   const handleClearSearch = () => {
     setSearchTerm('');
@@ -209,7 +233,7 @@ export const CardsGalleryView: React.FC<CardsGalleryViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Todos ({cardStats.total})
+              Todos ({searchFilterStats.total})
             </button>
             <button
               type="button"
@@ -220,7 +244,7 @@ export const CardsGalleryView: React.FC<CardsGalleryViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Titulares ({cardStats.titulares})
+              Titulares ({searchFilterStats.titulares})
             </button>
             <button
               type="button"
@@ -231,7 +255,7 @@ export const CardsGalleryView: React.FC<CardsGalleryViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Dependentes ({cardStats.dependentes})
+              Dependentes ({searchFilterStats.dependentes})
             </button>
             <button
               type="button"
@@ -242,7 +266,7 @@ export const CardsGalleryView: React.FC<CardsGalleryViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Suspensos ({cardStats.suspensos})
+              Suspensos ({searchFilterStats.suspensos})
             </button>
           </div>
         </div>

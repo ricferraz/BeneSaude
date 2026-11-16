@@ -539,19 +539,6 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                     <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={permissions.dashboardView}
-                        onChange={() => handleTogglePermission('dashboardView')}
-                        className="w-4 h-4 text-sky-600 rounded border-slate-300 mt-0.5"
-                      />
-                      <div>
-                        <span className="font-bold text-slate-800 block text-xs">Acessar Painel Geral</span>
-                        <span className="text-[10px] text-slate-500">Métricas gerais, totais e indicadores da empresa</span>
-                      </div>
-                    </label>
-
-                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
-                      <input
-                        type="checkbox"
                         checked={permissions.clientsView}
                         onChange={() => handleTogglePermission('clientsView')}
                         className="w-4 h-4 text-sky-600 rounded border-slate-300 mt-0.5"
@@ -588,7 +575,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                       </div>
                     </label>
 
-                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer sm:col-span-2">
+                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={permissions.cardsView}
@@ -722,13 +709,26 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                     <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
                       <input
                         type="checkbox"
+                        checked={permissions.dashboardView}
+                        onChange={() => handleTogglePermission('dashboardView')}
+                        className="w-4 h-4 text-sky-600 rounded border-slate-300 mt-0.5"
+                      />
+                      <div>
+                        <span className="font-bold text-slate-800 block text-xs">Acessar Dashboard Gerencial</span>
+                        <span className="text-[10px] text-slate-500">Métricas gerais, totais e indicadores da empresa</span>
+                      </div>
+                    </label>
+
+                    <label className="flex items-start gap-2 p-2 border rounded-xl hover:bg-slate-50 cursor-pointer">
+                      <input
+                        type="checkbox"
                         checked={permissions.dashboardAdhesionsChurnView ?? false}
                         onChange={() => handleTogglePermission('dashboardAdhesionsChurnView')}
                         className="w-4 h-4 text-sky-600 rounded border-slate-300 mt-0.5"
                       />
                       <div>
-                        <span className="font-bold text-slate-800 block text-xs">Gráfico de Adesões & Churn (Painel)</span>
-                        <span className="text-[10px] text-slate-500">Exibir widget de evolução mensal de adesões e cancelamentos no Painel Geral</span>
+                        <span className="font-bold text-slate-800 block text-xs">Gráfico de Adesões & Churn (Dashboard)</span>
+                        <span className="text-[10px] text-slate-500">Exibir widget de evolução mensal de adesões e cancelamentos no Dashboard Gerencial</span>
                       </div>
                     </label>
 

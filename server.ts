@@ -121,8 +121,21 @@ app.use((req: Request, _res: Response, next) => {
 /**
  * Resposta de erro segura: mascara detalhes de queries SQL e internals de banco (OWASP A05)
  */
+function isPgStringTruncationError(err: any): boolean {
+  const code = err?.code || err?.cause?.code;
+  return code === '22001';
+}
+
 function sendSafeError(res: Response, statusCode: number, err: any, publicMessage: string) {
-  console.error(`[Security Safe Error] Status ${statusCode}:`, err?.message || err);
+  const pgErr = err?.cause && typeof err.cause === 'object' ? err.cause : err;
+  console.error(`[Security Safe Error] Status ${statusCode}:`, {
+    code: pgErr?.code || err?.code,
+    table: pgErr?.table || err?.table,
+    column: pgErr?.column || err?.column,
+    constraint: pgErr?.constraint || err?.constraint,
+    detail: pgErr?.detail || err?.detail,
+    message: err?.message || pgErr?.message || err,
+  });
   return res.status(statusCode).json({
     success: false,
     error: publicMessage,
@@ -1163,6 +1176,8 @@ app.post('/api/invoices', authenticateToken, requirePermission('billingGenerate'
   if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
 
   const inv = req.body;
+  const normalizedDueDate = normalizeDateToIso(inv.dueDate) || getCurrentDateIsoBR();
+  const normalizedPaidAt = inv.paidAt ? formatDateTimeBR(String(inv.paidAt)) || String(inv.paidAt) : null;
   try {
     await db.insert(invoicesTable).values({
       id: inv.id,
@@ -1170,9 +1185,9 @@ app.post('/api/invoices', authenticateToken, requirePermission('billingGenerate'
       clientId: inv.clientId,
       clientName: inv.clientName,
       clientCpf: inv.clientCpf,
-      clientPhone: inv.clientPhone,
-      referenceMonth: inv.referenceMonth,
-      dueDate: inv.dueDate,
+      clientPhone: inv.clientPhone || '',
+      referenceMonth: String(inv.referenceMonth || 'Mensalidade').slice(0, 100),
+      dueDate: normalizedDueDate,
       baseAmount: inv.baseAmount,
       dependentsCount: inv.dependentsCount || 0,
       chargeableDependentsCount: inv.chargeableDependentsCount || 0,
@@ -1181,7 +1196,7 @@ app.post('/api/invoices', authenticateToken, requirePermission('billingGenerate'
       totalAmount: inv.totalAmount,
       status: inv.status || 'pending',
       paymentMethod: inv.paymentMethod || null,
-      paidAt: inv.paidAt || null,
+      paidAt: normalizedPaidAt,
       pixCode: inv.pixCode || '',
     });
     await syncClientStatusInDb(db, inv.clientId);
@@ -1192,9 +1207,9 @@ app.post('/api/invoices', authenticateToken, requirePermission('billingGenerate'
       entityLabel: `${inv.boletoCode || inv.id} · ${inv.clientName}`,
       summary: `Gerou fatura ${inv.referenceMonth} para ${inv.clientName} (R$ ${Number(inv.totalAmount || 0).toFixed(2)})`,
       beforeData: null,
-      afterData: inv,
+      afterData: { ...inv, dueDate: normalizedDueDate, paidAt: normalizedPaidAt },
     });
-    res.status(201).json({ success: true, invoice: inv });
+    res.status(201).json({ success: true, invoice: { ...inv, dueDate: normalizedDueDate, paidAt: normalizedPaidAt } });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível gerar a fatura.');
   }
@@ -1217,9 +1232,9 @@ app.post('/api/invoices/batch', authenticateToken, requirePermission('billingGen
         clientId: inv.clientId,
         clientName: inv.clientName,
         clientCpf: inv.clientCpf,
-        clientPhone: inv.clientPhone,
-        referenceMonth: inv.referenceMonth,
-        dueDate: inv.dueDate,
+        clientPhone: inv.clientPhone || '',
+        referenceMonth: String(inv.referenceMonth || 'Mensalidade').slice(0, 100),
+        dueDate: normalizeDateToIso(inv.dueDate) || getCurrentDateIsoBR(),
         baseAmount: inv.baseAmount,
         dependentsCount: inv.dependentsCount || 0,
         chargeableDependentsCount: inv.chargeableDependentsCount || 0,
@@ -1228,7 +1243,7 @@ app.post('/api/invoices/batch', authenticateToken, requirePermission('billingGen
         totalAmount: inv.totalAmount,
         status: inv.status || 'pending',
         paymentMethod: inv.paymentMethod || null,
-        paidAt: inv.paidAt || null,
+        paidAt: inv.paidAt ? formatDateTimeBR(String(inv.paidAt)) || String(inv.paidAt) : null,
         pixCode: inv.pixCode || '',
       });
     }
@@ -2137,106 +2152,139 @@ app.post('/api/guides', authenticateToken, requirePermission('guidesCreate'), as
   const { guide, invoice } = req.body;
 
   if (!guide) {
-    return res.status(400).json({ error: 'Dados da guia de atendimento não fornecidos.' });
+    return res.status(400).json({ success: false, error: 'Dados da guia de atendimento não fornecidos.' });
   }
+
+  const normalizedGuide = {
+    ...guide,
+    patientRole: String(guide.patientRole || 'Titular').slice(0, 40),
+    issuedAt: guide.issuedAt ? formatDateTimeBR(String(guide.issuedAt)) || String(guide.issuedAt) : getCurrentDateTimeBR(),
+    validUntil: guide.validUntil ? formatDateBR(String(guide.validUntil)) || String(guide.validUntil) : '',
+    authorizedAt: guide.authorizedAt ? formatDateTimeBR(String(guide.authorizedAt)) || String(guide.authorizedAt) : null,
+    paidAt: guide.paidAt ? formatDateTimeBR(String(guide.paidAt)) || String(guide.paidAt) : null,
+  };
+
+  const normalizedInvoice = invoice
+    ? {
+        ...invoice,
+        referenceMonth: String(invoice.referenceMonth || `Guia ${normalizedGuide.guideNumber}`).slice(0, 100),
+        dueDate: normalizeDateToIso(invoice.dueDate) || getCurrentDateIsoBR(),
+        paidAt: invoice.paidAt ? formatDateTimeBR(String(invoice.paidAt)) || String(invoice.paidAt) : null,
+      }
+    : undefined;
+
+  const persistGuideAndInvoice = async () => {
+    if (!db) return;
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(medicalGuidesTable)
+        .values({
+          id: normalizedGuide.id,
+          guideNumber: normalizedGuide.guideNumber,
+          clientId: normalizedGuide.clientId,
+          clientName: normalizedGuide.clientName,
+          patientName: normalizedGuide.patientName,
+          patientRole: normalizedGuide.patientRole,
+          patientCpf: normalizedGuide.patientCpf || '',
+          cardNumber: normalizedGuide.cardNumber || '',
+          isMember: normalizedGuide.isMember !== false,
+          partnerId: normalizedGuide.partnerId,
+          partnerName: normalizedGuide.partnerName,
+          partnerAddress: normalizedGuide.partnerAddress || '',
+          partnerPhone: normalizedGuide.partnerPhone || '',
+          specialtyId: normalizedGuide.specialtyId,
+          specialtyName: normalizedGuide.specialtyName,
+          category: normalizedGuide.category || 'consultation',
+          costPrice: normalizedGuide.costPrice || 0,
+          privatePrice: normalizedGuide.privatePrice || 0,
+          chargedAmount: normalizedGuide.chargedAmount || 0,
+          savings: normalizedGuide.savings || 0,
+          items: normalizedGuide.items || [],
+          invoiceId: normalizedGuide.invoiceId || normalizedInvoice?.id || '',
+          paymentStatus: normalizedGuide.paymentStatus || 'pending',
+          paymentMethod: normalizedGuide.paymentMethod || 'pix',
+          issuedAt: normalizedGuide.issuedAt,
+          validUntil: normalizedGuide.validUntil,
+          hasOverdueAlert: normalizedGuide.hasOverdueAlert || false,
+          authorizedByUserId: normalizedGuide.authorizedByUserId || null,
+          authorizedByUserName: normalizedGuide.authorizedByUserName || null,
+          authorizedAt: normalizedGuide.authorizedAt,
+          overrideJustification: normalizedGuide.overrideJustification || null,
+          receivedByUserId: normalizedGuide.receivedByUserId || null,
+          receivedByUserName: normalizedGuide.receivedByUserName || null,
+          paidAt: normalizedGuide.paidAt,
+          status: normalizedGuide.status || 'active',
+          notes: normalizedGuide.notes || '',
+        })
+        .onConflictDoNothing();
+
+      // Se foi solicitado criar fatura avulsa no Financeiro
+      if (normalizedInvoice) {
+        await tx
+          .insert(invoicesTable)
+          .values({
+            id: normalizedInvoice.id,
+            boletoCode: normalizedInvoice.boletoCode || String(normalizedInvoice.id),
+            clientId: normalizedInvoice.clientId,
+            clientName: normalizedInvoice.clientName,
+            clientCpf: normalizedInvoice.clientCpf || '',
+            clientPhone: normalizedInvoice.clientPhone || '',
+            referenceMonth: normalizedInvoice.referenceMonth,
+            dueDate: normalizedInvoice.dueDate,
+            baseAmount: normalizedInvoice.baseAmount ?? normalizedGuide.chargedAmount,
+            dependentsCount: 0,
+            chargeableDependentsCount: 0,
+            exemptDependentsCount: 0,
+            dependentsAmount: 0,
+            totalAmount: normalizedInvoice.totalAmount ?? normalizedGuide.chargedAmount,
+            status: normalizedInvoice.status || 'pending',
+            paymentMethod: normalizedInvoice.paymentMethod || 'pix',
+            paidAt: normalizedInvoice.paidAt,
+            pixCode: normalizedInvoice.pixCode || '',
+            guideId: normalizedGuide.id,
+            receivedByUserId: normalizedInvoice.receivedByUserId || null,
+            receivedByUserName: normalizedInvoice.receivedByUserName || null,
+          })
+          .onConflictDoNothing();
+      }
+    });
+  };
 
   try {
     if (db) {
-      await db.transaction(async (tx) => {
-        await tx
-          .insert(medicalGuidesTable)
-          .values({
-            id: guide.id,
-            guideNumber: guide.guideNumber,
-            clientId: guide.clientId,
-            clientName: guide.clientName,
-            patientName: guide.patientName,
-            patientRole: guide.patientRole || 'Titular',
-            patientCpf: guide.patientCpf,
-            cardNumber: guide.cardNumber,
-            isMember: guide.isMember !== false,
-            partnerId: guide.partnerId,
-            partnerName: guide.partnerName,
-            partnerAddress: guide.partnerAddress || '',
-            partnerPhone: guide.partnerPhone || '',
-            specialtyId: guide.specialtyId,
-            specialtyName: guide.specialtyName,
-            category: guide.category || 'consultation',
-            costPrice: guide.costPrice || 0,
-            privatePrice: guide.privatePrice || 0,
-            chargedAmount: guide.chargedAmount || 0,
-            savings: guide.savings || 0,
-            items: guide.items || [],
-            invoiceId: guide.invoiceId || invoice?.id || '',
-            paymentStatus: guide.paymentStatus || 'pending',
-            paymentMethod: guide.paymentMethod || 'pix',
-            issuedAt: guide.issuedAt,
-            validUntil: guide.validUntil,
-            hasOverdueAlert: guide.hasOverdueAlert || false,
-            authorizedByUserId: guide.authorizedByUserId || null,
-            authorizedByUserName: guide.authorizedByUserName || null,
-            authorizedAt: guide.authorizedAt || null,
-            overrideJustification: guide.overrideJustification || null,
-            receivedByUserId: guide.receivedByUserId || null,
-            receivedByUserName: guide.receivedByUserName || null,
-            paidAt: guide.paidAt || null,
-            status: guide.status || 'active',
-            notes: guide.notes || '',
-          })
-          .onConflictDoNothing();
-
-        // Se foi solicitado criar fatura avulsa no Financeiro
-        if (invoice) {
-          await tx
-            .insert(invoicesTable)
-            .values({
-              id: invoice.id,
-              boletoCode: invoice.boletoCode,
-              clientId: invoice.clientId,
-              clientName: invoice.clientName,
-              clientCpf: invoice.clientCpf,
-              clientPhone: invoice.clientPhone || '',
-              referenceMonth: invoice.referenceMonth || `Guia ${guide.guideNumber}`,
-              dueDate: invoice.dueDate,
-              baseAmount: invoice.baseAmount || guide.chargedAmount,
-              dependentsCount: 0,
-              chargeableDependentsCount: 0,
-              exemptDependentsCount: 0,
-              dependentsAmount: 0,
-              totalAmount: invoice.totalAmount || guide.chargedAmount,
-              status: invoice.status || 'pending',
-              paymentMethod: invoice.paymentMethod || 'pix',
-              paidAt: invoice.paidAt || null,
-              pixCode: invoice.pixCode || '',
-              guideId: guide.id,
-              receivedByUserId: invoice.receivedByUserId || null,
-              receivedByUserName: invoice.receivedByUserName || null,
-            })
-            .onConflictDoNothing();
+      try {
+        await persistGuideAndInvoice();
+      } catch (dbErr) {
+        if (isPgStringTruncationError(dbErr)) {
+          console.warn('Erro 22001 detectado ao emitir guia. Executando migração automática de schema e tentando novamente...');
+          await ensureDatabaseTables();
+          await persistGuideAndInvoice();
+        } else {
+          throw dbErr;
         }
-      });
-    } else {
-      if (!INITIAL_GUIDES.some((g) => g.id === guide.id)) {
-        INITIAL_GUIDES.unshift(guide);
       }
-      if (invoice && !INITIAL_INVOICES.some((i) => i.id === invoice.id)) {
-        INITIAL_INVOICES.unshift(invoice);
+    } else {
+      if (!INITIAL_GUIDES.some((g) => g.id === normalizedGuide.id)) {
+        INITIAL_GUIDES.unshift(normalizedGuide);
+      }
+      if (normalizedInvoice && !INITIAL_INVOICES.some((i) => i.id === normalizedInvoice.id)) {
+        INITIAL_INVOICES.unshift(normalizedInvoice);
       }
     }
 
     await recordAuditLog(db, req, {
       module: 'guides',
-      action: guide.hasOverdueAlert ? 'authorize_override' : 'create',
-      entityId: guide.id,
-      entityLabel: `${guide.guideNumber} · ${guide.patientName}`,
-      summary: guide.hasOverdueAlert
-        ? `Emitiu guia ${guide.guideNumber} com autorização de exceção (${guide.authorizedByUserName || 'Supervisor'}) para ${guide.patientName}`
-        : `Emitiu guia médica ${guide.guideNumber} para ${guide.patientName} (${guide.partnerName})`,
+      action: normalizedGuide.hasOverdueAlert ? 'authorize_override' : 'create',
+      entityId: normalizedGuide.id,
+      entityLabel: `${normalizedGuide.guideNumber} · ${normalizedGuide.patientName}`,
+      summary: normalizedGuide.hasOverdueAlert
+        ? `Emitiu guia ${normalizedGuide.guideNumber} com autorização de exceção (${normalizedGuide.authorizedByUserName || 'Supervisor'}) para ${normalizedGuide.patientName}`
+        : `Emitiu guia médica ${normalizedGuide.guideNumber} para ${normalizedGuide.patientName} (${normalizedGuide.partnerName})`,
       beforeData: null,
-      afterData: guide,
+      afterData: normalizedGuide,
     });
 
-    res.status(201).json({ success: true, guide, invoice });
+    res.status(201).json({ success: true, guide: normalizedGuide, invoice: normalizedInvoice });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível emitir a guia médica.');
   }
@@ -2255,6 +2303,8 @@ app.put('/api/guides/:id', authenticateToken, requirePermission('guidesCreate'),
     guide.receivedByUserName = effectiveUser.name;
   }
 
+  const normalizedPaidAt = guide.paidAt ? formatDateTimeBR(String(guide.paidAt)) || String(guide.paidAt) : null;
+
   try {
     let beforeGuide: any = null;
     if (db) {
@@ -2266,7 +2316,7 @@ app.put('/api/guides/:id', authenticateToken, requirePermission('guidesCreate'),
           .set({
             paymentStatus: guide.paymentStatus,
             paymentMethod: guide.paymentMethod,
-            paidAt: guide.paidAt,
+            paidAt: normalizedPaidAt,
             receivedByUserId: guide.receivedByUserId,
             receivedByUserName: guide.receivedByUserName,
             status: guide.status,
@@ -2282,7 +2332,7 @@ app.put('/api/guides/:id', authenticateToken, requirePermission('guidesCreate'),
               .set({
                 status: 'paid',
                 paymentMethod: guide.paymentMethod,
-                paidAt: guide.paidAt,
+                paidAt: normalizedPaidAt,
                 receivedByUserId: guide.receivedByUserId,
                 receivedByUserName: guide.receivedByUserName,
               })
@@ -2293,7 +2343,7 @@ app.put('/api/guides/:id', authenticateToken, requirePermission('guidesCreate'),
               .set({
                 status: 'paid',
                 paymentMethod: guide.paymentMethod,
-                paidAt: guide.paidAt,
+                paidAt: normalizedPaidAt,
                 receivedByUserId: guide.receivedByUserId,
                 receivedByUserName: guide.receivedByUserName,
               })
@@ -2432,199 +2482,213 @@ async function executeAtomicPaymentSettlement(
     let newClientStatus: string | null = null;
 
     if (db) {
-      const txResult = await db.transaction(async (tx) => {
-        let curInv: any = null;
-        let curGuide: any = null;
+      const runSettlementTransaction = async () =>
+        db.transaction(async (tx) => {
+          let curInv: any = null;
+          let curGuide: any = null;
 
-        // 1. Localiza registros existentes em invoices e medical_guides
-        if (requestedInvoiceId) {
-          const invRows = await tx.select().from(invoicesTable).where(eq(invoicesTable.id, requestedInvoiceId));
-          curInv = invRows[0] || null;
-        }
-        if (requestedGuideId) {
-          const guideRows = await tx.select().from(medicalGuidesTable).where(eq(medicalGuidesTable.id, requestedGuideId));
-          curGuide = guideRows[0] || null;
-        }
-
-        // Busca cruzada pelo vínculo
-        if (!curGuide && (curInv?.guideId || curInv?.id)) {
-          if (curInv?.guideId) {
-            const gRows = await tx.select().from(medicalGuidesTable).where(eq(medicalGuidesTable.id, curInv.guideId));
-            curGuide = gRows[0] || null;
+          // 1. Localiza registros existentes em invoices e medical_guides
+          if (requestedInvoiceId) {
+            const invRows = await tx.select().from(invoicesTable).where(eq(invoicesTable.id, requestedInvoiceId));
+            curInv = invRows[0] || null;
           }
-          if (!curGuide && curInv?.id) {
-            const gRows = await tx.select().from(medicalGuidesTable).where(eq(medicalGuidesTable.invoiceId, curInv.id));
-            curGuide = gRows[0] || null;
+          if (requestedGuideId) {
+            const guideRows = await tx.select().from(medicalGuidesTable).where(eq(medicalGuidesTable.id, requestedGuideId));
+            curGuide = guideRows[0] || null;
           }
-        }
-        if (!curInv && (curGuide?.invoiceId || curGuide?.id)) {
-          if (curGuide?.invoiceId) {
-            const iRows = await tx.select().from(invoicesTable).where(eq(invoicesTable.id, curGuide.invoiceId));
-            curInv = iRows[0] || null;
+
+          // Busca cruzada pelo vínculo
+          if (!curGuide && (curInv?.guideId || curInv?.id)) {
+            if (curInv?.guideId) {
+              const gRows = await tx.select().from(medicalGuidesTable).where(eq(medicalGuidesTable.id, curInv.guideId));
+              curGuide = gRows[0] || null;
+            }
+            if (!curGuide && curInv?.id) {
+              const gRows = await tx.select().from(medicalGuidesTable).where(eq(medicalGuidesTable.invoiceId, curInv.id));
+              curGuide = gRows[0] || null;
+            }
           }
-          if (!curInv && curGuide?.id) {
-            const iRows = await tx.select().from(invoicesTable).where(eq(invoicesTable.guideId, curGuide.id));
-            curInv = iRows[0] || null;
+          if (!curInv && (curGuide?.invoiceId || curGuide?.id)) {
+            if (curGuide?.invoiceId) {
+              const iRows = await tx.select().from(invoicesTable).where(eq(invoicesTable.id, curGuide.invoiceId));
+              curInv = iRows[0] || null;
+            }
+            if (!curInv && curGuide?.id) {
+              const iRows = await tx.select().from(invoicesTable).where(eq(invoicesTable.guideId, curGuide.id));
+              curInv = iRows[0] || null;
+            }
           }
-        }
 
-        // Bloqueia usuário com apenas guidesCreate de liquidar fatura mensal comum (não vinculada a guia)
-        const isGuideLinked = Boolean(curGuide || curInv?.guideId || requestedGuideId);
-        if (!hasBillingSettle && !isGuideLinked) {
-          return { forbidden: true as const };
-        }
+          // Bloqueia usuário com apenas guidesCreate de liquidar fatura mensal comum (não vinculada a guia)
+          const isGuideLinked = Boolean(curGuide || curInv?.guideId || requestedGuideId);
+          if (!hasBillingSettle && !isGuideLinked) {
+            return { forbidden: true as const };
+          }
 
-        // 2. Hidratação segura a partir do snapshot caso a emissão ainda não estivesse persistida no banco
-        if (!curGuide && guideSnapshot && guideSnapshot.id) {
-          const preGuideStatus = guideSnapshot.paymentStatus === 'paid' ? 'pending' : (guideSnapshot.paymentStatus || 'pending');
-          await tx
-            .insert(medicalGuidesTable)
-            .values({
-              id: guideSnapshot.id,
-              guideNumber: guideSnapshot.guideNumber,
-              clientId: guideSnapshot.clientId,
-              clientName: guideSnapshot.clientName,
-              patientName: guideSnapshot.patientName,
-              patientRole: guideSnapshot.patientRole || 'Titular',
-              patientCpf: guideSnapshot.patientCpf || '',
-              cardNumber: guideSnapshot.cardNumber || '',
-              isMember: guideSnapshot.isMember !== false,
-              partnerId: guideSnapshot.partnerId,
-              partnerName: guideSnapshot.partnerName,
-              partnerAddress: guideSnapshot.partnerAddress || '',
-              partnerPhone: guideSnapshot.partnerPhone || '',
-              specialtyId: guideSnapshot.specialtyId,
-              specialtyName: guideSnapshot.specialtyName,
-              category: guideSnapshot.category || 'consultation',
-              costPrice: Number(guideSnapshot.costPrice || 0),
-              privatePrice: Number(guideSnapshot.privatePrice || 0),
-              chargedAmount: Number(guideSnapshot.chargedAmount || 0),
-              savings: Number(guideSnapshot.savings || 0),
-              items: guideSnapshot.items || [],
-              invoiceId: guideSnapshot.invoiceId || requestedInvoiceId || '',
-              paymentStatus: preGuideStatus,
-              paymentMethod: guideSnapshot.paymentMethod || finalMethod,
-              issuedAt: guideSnapshot.issuedAt || finalPaidAt,
-              validUntil: guideSnapshot.validUntil || '',
-              hasOverdueAlert: Boolean(guideSnapshot.hasOverdueAlert),
-              authorizedByUserId: guideSnapshot.authorizedByUserId || null,
-              authorizedByUserName: guideSnapshot.authorizedByUserName || null,
-              authorizedAt: guideSnapshot.authorizedAt || null,
-              overrideJustification: guideSnapshot.overrideJustification || null,
-              receivedByUserId: null,
-              receivedByUserName: null,
-              paidAt: null,
-              status: guideSnapshot.status || 'active',
-              notes: guideSnapshot.notes || '',
-            })
-            .onConflictDoNothing();
-          const hydratedGuideRows = await tx
-            .select()
-            .from(medicalGuidesTable)
-            .where(eq(medicalGuidesTable.id, guideSnapshot.id));
-          curGuide = hydratedGuideRows[0] || null;
-        }
+          // 2. Hidratação segura a partir do snapshot caso a emissão ainda não estivesse persistida no banco
+          if (!curGuide && guideSnapshot && guideSnapshot.id) {
+            const preGuideStatus = guideSnapshot.paymentStatus === 'paid' ? 'pending' : (guideSnapshot.paymentStatus || 'pending');
+            await tx
+              .insert(medicalGuidesTable)
+              .values({
+                id: guideSnapshot.id,
+                guideNumber: guideSnapshot.guideNumber,
+                clientId: guideSnapshot.clientId,
+                clientName: guideSnapshot.clientName,
+                patientName: guideSnapshot.patientName,
+                patientRole: String(guideSnapshot.patientRole || 'Titular').slice(0, 40),
+                patientCpf: guideSnapshot.patientCpf || '',
+                cardNumber: guideSnapshot.cardNumber || '',
+                isMember: guideSnapshot.isMember !== false,
+                partnerId: guideSnapshot.partnerId,
+                partnerName: guideSnapshot.partnerName,
+                partnerAddress: guideSnapshot.partnerAddress || '',
+                partnerPhone: guideSnapshot.partnerPhone || '',
+                specialtyId: guideSnapshot.specialtyId,
+                specialtyName: guideSnapshot.specialtyName,
+                category: guideSnapshot.category || 'consultation',
+                costPrice: Number(guideSnapshot.costPrice || 0),
+                privatePrice: Number(guideSnapshot.privatePrice || 0),
+                chargedAmount: Number(guideSnapshot.chargedAmount || 0),
+                savings: Number(guideSnapshot.savings || 0),
+                items: guideSnapshot.items || [],
+                invoiceId: guideSnapshot.invoiceId || requestedInvoiceId || '',
+                paymentStatus: preGuideStatus,
+                paymentMethod: guideSnapshot.paymentMethod || finalMethod,
+                issuedAt: guideSnapshot.issuedAt ? formatDateTimeBR(String(guideSnapshot.issuedAt)) || String(guideSnapshot.issuedAt) : finalPaidAt,
+                validUntil: guideSnapshot.validUntil ? formatDateBR(String(guideSnapshot.validUntil)) || String(guideSnapshot.validUntil) : '',
+                hasOverdueAlert: Boolean(guideSnapshot.hasOverdueAlert),
+                authorizedByUserId: guideSnapshot.authorizedByUserId || null,
+                authorizedByUserName: guideSnapshot.authorizedByUserName || null,
+                authorizedAt: guideSnapshot.authorizedAt ? formatDateTimeBR(String(guideSnapshot.authorizedAt)) || String(guideSnapshot.authorizedAt) : null,
+                overrideJustification: guideSnapshot.overrideJustification || null,
+                receivedByUserId: null,
+                receivedByUserName: null,
+                paidAt: null,
+                status: guideSnapshot.status || 'active',
+                notes: guideSnapshot.notes || '',
+              })
+              .onConflictDoNothing();
+            const hydratedGuideRows = await tx
+              .select()
+              .from(medicalGuidesTable)
+              .where(eq(medicalGuidesTable.id, guideSnapshot.id));
+            curGuide = hydratedGuideRows[0] || null;
+          }
 
-        if (!curInv && invoiceSnapshot && invoiceSnapshot.id) {
-          const preInvStatus = invoiceSnapshot.status === 'paid' ? 'pending' : (invoiceSnapshot.status || 'pending');
-          await tx
-            .insert(invoicesTable)
-            .values({
-              id: invoiceSnapshot.id,
-              boletoCode: invoiceSnapshot.boletoCode || String(invoiceSnapshot.id),
-              clientId: invoiceSnapshot.clientId,
-              clientName: invoiceSnapshot.clientName,
-              clientCpf: invoiceSnapshot.clientCpf || '',
-              clientPhone: invoiceSnapshot.clientPhone || '',
-              referenceMonth: invoiceSnapshot.referenceMonth || 'Avulso',
-              dueDate: invoiceSnapshot.dueDate || getCurrentDateIsoBR(),
-              baseAmount: Number(invoiceSnapshot.baseAmount ?? invoiceSnapshot.totalAmount ?? 0),
-              dependentsCount: Number(invoiceSnapshot.dependentsCount || 0),
-              chargeableDependentsCount: Number(invoiceSnapshot.chargeableDependentsCount || 0),
-              exemptDependentsCount: Number(invoiceSnapshot.exemptDependentsCount || 0),
-              dependentsAmount: Number(invoiceSnapshot.dependentsAmount || 0),
-              totalAmount: Number(invoiceSnapshot.totalAmount || 0),
-              status: preInvStatus,
-              paymentMethod: invoiceSnapshot.paymentMethod || finalMethod,
-              paidAt: null,
-              pixCode: invoiceSnapshot.pixCode || '',
-              guideId: invoiceSnapshot.guideId || curGuide?.id || null,
-              receivedByUserId: null,
-              receivedByUserName: null,
-            })
-            .onConflictDoNothing();
-          const hydratedInvRows = await tx
-            .select()
-            .from(invoicesTable)
-            .where(eq(invoicesTable.id, invoiceSnapshot.id));
-          curInv = hydratedInvRows[0] || null;
-        }
+          if (!curInv && invoiceSnapshot && invoiceSnapshot.id) {
+            const preInvStatus = invoiceSnapshot.status === 'paid' ? 'pending' : (invoiceSnapshot.status || 'pending');
+            await tx
+              .insert(invoicesTable)
+              .values({
+                id: invoiceSnapshot.id,
+                boletoCode: invoiceSnapshot.boletoCode || String(invoiceSnapshot.id),
+                clientId: invoiceSnapshot.clientId,
+                clientName: invoiceSnapshot.clientName,
+                clientCpf: invoiceSnapshot.clientCpf || '',
+                clientPhone: invoiceSnapshot.clientPhone || '',
+                referenceMonth: String(invoiceSnapshot.referenceMonth || 'Avulso').slice(0, 100),
+                dueDate: normalizeDateToIso(invoiceSnapshot.dueDate) || getCurrentDateIsoBR(),
+                baseAmount: Number(invoiceSnapshot.baseAmount ?? invoiceSnapshot.totalAmount ?? 0),
+                dependentsCount: Number(invoiceSnapshot.dependentsCount || 0),
+                chargeableDependentsCount: Number(invoiceSnapshot.chargeableDependentsCount || 0),
+                exemptDependentsCount: Number(invoiceSnapshot.exemptDependentsCount || 0),
+                dependentsAmount: Number(invoiceSnapshot.dependentsAmount || 0),
+                totalAmount: Number(invoiceSnapshot.totalAmount || 0),
+                status: preInvStatus,
+                paymentMethod: invoiceSnapshot.paymentMethod || finalMethod,
+                paidAt: null,
+                pixCode: invoiceSnapshot.pixCode || '',
+                guideId: invoiceSnapshot.guideId || curGuide?.id || null,
+                receivedByUserId: null,
+                receivedByUserName: null,
+              })
+              .onConflictDoNothing();
+            const hydratedInvRows = await tx
+              .select()
+              .from(invoicesTable)
+              .where(eq(invoicesTable.id, invoiceSnapshot.id));
+            curInv = hydratedInvRows[0] || null;
+          }
 
-        if (!curInv && !curGuide) {
-          return { notFound: true as const };
-        }
+          if (!curInv && !curGuide) {
+            return { notFound: true as const };
+          }
 
-        // 3. Atualização atômica de Fatura + Guia vinculada na mesma transação
-        let updatedInv: any = null;
-        let updatedGuide: any = null;
+          // 3. Atualização atômica de Fatura + Guia vinculada na mesma transação
+          let updatedInv: any = null;
+          let updatedGuide: any = null;
 
-        if (curInv) {
-          const updatedInvRows = await tx
-            .update(invoicesTable)
-            .set({
+          if (curInv) {
+            const updatedInvRows = await tx
+              .update(invoicesTable)
+              .set({
+                status: 'paid',
+                paidAt: finalPaidAt,
+                paymentMethod: finalMethod,
+                receivedByUserId: finalOperatorId,
+                receivedByUserName: finalOperatorName,
+              })
+              .where(eq(invoicesTable.id, curInv.id))
+              .returning();
+            updatedInv = updatedInvRows[0] || {
+              ...curInv,
               status: 'paid',
               paidAt: finalPaidAt,
               paymentMethod: finalMethod,
               receivedByUserId: finalOperatorId,
               receivedByUserName: finalOperatorName,
-            })
-            .where(eq(invoicesTable.id, curInv.id))
-            .returning();
-          updatedInv = updatedInvRows[0] || {
-            ...curInv,
-            status: 'paid',
-            paidAt: finalPaidAt,
-            paymentMethod: finalMethod,
-            receivedByUserId: finalOperatorId,
-            receivedByUserName: finalOperatorName,
-          };
-        }
+            };
+          }
 
-        if (curGuide) {
-          const updatedGuideRows = await tx
-            .update(medicalGuidesTable)
-            .set({
+          if (curGuide) {
+            const updatedGuideRows = await tx
+              .update(medicalGuidesTable)
+              .set({
+                paymentStatus: 'paid',
+                paidAt: finalPaidAt,
+                paymentMethod: finalMethod,
+                receivedByUserId: finalOperatorId,
+                receivedByUserName: finalOperatorName,
+              })
+              .where(eq(medicalGuidesTable.id, curGuide.id))
+              .returning();
+            updatedGuide = updatedGuideRows[0] || {
+              ...curGuide,
               paymentStatus: 'paid',
               paidAt: finalPaidAt,
               paymentMethod: finalMethod,
               receivedByUserId: finalOperatorId,
               receivedByUserName: finalOperatorName,
-            })
-            .where(eq(medicalGuidesTable.id, curGuide.id))
-            .returning();
-          updatedGuide = updatedGuideRows[0] || {
-            ...curGuide,
-            paymentStatus: 'paid',
-            paidAt: finalPaidAt,
-            paymentMethod: finalMethod,
-            receivedByUserId: finalOperatorId,
-            receivedByUserName: finalOperatorName,
+            };
+          }
+
+          const targetClientId = updatedInv?.clientId || updatedGuide?.clientId;
+          const clientStatus = targetClientId ? await syncClientStatusInDb(tx, targetClientId) : null;
+
+          return {
+            forbidden: false as const,
+            notFound: false as const,
+            beforeInv: curInv,
+            afterInv: updatedInv,
+            beforeGuide: curGuide,
+            afterGuide: updatedGuide,
+            clientStatus,
           };
+        });
+
+      let txResult;
+      try {
+        txResult = await runSettlementTransaction();
+      } catch (dbErr) {
+        if (isPgStringTruncationError(dbErr)) {
+          console.warn('Erro 22001 detectado na baixa de pagamento. Executando migração automática de schema e tentando novamente...');
+          await ensureDatabaseTables();
+          txResult = await runSettlementTransaction();
+        } else {
+          throw dbErr;
         }
-
-        const targetClientId = updatedInv?.clientId || updatedGuide?.clientId;
-        const clientStatus = targetClientId ? await syncClientStatusInDb(tx, targetClientId) : null;
-
-        return {
-          forbidden: false as const,
-          notFound: false as const,
-          beforeInv: curInv,
-          afterInv: updatedInv,
-          beforeGuide: curGuide,
-          afterGuide: updatedGuide,
-          clientStatus,
-        };
-      });
+      }
 
       if (txResult.forbidden) {
         return res.status(403).json({
