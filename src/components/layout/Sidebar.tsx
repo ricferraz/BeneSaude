@@ -1,9 +1,7 @@
 import React, { useState } from "react";
 import {
-  Activity,
   ArrowLeftRight,
   ChartNoAxesCombined,
-  ChevronLeft,
   CreditCard,
   LayoutDashboard,
   LogOut,
