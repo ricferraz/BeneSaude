@@ -1,0 +1,76 @@
+:root {
+  color-scheme: light;
+
+  /* BeneSaúde — identidade institucional */
+  --bs-primary: #246b9e;
+  --bs-primary-dark: #174a73;
+  --bs-primary-light: #eaf2f8;
+  --bs-primary-hover: #1d5b87;
+
+  --bs-background: #f4f6f8;
+  --bs-surface: #ffffff;
+  --bs-surface-muted: #f7f9fb;
+  --bs-border: #dce3e9;
+  --bs-border-strong: #c7d2dc;
+
+  --bs-text: #263746;
+  --bs-text-secondary: #647586;
+  --bs-text-muted: #82909d;
+
+  --bs-success: #21845b;
+  --bs-success-bg: #eaf5ef;
+  --bs-warning: #9a6818;
+  --bs-warning-bg: #fbf3e4;
+  --bs-danger: #c44747;
+  --bs-danger-bg: #faeded;
+  --bs-info: #2876b8;
+  --bs-info-bg: #eaf2f9;
+
+  --bs-sidebar-width: 250px;
+  --bs-sidebar-collapsed-width: 72px;
+  --bs-topbar-height: 60px;
+
+  --bs-radius-sm: 4px;
+  --bs-radius-md: 6px;
+  --bs-radius-lg: 8px;
+
+  --bs-shadow-sm: 0 1px 2px rgb(15 35 50 / 6%);
+  --bs-shadow-popover: 0 8px 24px rgb(15 35 50 / 12%);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  body {
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: var(--bs-text);
+    background: var(--bs-background);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--bs-primary);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    color: #ffffff;
+    background: var(--bs-primary);
+  }
+}
