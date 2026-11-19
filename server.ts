@@ -29,7 +29,7 @@ import {
   auditLogsTable,
   cashClosingsTable,
 } from './src/db/schema';
-import { seedInitialDatabase } from './src/db/seed';
+import { seedInitialDatabase, SeedExecutionResult } from './src/db/seed';
 import {
   hashPassword,
   verifyPassword,
@@ -91,6 +91,9 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const isProduction = process.env.NODE_ENV === 'production';
+
+// Confia em cabeçalhos de proxy reverso (Cloudflare, Nginx, Render) para leitura correta de req.ip
+app.set('trust proxy', true);
 
 // Blindagem HTTP (desativa x-powered-by e define cabeçalhos de proteção OWASP)
 app.disable('x-powered-by');
@@ -175,12 +178,16 @@ function sendSafeError(res: Response, statusCode: number, err: any, publicMessag
   });
 }
 
-async function syncClientStatusInDb(db: any, clientId?: string | null) {
-  if (!db || !clientId) return null;
+async function syncClientStatusInDb(
+  dbOrTx: any,
+  clientId?: string | null,
+  auditCtx?: { req?: Request | null; reason?: string }
+) {
+  if (!dbOrTx || !clientId) return null;
   try {
     const [clientRows, clientInvoices] = await Promise.all([
-      db.select().from(clientsTable).where(eq(clientsTable.id, clientId)),
-      db.select().from(invoicesTable).where(eq(invoicesTable.clientId, clientId)),
+      dbOrTx.select().from(clientsTable).where(eq(clientsTable.id, clientId)),
+      dbOrTx.select().from(invoicesTable).where(eq(invoicesTable.clientId, clientId)),
     ]);
     const clientRow = clientRows[0];
     if (!clientRow) return null;
@@ -198,7 +205,25 @@ async function syncClientStatusInDb(db: any, clientId?: string | null) {
       getCurrentDateIsoBR()
     );
     if (clientRow.status !== effectiveStatus) {
-      await db.update(clientsTable).set({ status: effectiveStatus }).where(eq(clientsTable.id, clientId));
+      await dbOrTx.update(clientsTable).set({ status: effectiveStatus }).where(eq(clientsTable.id, clientId));
+      const reasonText = auditCtx?.reason || 'Sincronização Automática de Inadimplência';
+      await recordAuditLog(dbOrTx, auditCtx?.req || null, {
+        module: 'clients',
+        action: 'auto_status',
+        entityId: clientRow.id,
+        entityLabel: `${clientRow.name} (${clientRow.clientCode || 'S/N'})`,
+        summary: `Atualização automática de status de ${clientRow.name}: ${clientRow.status} → ${effectiveStatus} (${reasonText})`,
+        beforeData: { status: clientRow.status },
+        afterData: { status: effectiveStatus, origin: reasonText },
+        actor: auditCtx?.req && (auditCtx.req as any).user
+          ? undefined
+          : {
+              userId: 'system',
+              name: 'Sistema (Automático)',
+              username: 'system',
+              role: 'system',
+            },
+      });
     }
     return effectiveStatus;
   } catch (err) {
@@ -383,9 +408,78 @@ function requireAnyPermission(...permKeys: Array<keyof UserPermissions>) {
 const IN_MEMORY_AUDIT_LOGS: AuditLog[] = [];
 const IN_MEMORY_CASH_CLOSINGS: CashClosing[] = [];
 
+function extractRequestMetadata(req?: Request | null): {
+  ipAddress: string | null;
+  userAgent: string | null;
+} {
+  if (!req) {
+    return {
+      ipAddress: 'interno',
+      userAgent: 'Rotina Automática do Servidor',
+    };
+  }
+
+  const cfIp = req.headers['cf-connecting-ip'];
+  const forwarded = req.headers['x-forwarded-for'];
+  const realIp = req.headers['x-real-ip'];
+
+  let rawIp = '';
+  if (typeof cfIp === 'string' && cfIp.trim()) {
+    rawIp = cfIp.trim();
+  } else if (typeof forwarded === 'string' && forwarded.trim()) {
+    rawIp = forwarded.split(',')[0].trim();
+  } else if (Array.isArray(forwarded) && forwarded[0]) {
+    rawIp = String(forwarded[0]).split(',')[0].trim();
+  } else if (typeof realIp === 'string' && realIp.trim()) {
+    rawIp = realIp.trim();
+  } else if (req.ip) {
+    rawIp = String(req.ip).trim();
+  } else if (req.socket?.remoteAddress) {
+    rawIp = String(req.socket.remoteAddress).trim();
+  }
+
+  if (rawIp.startsWith('::ffff:')) {
+    rawIp = rawIp.slice(7);
+  }
+  if (rawIp === '::1') {
+    rawIp = '127.0.0.1';
+  }
+
+  const rawUa = typeof req.headers['user-agent'] === 'string'
+    ? req.headers['user-agent'].replace(/[\r\n\t]+/g, ' ').trim()
+    : '';
+
+  return {
+    ipAddress: rawIp ? rawIp.slice(0, 64) : null,
+    userAgent: rawUa ? rawUa.slice(0, 512) : null,
+  };
+}
+
+async function attachOptionalSessionUser(req: Request, db: ReturnType<typeof getDb>) {
+  if ((req as any).user) return (req as any).user as SessionTokenPayload;
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : null;
+  if (!token) return null;
+  const verified = verifySessionToken(token);
+  if (!verified.valid || !verified.payload) return null;
+  const resolved = await resolveEffectiveSessionUser(db, verified.payload);
+  if (resolved && !resolved.notFound && resolved.active !== false) {
+    (req as any).user = {
+      ...verified.payload,
+      userId: resolved.userId,
+      name: resolved.name,
+      username: resolved.username,
+      role: resolved.role,
+      permissions: resolved.permissions,
+    };
+    return (req as any).user;
+  }
+  return null;
+}
+
 async function recordAuditLog(
-  db: ReturnType<typeof getDb>,
-  req: Request,
+  dbOrTx: any,
+  req: Request | null | undefined,
   params: {
     module: AuditModule;
     action: AuditAction;
@@ -394,37 +488,65 @@ async function recordAuditLog(
     summary: string;
     beforeData?: any;
     afterData?: any;
+    actor?: {
+      userId: string;
+      name: string;
+      username: string;
+      role: string;
+    } | null;
+    ipAddress?: string | null;
+    userAgent?: string | null;
   }
 ) {
   try {
-    const authUser = (req as any).user as SessionTokenPayload | undefined;
+    const authUser = (req as any)?.user as SessionTokenPayload | undefined;
+    const actorInfo = params.actor || (authUser
+      ? {
+          userId: authUser.userId,
+          name: authUser.name,
+          username: authUser.username,
+          role: authUser.role,
+        }
+      : {
+          userId: 'system',
+          name: 'Sistema',
+          username: 'system',
+          role: 'system',
+        });
+
+    const netMeta = extractRequestMetadata(req);
+    const finalIp = (params.ipAddress !== undefined ? params.ipAddress : netMeta.ipAddress)?.slice(0, 64) || null;
+    const finalUa = (params.userAgent !== undefined ? params.userAgent : netMeta.userAgent)?.slice(0, 512) || null;
+
     const nowDate = new Date();
-    const createdAt = getCurrentDateTimeBR();
+    const createdAt = getCurrentDateTimeBR().slice(0, 50);
     const createdAtIso = nowDate.toISOString();
     const sanitizedBefore = sanitizeAuditSnapshot(params.beforeData);
     const sanitizedAfter = sanitizeAuditSnapshot(params.afterData);
     const changedFields = computeAuditDiffItems(sanitizedBefore, sanitizedAfter).map((d) => d.fieldLabel);
 
     const logEntry: AuditLog = {
-      id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`.slice(0, 64),
       createdAt,
       createdAtIso,
-      actorUserId: authUser?.userId || 'system',
-      actorName: authUser?.name || 'Sistema',
-      actorUsername: authUser?.username || 'system',
-      actorRole: authUser?.role || 'system',
-      module: params.module,
-      action: params.action,
-      entityId: String(params.entityId || ''),
+      actorUserId: String(actorInfo.userId || 'system').slice(0, 64),
+      actorName: String(actorInfo.name || 'Sistema'),
+      actorUsername: String(actorInfo.username || 'system').slice(0, 64),
+      actorRole: String(actorInfo.role || 'system').slice(0, 40),
+      module: String(params.module).slice(0, 50) as AuditModule,
+      action: String(params.action).slice(0, 50) as AuditAction,
+      entityId: String(params.entityId || '').slice(0, 64),
       entityLabel: String(params.entityLabel || ''),
       summary: params.summary,
+      ipAddress: finalIp,
+      userAgent: finalUa,
       beforeData: sanitizedBefore,
       afterData: sanitizedAfter,
       changedFields,
     };
 
-    if (db) {
-      await db.insert(auditLogsTable).values({
+    if (dbOrTx) {
+      await dbOrTx.insert(auditLogsTable).values({
         id: logEntry.id,
         createdAt: logEntry.createdAt,
         createdAtIso: nowDate,
@@ -437,6 +559,8 @@ async function recordAuditLog(
         entityId: logEntry.entityId,
         entityLabel: logEntry.entityLabel,
         summary: logEntry.summary,
+        ipAddress: logEntry.ipAddress,
+        userAgent: logEntry.userAgent,
         beforeData: logEntry.beforeData,
         afterData: logEntry.afterData,
         changedFields: logEntry.changedFields || [],
@@ -452,6 +576,72 @@ async function recordAuditLog(
   }
 }
 
+async function auditSeedOutcome(
+  db: ReturnType<typeof getDb>,
+  req: Request | null,
+  seedResult: SeedExecutionResult,
+  triggerSource: 'startup' | 'manual_api' | 'db_config'
+) {
+  if (!seedResult.success || !seedResult.hasMutations) return;
+
+  const inserted = seedResult.insertedCounts || {};
+  const nonZeroEntries = Object.entries(inserted).filter(([, count]) => Number(count) > 0);
+  const totalInserted = nonZeroEntries.reduce((acc, [, count]) => acc + Number(count), 0);
+
+  if (totalInserted > 0 || seedResult.devUserRestored || (seedResult.updatedPartnerSpecialties || 0) > 0) {
+    const detailsText = nonZeroEntries.map(([k, v]) => `${k}: ${v}`).join(', ');
+    await recordAuditLog(db, req, {
+      module: 'database',
+      action: 'seed',
+      entityId: `seed_${triggerSource}`,
+      entityLabel: 'Carga Inicial do Banco (Seed)',
+      summary:
+        totalInserted > 0
+          ? `Carga inicial (seed) inseriu ${totalInserted} registro(s) no banco (${detailsText})`
+          : `Rotina automática de seed atualizou cadastros iniciais do banco`,
+      beforeData: null,
+      afterData: {
+        triggerSource,
+        insertedCounts: inserted,
+        updatedPartnerSpecialties: seedResult.updatedPartnerSpecialties || 0,
+        devUserRestored: Boolean(seedResult.devUserRestored),
+      },
+      actor: req && (req as any).user
+        ? undefined
+        : {
+            userId: 'system',
+            name: 'Sistema (Automático)',
+            username: 'system',
+            role: 'system',
+          },
+    });
+  }
+
+  if (seedResult.migratedPasswordUsers && seedResult.migratedPasswordUsers.length > 0) {
+    await recordAuditLog(db, req, {
+      module: 'users',
+      action: 'security_upgrade',
+      entityId: 'seed_password_migration',
+      entityLabel: `${seedResult.migratedPasswordUsers.length} usuário(s) migrado(s)`,
+      summary: `Migração automática de senhas legadas para hash criptográfico scrypt (${seedResult.migratedPasswordUsers.join(', ')})`,
+      beforeData: { status: 'Texto Puro (Legado)' },
+      afterData: {
+        status: 'Hash Seguro (scrypt)',
+        migratedPasswordUsers: seedResult.migratedPasswordUsers,
+        triggerSource,
+      },
+      actor: req && (req as any).user
+        ? undefined
+        : {
+            userId: 'system',
+            name: 'Sistema (Automático)',
+            username: 'system',
+            role: 'system',
+          },
+    });
+  }
+}
+
 // Tentativa de inicialização do PostgreSQL na inicialização do servidor
 (async () => {
   if (isDatabaseConfigured) {
@@ -460,7 +650,8 @@ async function recordAuditLog(
       const ok = await ensureDatabaseTables();
       if (ok) {
         console.log('Tabelas verificadas/criadas no PostgreSQL.');
-        await seedInitialDatabase();
+        const seedResult = await seedInitialDatabase();
+        await auditSeedOutcome(getDb(), null, seedResult, 'startup');
       }
     } catch (err) {
       console.warn('Aviso ao inicializar PostgreSQL (servidor continuará ativo):', err);
@@ -602,6 +793,8 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
     return res.status(400).json({ success: false, message: 'Dados de conexão inválidos.' });
   }
 
+  const previousConfig = getCurrentDbConfig();
+
   try {
     // 1. Testa a conexão primeiro
     const testPool = new pg.Pool({
@@ -639,7 +832,34 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
 
     // 4. Cria tabelas e executa seed se estiver vazio
     await ensureDatabaseTables();
-    await seedInitialDatabase();
+    const newDb = getDb();
+    await attachOptionalSessionUser(req, newDb);
+    const seedResult = await seedInitialDatabase();
+    const appliedConfig = getCurrentDbConfig();
+
+    await recordAuditLog(newDb, req, {
+      module: 'database',
+      action: 'db_config',
+      entityId: 'postgres_connection',
+      entityLabel: `${appliedConfig.host || 'PostgreSQL'}/${appliedConfig.database || 'postgres'}`,
+      summary: `Reconfigurou conexão PostgreSQL para ${appliedConfig.host || 'host informado'}:${appliedConfig.port}/${appliedConfig.database}${envPersisted ? ' (salvo em .env)' : ' (aplicado em memória)'}`,
+      beforeData: previousConfig?.host
+        ? {
+            host: previousConfig.host,
+            port: previousConfig.port,
+            database: previousConfig.database,
+            ssl: previousConfig.ssl,
+          }
+        : null,
+      afterData: {
+        host: appliedConfig.host,
+        port: appliedConfig.port,
+        database: appliedConfig.database,
+        ssl: appliedConfig.ssl,
+        envPersisted,
+      },
+    });
+    await auditSeedOutcome(newDb, req, seedResult, 'db_config');
 
     res.json({
       success: true,
@@ -647,7 +867,7 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
       message: envPersisted
         ? 'Configuração salva e banco de dados conectado com sucesso!'
         : 'Banco de dados conectado em memória! (Sistema de arquivos somente leitura: defina DATABASE_URL nas variáveis de ambiente do servidor para manter após reiniciar.)',
-      config: getCurrentDbConfig(),
+      config: appliedConfig,
     });
   } catch (err: any) {
     res.json({
@@ -658,8 +878,11 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/seed', async (_req: Request, res: Response) => {
+app.post('/api/seed', async (req: Request, res: Response) => {
+  const db = getDb();
+  await attachOptionalSessionUser(req, db);
   const result = await seedInitialDatabase();
+  await auditSeedOutcome(getDb(), req, result, 'manual_api');
   res.json(result);
 });
 
@@ -946,14 +1169,31 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
 
     const syncedData = syncClientsAndInvoicesStatus(clients as any[], rawInvoices as any[]);
 
-    // Persiste eventuais status de cliente divergentes no PostgreSQL de forma silenciosa
+    // Persiste eventuais status de cliente divergentes no PostgreSQL com trilha de auditoria automática
     if (clients.length > 0) {
-      const staleClients = syncedData.clients.filter((sc, idx) => sc.status !== clients[idx]?.status);
-      if (staleClients.length > 0) {
+      const stalePairs = syncedData.clients
+        .map((sc, idx) => ({ sc, prev: clients[idx] }))
+        .filter(({ sc, prev }) => prev && sc.status !== prev.status);
+      if (stalePairs.length > 0) {
         Promise.all(
-          staleClients.map((sc) =>
-            db.update(clientsTable).set({ status: sc.status }).where(eq(clientsTable.id, sc.id))
-          )
+          stalePairs.map(async ({ sc, prev }) => {
+            await db.update(clientsTable).set({ status: sc.status }).where(eq(clientsTable.id, sc.id));
+            await recordAuditLog(db, req, {
+              module: 'clients',
+              action: 'auto_status',
+              entityId: sc.id,
+              entityLabel: `${sc.name} (${sc.clientCode || 'S/N'})`,
+              summary: `Atualização automática de status de ${sc.name}: ${prev.status} → ${sc.status} (Verificação no Carregamento)`,
+              beforeData: { status: prev.status },
+              afterData: { status: sc.status, origin: 'Sincronização Automática no Bootstrap' },
+              actor: {
+                userId: 'system',
+                name: 'Sistema (Automático)',
+                username: 'system',
+                role: 'system',
+              },
+            });
+          })
         ).catch((err) => console.warn('Aviso ao sincronizar status no bootstrap:', err));
       }
     }
@@ -1053,7 +1293,6 @@ app.post('/api/clients', authenticateToken, requirePermission('clientsCreateEdit
       }
     }
 
-    res.status(201).json({ success: true, client: clientData });
     await recordAuditLog(db, req, {
       module: 'clients',
       action: 'create',
@@ -1063,6 +1302,7 @@ app.post('/api/clients', authenticateToken, requirePermission('clientsCreateEdit
       beforeData: null,
       afterData: clientData,
     });
+    res.status(201).json({ success: true, client: clientData });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível cadastrar o cliente.');
   }
@@ -1241,7 +1481,7 @@ app.post('/api/invoices', authenticateToken, requirePermission('billingGenerate'
       paidAt: normalizedPaidAt,
       pixCode: inv.pixCode || '',
     });
-    await syncClientStatusInDb(db, inv.clientId);
+    await syncClientStatusInDb(db, inv.clientId, { req, reason: 'Emissão de Fatura' });
     await recordAuditLog(db, req, {
       module: 'billing',
       action: 'create',
@@ -1291,7 +1531,7 @@ app.post('/api/invoices/batch', authenticateToken, requirePermission('billingGen
     }
     const distinctClientIds = Array.from(new Set(invoices.map((i: any) => i.clientId).filter(Boolean)));
     for (const cId of distinctClientIds) {
-      await syncClientStatusInDb(db, cId as string);
+      await syncClientStatusInDb(db, cId as string, { req, reason: 'Geração de Lote de Faturas' });
     }
 
     const totalBatch = invoices.reduce((acc: number, i: any) => acc + Number(i.totalAmount || 0), 0);
@@ -1342,7 +1582,7 @@ app.put('/api/invoices/:id', authenticateToken, requirePermission('billingSettle
 
     const targetClientId = inv.clientId || updatedRows[0]?.clientId;
     if (targetClientId) {
-      await syncClientStatusInDb(db, targetClientId);
+      await syncClientStatusInDb(db, targetClientId, { req, reason: 'Atualização de Fatura' });
     }
 
     const afterInv = updatedRows[0] || inv;
@@ -1609,6 +1849,26 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
   const { username, password } = req.body || {};
 
   if (!username || !password) {
+    const partialUser = username ? String(username).trim().toLowerCase() : 'não informado';
+    await recordAuditLog(db, req, {
+      module: 'auth',
+      action: 'login_failed',
+      entityId: partialUser.slice(0, 64),
+      entityLabel: `@${partialUser}`,
+      summary: `Tentativa de login com campos obrigatórios incompletos (${partialUser})`,
+      beforeData: null,
+      afterData: {
+        authOutcome: 'failed',
+        reasonCode: 'MISSING_CREDENTIALS',
+        targetUsername: partialUser,
+      },
+      actor: {
+        userId: 'anonymous',
+        name: 'Visitante',
+        username: partialUser.slice(0, 64),
+        role: 'anonymous',
+      },
+    });
     return res.status(400).json({ success: false, message: 'Usuário e senha são obrigatórios.' });
   }
 
@@ -1619,6 +1879,26 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
   // Verifica se o usuário está temporariamente bloqueado
   if (attemptRecord?.lockedUntil && attemptRecord.lockedUntil > now) {
     const remainingSeconds = Math.ceil((attemptRecord.lockedUntil - now) / 1000);
+    await recordAuditLog(db, req, {
+      module: 'auth',
+      action: 'login_blocked',
+      entityId: loginKey.slice(0, 64),
+      entityLabel: `@${loginKey}`,
+      summary: `Tentativa de acesso bloqueada temporariamente para @${loginKey} (restam ${remainingSeconds}s de bloqueio por força bruta)`,
+      beforeData: null,
+      afterData: {
+        authOutcome: 'blocked',
+        reasonCode: 'RATE_LIMIT_ACTIVE',
+        targetUsername: loginKey,
+        lockoutSeconds: remainingSeconds,
+      },
+      actor: {
+        userId: 'anonymous',
+        name: `Tentativa @${loginKey}`,
+        username: loginKey.slice(0, 64),
+        role: 'anonymous',
+      },
+    });
     return res.status(429).json({
       success: false,
       lockedOut: true,
@@ -1674,6 +1954,29 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     if (!user) {
       const failure = registerFailedAttempt();
       const statusCode = failure.lockedOut ? 429 : 401;
+      await recordAuditLog(db, req, {
+        module: 'auth',
+        action: failure.lockedOut ? 'login_blocked' : 'login_failed',
+        entityId: loginKey.slice(0, 64),
+        entityLabel: `@${loginKey}`,
+        summary: failure.lockedOut
+          ? `Login bloqueado por 5 minutos após excesso de tentativas com usuário inexistente (@${loginKey})`
+          : `Falha de login: usuário @${loginKey} não encontrado (restam ${failure.remainingAttempts} tentativa(s))`,
+        beforeData: null,
+        afterData: {
+          authOutcome: failure.lockedOut ? 'blocked' : 'failed',
+          reasonCode: 'USER_NOT_FOUND',
+          targetUsername: loginKey,
+          remainingAttempts: failure.remainingAttempts,
+          lockedOut: failure.lockedOut,
+        },
+        actor: {
+          userId: 'unknown',
+          name: 'Usuário Desconhecido',
+          username: loginKey.slice(0, 64),
+          role: 'unknown',
+        },
+      });
       return res.status(statusCode).json({ success: false, ...failure });
     }
 
@@ -1681,10 +1984,52 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     if (!passwordValid) {
       const failure = registerFailedAttempt();
       const statusCode = failure.lockedOut ? 429 : 401;
+      await recordAuditLog(db, req, {
+        module: 'auth',
+        action: failure.lockedOut ? 'login_blocked' : 'login_failed',
+        entityId: user.id,
+        entityLabel: `${user.name} (@${user.username})`,
+        summary: failure.lockedOut
+          ? `Acesso bloqueado por 5 minutos para ${user.name} (@${user.username}) após 5 tentativas de senha incorretas`
+          : `Falha de login (senha incorreta) para ${user.name} (@${user.username}) — restam ${failure.remainingAttempts} tentativa(s)`,
+        beforeData: null,
+        afterData: {
+          authOutcome: failure.lockedOut ? 'blocked' : 'failed',
+          reasonCode: 'INVALID_PASSWORD',
+          targetUsername: user.username,
+          remainingAttempts: failure.remainingAttempts,
+          lockedOut: failure.lockedOut,
+        },
+        actor: {
+          userId: user.id,
+          name: user.name,
+          username: user.username,
+          role: user.role,
+        },
+      });
       return res.status(statusCode).json({ success: false, ...failure });
     }
 
     if (user.active === false || String(user.active) === 'false') {
+      await recordAuditLog(db, req, {
+        module: 'auth',
+        action: 'login_blocked',
+        entityId: user.id,
+        entityLabel: `${user.name} (@${user.username})`,
+        summary: `Tentativa de login recusada: usuário ${user.name} (@${user.username}) está inativo`,
+        beforeData: null,
+        afterData: {
+          authOutcome: 'blocked',
+          reasonCode: 'USER_INACTIVE',
+          targetUsername: user.username,
+        },
+        actor: {
+          userId: user.id,
+          name: user.name,
+          username: user.username,
+          role: user.role,
+        },
+      });
       return res.status(403).json({
         success: false,
         code: 'USER_INACTIVE',
@@ -1693,6 +2038,25 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     }
 
     if (!hasAnyUserPermission(user)) {
+      await recordAuditLog(db, req, {
+        module: 'auth',
+        action: 'login_blocked',
+        entityId: user.id,
+        entityLabel: `${user.name} (@${user.username})`,
+        summary: `Tentativa de login recusada: usuário ${user.name} (@${user.username}) sem permissões habilitadas`,
+        beforeData: null,
+        afterData: {
+          authOutcome: 'blocked',
+          reasonCode: 'NO_PERMISSIONS',
+          targetUsername: user.username,
+        },
+        actor: {
+          userId: user.id,
+          name: user.name,
+          username: user.username,
+          role: user.role,
+        },
+      });
       return res.status(403).json({
         success: false,
         code: 'NO_PERMISSIONS',
@@ -1704,20 +2068,58 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     loginAttemptsMap.delete(loginKey);
 
     // Se a senha armazenada ainda for texto puro (legada), atualiza silenciosamente para hash seguro scrypt
+    let passwordHashUpgraded = false;
     if (db && !isHashedPassword(user.password)) {
       try {
         const secureHash = await hashPassword(password);
         await db.update(usersTable).set({ password: secureHash }).where(eq(usersTable.id, user.id));
+        passwordHashUpgraded = true;
+        await recordAuditLog(db, req, {
+          module: 'users',
+          action: 'security_upgrade',
+          entityId: user.id,
+          entityLabel: `${user.name} (@${user.username})`,
+          summary: `Migração automática de senha legada de @${user.username} para hash seguro scrypt durante login`,
+          beforeData: { status: 'Texto Puro (Legado)' },
+          afterData: { status: 'Hash Seguro (scrypt)', passwordHashUpgraded: true },
+          actor: {
+            userId: user.id,
+            name: user.name,
+            username: user.username,
+            role: user.role,
+          },
+        });
       } catch (err) {
         console.warn('Aviso ao atualizar hash seguro do usuário:', err);
       }
     }
 
     // Atualiza último login
+    const previousLastLoginAt = user.lastLoginAt || null;
     const nowIso = new Date().toISOString();
     if (db) {
       await db.update(usersTable).set({ lastLoginAt: nowIso }).where(eq(usersTable.id, user.id));
     }
+
+    await recordAuditLog(db, req, {
+      module: 'auth',
+      action: 'login',
+      entityId: user.id,
+      entityLabel: `${user.name} (@${user.username})`,
+      summary: `Login realizado com sucesso por ${user.name} (@${user.username})`,
+      beforeData: { lastLoginAt: previousLastLoginAt },
+      afterData: {
+        lastLoginAt: nowIso,
+        authOutcome: 'success',
+        passwordHashUpgraded,
+      },
+      actor: {
+        userId: user.id,
+        name: user.name,
+        username: user.username,
+        role: user.role,
+      },
+    });
 
     // Emissão de token criptográfico assinado HMAC-SHA256 (OWASP A01 / Anti Acesso Lateral)
     const token = createSessionToken(user);
@@ -1778,6 +2180,7 @@ app.get('/api/auth/me', authenticateToken, async (req: Request, res: Response) =
 
 app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
   const db = getDb();
+  await attachOptionalSessionUser(req, db);
   const { username, password } = req.body || {};
 
   if (!username || !password) {
@@ -1799,15 +2202,56 @@ app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
     }
 
     if (!user) {
+      await recordAuditLog(db, req, {
+        module: 'auth',
+        action: 'supervisor_verify',
+        entityId: supervisorKey.slice(0, 64),
+        entityLabel: `@${supervisorKey}`,
+        summary: `Validação de supervisor falhou: usuário @${supervisorKey} não encontrado`,
+        beforeData: null,
+        afterData: {
+          authOutcome: 'failed',
+          reasonCode: 'SUPERVISOR_NOT_FOUND',
+          supervisorUsername: supervisorKey,
+        },
+      });
       return res.status(401).json({ success: false, message: 'Credenciais de supervisor incorretas.' });
     }
 
     if (user.active === false) {
+      await recordAuditLog(db, req, {
+        module: 'auth',
+        action: 'supervisor_verify',
+        entityId: user.id,
+        entityLabel: `${user.name} (@${user.username})`,
+        summary: `Validação de supervisor recusada: ${user.name} (@${user.username}) está inativo`,
+        beforeData: null,
+        afterData: {
+          authOutcome: 'blocked',
+          reasonCode: 'SUPERVISOR_INACTIVE',
+          supervisorUsername: user.username,
+          supervisorName: user.name,
+        },
+      });
       return res.status(403).json({ success: false, message: 'Este supervisor está inativo no sistema.' });
     }
 
     const passwordValid = await verifyPassword(password, user.password);
     if (!passwordValid) {
+      await recordAuditLog(db, req, {
+        module: 'auth',
+        action: 'supervisor_verify',
+        entityId: user.id,
+        entityLabel: `${user.name} (@${user.username})`,
+        summary: `Validação de supervisor falhou (senha incorreta para @${user.username})`,
+        beforeData: null,
+        afterData: {
+          authOutcome: 'failed',
+          reasonCode: 'INVALID_PASSWORD',
+          supervisorUsername: user.username,
+          supervisorName: user.name,
+        },
+      });
       return res.status(401).json({ success: false, message: 'Credenciais de supervisor incorretas.' });
     }
 
@@ -1818,6 +2262,20 @@ app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
       user.permissions?.guidesAuthorizeOverdue === true;
 
     if (!hasPermission) {
+      await recordAuditLog(db, req, {
+        module: 'auth',
+        action: 'supervisor_verify',
+        entityId: user.id,
+        entityLabel: `${user.name} (@${user.username})`,
+        summary: `Validação de supervisor negada: @${user.username} não possui permissão de autorização`,
+        beforeData: null,
+        afterData: {
+          authOutcome: 'blocked',
+          reasonCode: 'NO_SUPERVISOR_PERMISSION',
+          supervisorUsername: user.username,
+          supervisorName: user.name,
+        },
+      });
       return res.status(403).json({
         success: false,
         message: 'Este usuário não possui permissão de supervisor para autorizar guias com débitos.',
@@ -1825,14 +2283,40 @@ app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
     }
 
     // Atualiza silenciosamente para hash seguro se ainda for texto puro
+    let passwordHashUpgraded = false;
     if (db && !isHashedPassword(user.password)) {
       try {
         const secureHash = await hashPassword(password);
         await db.update(usersTable).set({ password: secureHash }).where(eq(usersTable.id, user.id));
+        passwordHashUpgraded = true;
+        await recordAuditLog(db, req, {
+          module: 'users',
+          action: 'security_upgrade',
+          entityId: user.id,
+          entityLabel: `${user.name} (@${user.username})`,
+          summary: `Migração automática de senha legada do supervisor @${user.username} para hash seguro scrypt`,
+          beforeData: { status: 'Texto Puro (Legado)' },
+          afterData: { status: 'Hash Seguro (scrypt)', passwordHashUpgraded: true },
+        });
       } catch (err) {
         console.warn('Aviso ao atualizar hash seguro do supervisor:', err);
       }
     }
+
+    await recordAuditLog(db, req, {
+      module: 'auth',
+      action: 'supervisor_verify',
+      entityId: user.id,
+      entityLabel: `${user.name} (@${user.username})`,
+      summary: `Credencial de supervisor aprovada: ${user.name} (@${user.username})`,
+      beforeData: null,
+      afterData: {
+        authOutcome: 'success',
+        supervisorUsername: user.username,
+        supervisorName: user.name,
+        passwordHashUpgraded,
+      },
+    });
 
     res.json({
       success: true,
@@ -2706,7 +3190,9 @@ async function executeAtomicPaymentSettlement(
           }
 
           const targetClientId = updatedInv?.clientId || updatedGuide?.clientId;
-          const clientStatus = targetClientId ? await syncClientStatusInDb(tx, targetClientId) : null;
+          const clientStatus = targetClientId
+            ? await syncClientStatusInDb(tx, targetClientId, { req, reason: 'Baixa de Pagamento' })
+            : null;
 
           return {
             forbidden: false as const,
@@ -2833,9 +3319,21 @@ async function executeAtomicPaymentSettlement(
       if (targetClientId) {
         const clientIdx = INITIAL_CLIENTS.findIndex((c) => c.id === targetClientId);
         if (clientIdx >= 0) {
+          const prevStatus = INITIAL_CLIENTS[clientIdx].status;
           const effectiveStatus = getEffectiveClientStatus(INITIAL_CLIENTS[clientIdx], INITIAL_INVOICES, getCurrentDateIsoBR());
           INITIAL_CLIENTS[clientIdx] = { ...INITIAL_CLIENTS[clientIdx], status: effectiveStatus };
           newClientStatus = effectiveStatus;
+          if (prevStatus !== effectiveStatus) {
+            await recordAuditLog(null, req, {
+              module: 'clients',
+              action: 'auto_status',
+              entityId: INITIAL_CLIENTS[clientIdx].id,
+              entityLabel: `${INITIAL_CLIENTS[clientIdx].name} (${INITIAL_CLIENTS[clientIdx].clientCode || 'S/N'})`,
+              summary: `Atualização automática de status de ${INITIAL_CLIENTS[clientIdx].name}: ${prevStatus} → ${effectiveStatus} (Baixa de Pagamento)`,
+              beforeData: { status: prevStatus },
+              afterData: { status: effectiveStatus, origin: 'Baixa de Pagamento' },
+            });
+          }
         }
       }
     }
@@ -2973,6 +3471,8 @@ app.get('/api/audit-logs', authenticateToken, async (req: Request, res: Response
         entityId: r.entityId,
         entityLabel: r.entityLabel,
         summary: r.summary,
+        ipAddress: r.ipAddress ?? null,
+        userAgent: r.userAgent ?? null,
         beforeData: r.beforeData ?? null,
         afterData: r.afterData ?? null,
         changedFields: r.changedFields || [],
@@ -2994,7 +3494,7 @@ app.get('/api/audit-logs', authenticateToken, async (req: Request, res: Response
       }
 
       if (cleanSearch) {
-        const hay = `${log.summary} ${log.entityLabel} ${log.entityId} ${log.actorName} ${log.actorUsername}`.toLowerCase();
+        const hay = `${log.summary} ${log.entityLabel} ${log.entityId} ${log.actorName} ${log.actorUsername} ${log.ipAddress || ''} ${log.userAgent || ''}`.toLowerCase();
         if (!hay.includes(cleanSearch)) return false;
       }
       return true;

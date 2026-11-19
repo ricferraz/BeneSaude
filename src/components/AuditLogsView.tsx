@@ -33,6 +33,8 @@ import {
   X,
   ArrowRight,
   UserCheck,
+  Globe,
+  Monitor,
 } from 'lucide-react';
 
 interface AuditLogsViewProps {
@@ -45,6 +47,7 @@ interface AuditLogsViewProps {
 
 const MODULE_OPTIONS: { value: AuditModule | 'all'; label: string }[] = [
   { value: 'all', label: 'Todos os Módulos' },
+  { value: 'auth', label: 'Autenticação & Acessos' },
   { value: 'clients', label: 'Clientes & Dependentes' },
   { value: 'billing', label: 'Cobranças & Faturas' },
   { value: 'guides', label: 'Guias Médicas' },
@@ -52,15 +55,24 @@ const MODULE_OPTIONS: { value: AuditModule | 'all'; label: string }[] = [
   { value: 'partners', label: 'Parceiros Credenciados' },
   { value: 'settings', label: 'Configurações' },
   { value: 'users', label: 'Usuários & Acessos' },
+  { value: 'database', label: 'Banco de Dados & Sistema' },
   { value: 'audit', label: 'Auditoria' },
 ];
 
 const ACTION_OPTIONS: { value: AuditAction | 'all'; label: string }[] = [
   { value: 'all', label: 'Todas as Ações' },
+  { value: 'login', label: 'Login Realizado' },
+  { value: 'login_failed', label: 'Falha de Login' },
+  { value: 'login_blocked', label: 'Acesso Bloqueado' },
+  { value: 'supervisor_verify', label: 'Validação Supervisor' },
   { value: 'create', label: 'Cadastro' },
   { value: 'update', label: 'Alteração' },
   { value: 'settle', label: 'Baixa / Pagamento' },
   { value: 'authorize_override', label: 'Autorização Exceção' },
+  { value: 'auto_status', label: 'Status Automático' },
+  { value: 'seed', label: 'Carga Inicial (Seed)' },
+  { value: 'db_config', label: 'Configuração de Banco' },
+  { value: 'security_upgrade', label: 'Migração de Segurança' },
   { value: 'cancel', label: 'Cancelamento' },
   { value: 'reactivate', label: 'Reativação' },
   { value: 'migrate', label: 'Migração de Tipo' },
@@ -73,15 +85,23 @@ function getActionBadgeStyle(action: AuditAction): string {
     case 'create':
     case 'reactivate':
     case 'settle':
+    case 'login':
       return 'bg-emerald-50 text-emerald-800 border-emerald-200';
     case 'update':
     case 'migrate':
+    case 'auto_status':
+    case 'seed':
+    case 'db_config':
+    case 'security_upgrade':
       return 'bg-sky-50 text-sky-800 border-sky-200';
     case 'authorize_override':
     case 'cancel':
+    case 'login_failed':
+    case 'supervisor_verify':
       return 'bg-amber-50 text-amber-800 border-amber-200';
     case 'delete':
     case 'prune':
+    case 'login_blocked':
       return 'bg-rose-50 text-rose-800 border-rose-200';
     default:
       return 'bg-slate-100 text-slate-700 border-slate-200';
@@ -93,6 +113,8 @@ function getRoleLabelBR(role: string): string {
   if (role === 'admin') return 'Admin';
   if (role === 'supervisor') return 'Supervisor';
   if (role === 'attendant') return 'Atendente';
+  if (role === 'system') return 'Sistema';
+  if (role === 'anonymous' || role === 'unknown') return 'Visitante';
   return role || 'Sistema';
 }
 
@@ -171,9 +193,9 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
     let updatesAndStatus = 0;
     let deletionsAndPrunes = 0;
     logs.forEach((l) => {
-      if (l.action === 'create' || l.action === 'settle' || l.action === 'reactivate') {
+      if (l.action === 'create' || l.action === 'settle' || l.action === 'reactivate' || l.action === 'login') {
         createsAndPayments += 1;
-      } else if (l.action === 'delete' || l.action === 'prune') {
+      } else if (l.action === 'delete' || l.action === 'prune' || l.action === 'login_failed' || l.action === 'login_blocked') {
         deletionsAndPrunes += 1;
       } else {
         updatesAndStatus += 1;
@@ -236,6 +258,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
       'Operador',
       'Login',
       'Perfil',
+      'IP de Origem',
+      'Dispositivo (User-Agent)',
       'Módulo',
       'Ação',
       'Registro Afetado',
@@ -250,6 +274,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
       escapeCsv(l.actorName),
       escapeCsv(`@${l.actorUsername}`),
       escapeCsv(getRoleLabelBR(l.actorRole)),
+      escapeCsv(l.ipAddress || ''),
+      escapeCsv(l.userAgent || ''),
       escapeCsv(formatAuditModuleBR(l.module)),
       escapeCsv(formatAuditActionBR(l.action)),
       escapeCsv(l.entityLabel),
@@ -373,19 +399,19 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
           </div>
         </div>
         <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
-          <div className="text-[11px] font-medium text-slate-500">Cadastros & Baixas</div>
+          <div className="text-[11px] font-medium text-slate-500">Cadastros, Baixas & Logins</div>
           <div className="text-xl font-bold font-mono tabular-nums text-emerald-700 mt-0.5">
             {summaryStats.createsAndPayments}
           </div>
         </div>
         <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
-          <div className="text-[11px] font-medium text-slate-500">Alterações & Exceções</div>
+          <div className="text-[11px] font-medium text-slate-500">Alterações & Automáticos</div>
           <div className="text-xl font-bold font-mono tabular-nums text-sky-700 mt-0.5">
             {summaryStats.updatesAndStatus}
           </div>
         </div>
         <div className="p-3.5 bg-white border border-slate-200 rounded-xl">
-          <div className="text-[11px] font-medium text-slate-500">Exclusões & Limpezas</div>
+          <div className="text-[11px] font-medium text-slate-500">Exclusões & Alertas Acesso</div>
           <div className="text-xl font-bold font-mono tabular-nums text-rose-700 mt-0.5">
             {summaryStats.deletionsAndPrunes}
           </div>
@@ -399,7 +425,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Buscar por resumo, nome do cliente, código, operador..."
+              placeholder="Buscar por resumo, IP de origem, usuário, cliente, código..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
@@ -555,7 +581,14 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                               {getRoleLabelBR(log.actorRole)}
                             </span>
                           </div>
-                          <div className="text-[10px] text-slate-400 font-mono">@{log.actorUsername}</div>
+                          <div className="text-[10px] text-slate-400 font-mono flex items-center gap-1.5">
+                            <span>@{log.actorUsername}</span>
+                            {log.ipAddress && (
+                              <span className="text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded border border-slate-200">
+                                {log.ipAddress}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-3.5 py-3 whitespace-nowrap">
                           <span className="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
@@ -603,6 +636,33 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                                   Evento ID: {log.id}
                                 </div>
                               </div>
+
+                              {(log.ipAddress || log.userAgent) && (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 p-3 bg-white border border-slate-200 rounded-xl text-[11px]">
+                                  <div className="flex items-start gap-2">
+                                    <Globe className="w-3.5 h-3.5 text-sky-600 shrink-0 mt-0.5" />
+                                    <div className="min-w-0">
+                                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                        IP de Origem
+                                      </div>
+                                      <div className="font-mono font-semibold text-slate-800 break-all">
+                                        {log.ipAddress || 'Não identificado'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-start gap-2">
+                                    <Monitor className="w-3.5 h-3.5 text-indigo-600 shrink-0 mt-0.5" />
+                                    <div className="min-w-0">
+                                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                        Dispositivo / Navegador (User-Agent)
+                                      </div>
+                                      <div className="font-mono text-slate-700 break-all">
+                                        {log.userAgent || 'Não informado'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
 
                               {diffItems.length > 0 ? (
                                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">

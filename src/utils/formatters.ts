@@ -1027,6 +1027,8 @@ export const canViewAuditLogs = (
 
 export const formatAuditModuleBR = (mod: AuditModule | string): string => {
   switch (mod) {
+    case 'auth':
+      return 'Autenticação & Acessos';
     case 'clients':
       return 'Clientes & Contratos';
     case 'billing':
@@ -1041,6 +1043,8 @@ export const formatAuditModuleBR = (mod: AuditModule | string): string => {
       return 'Usuários & Permissões';
     case 'settings':
       return 'Configurações Empresa';
+    case 'database':
+      return 'Banco de Dados & Sistema';
     case 'audit':
       return 'Auditoria';
     default:
@@ -1050,6 +1054,14 @@ export const formatAuditModuleBR = (mod: AuditModule | string): string => {
 
 export const formatAuditActionBR = (action: AuditAction | string): string => {
   switch (action) {
+    case 'login':
+      return 'Login Realizado';
+    case 'login_failed':
+      return 'Falha de Login';
+    case 'login_blocked':
+      return 'Acesso Bloqueado';
+    case 'supervisor_verify':
+      return 'Validação Supervisor';
     case 'create':
       return 'Cadastro';
     case 'update':
@@ -1066,6 +1078,14 @@ export const formatAuditActionBR = (action: AuditAction | string): string => {
       return 'Migração de Tipo';
     case 'authorize_override':
       return 'Autorização Exceção';
+    case 'auto_status':
+      return 'Status Automático';
+    case 'seed':
+      return 'Carga Inicial (Seed)';
+    case 'db_config':
+      return 'Configuração de Banco';
+    case 'security_upgrade':
+      return 'Migração de Segurança';
     case 'prune':
       return 'Limpeza de Logs';
     default:
@@ -1127,9 +1147,38 @@ const AUDIT_FIELD_LABELS_PT: Record<string, string> = {
   permissions: 'Permissões Granulares',
   deletedCount: 'Registros Removidos',
   cutoffDate: 'Data Limite Corte',
+  lastLoginAt: 'Último Login',
+  authOutcome: 'Resultado do Acesso',
+  reasonCode: 'Código do Motivo',
+  targetUsername: 'Usuário Informado',
+  remainingAttempts: 'Tentativas Restantes',
+  lockedOut: 'Bloqueio Temporário',
+  lockoutSeconds: 'Segundos de Bloqueio',
+  passwordHashUpgraded: 'Senha Migrada para Hash Seguro',
+  supervisorUsername: 'Login do Supervisor',
+  supervisorName: 'Nome do Supervisor',
+  origin: 'Origem da Alteração',
+  triggerSource: 'Origem da Execução',
+  insertedCounts: 'Registros Inseridos',
+  migratedPasswordUsers: 'Senhas Migradas (Scrypt)',
+  updatedPartnerSpecialties: 'Parceiros Atualizados',
+  devUserRestored: 'Usuário DEV Restaurado',
+  host: 'Servidor (Host)',
+  port: 'Porta',
+  database: 'Banco de Dados',
+  ssl: 'Conexão SSL',
+  envPersisted: 'Arquivo .env Gravado',
 };
 
-const SENSITIVE_AUDIT_KEYS = new Set(['password', 'token', 'pixCode', 'avatarUrl']);
+const SENSITIVE_AUDIT_KEYS = new Set([
+  'password',
+  'token',
+  'pixCode',
+  'avatarUrl',
+  'connectionString',
+  'PGPASSWORD',
+  'databaseUrl',
+]);
 
 export const sanitizeAuditSnapshot = (data: any): Record<string, any> | null => {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;

@@ -23,7 +23,18 @@ import {
 } from '../data/mockData';
 import { eq } from 'drizzle-orm';
 
-export async function seedInitialDatabase(): Promise<{ success: boolean; message: string; counts?: Record<string, number> }> {
+export interface SeedExecutionResult {
+  success: boolean;
+  message: string;
+  counts?: Record<string, number>;
+  insertedCounts?: Record<string, number>;
+  migratedPasswordUsers?: string[];
+  updatedPartnerSpecialties?: number;
+  devUserRestored?: boolean;
+  hasMutations?: boolean;
+}
+
+export async function seedInitialDatabase(): Promise<SeedExecutionResult> {
   const db = getDb();
   const pool = getPool();
 
@@ -36,6 +47,21 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
 
   try {
     await ensureDatabaseTables();
+
+    const insertedCounts: Record<string, number> = {
+      users: 0,
+      settings: 0,
+      plans: 0,
+      partners: 0,
+      clients: 0,
+      dependents: 0,
+      invoices: 0,
+      guides: 0,
+      usages: 0,
+    };
+    const migratedPasswordUsers: string[] = [];
+    let updatedPartnerSpecialties = 0;
+    let devUserRestored = false;
 
     // 0. Usuários e Permissões do Sistema (RBAC) com senhas criptografadas (scrypt)
     const existingUsers = await db.select().from(usersTable);
@@ -55,6 +81,7 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
           avatarUrl: u.avatarUrl || '',
           permissions: u.permissions,
         });
+        insertedCounts.users += 1;
       }
     } else {
       // Migração automática transparente de senhas em texto puro já gravadas
@@ -62,6 +89,7 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
         if (!isHashedPassword(u.password)) {
           const hashedPassword = await hashPassword(u.password || '123456');
           await db.update(usersTable).set({ password: hashedPassword }).where(eq(usersTable.id, u.id));
+          migratedPasswordUsers.push(u.username);
         }
       }
 
@@ -83,6 +111,8 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
             avatarUrl: devUser.avatarUrl || '',
             permissions: devUser.permissions,
           });
+          insertedCounts.users += 1;
+          devUserRestored = true;
         }
       }
     }
@@ -105,6 +135,7 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
         logoUrl: DEFAULT_COMPANY_SETTINGS.logoUrl || '',
         whatsappBillingTemplate: DEFAULT_COMPANY_SETTINGS.whatsappBillingTemplate,
       });
+      insertedCounts.settings += 1;
     }
 
     // 2. Planos de Benefícios
@@ -121,6 +152,7 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
           popular: p.popular || false,
           active: p.active !== false,
         });
+        insertedCounts.plans += 1;
       }
     }
 
@@ -141,16 +173,18 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
           active: pt.active !== false,
           specialties: pt.specialties || [],
         });
+        insertedCounts.partners += 1;
       }
     } else {
       // Atualiza especialidades para os parceiros já existentes caso estejam sem
       for (const pt of INITIAL_PARTNERS) {
         const found = existingPartners.find((p) => p.id === pt.id);
-        if (found && (!found.specialties || (found.specialties as any[]).length === 0)) {
+        if (found && (!found.specialties || (found.specialties as any[]).length === 0) && (pt.specialties || []).length > 0) {
           await db
             .update(partnersTable)
             .set({ specialties: pt.specialties || [] })
             .where(eq(partnersTable.id, pt.id));
+          updatedPartnerSpecialties += 1;
         }
       }
     }
@@ -179,6 +213,7 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
           cardNumber: c.cardNumber,
           createdAt: c.createdAt,
         });
+        insertedCounts.clients += 1;
 
         if (c.dependents && c.dependents.length > 0) {
           for (const d of c.dependents) {
@@ -194,6 +229,7 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
               isExempt: d.isExempt || false,
               exemptionReason: d.exemptionReason || '',
             });
+            insertedCounts.dependents += 1;
           }
         }
       }
@@ -225,6 +261,7 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
           receivedByUserId: inv.receivedByUserId || null,
           receivedByUserName: inv.receivedByUserName || null,
         });
+        insertedCounts.invoices += 1;
       }
     }
 
@@ -270,6 +307,7 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
           status: g.status,
           notes: g.notes || '',
         });
+        insertedCounts.guides += 1;
       }
     }
 
@@ -291,12 +329,22 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
           benefitPrice: u.benefitPrice,
           savings: u.savings,
         });
+        insertedCounts.usages += 1;
       }
     }
 
+    const totalInserted = Object.values(insertedCounts).reduce((acc, n) => acc + n, 0);
+    const hasMutations =
+      totalInserted > 0 ||
+      migratedPasswordUsers.length > 0 ||
+      updatedPartnerSpecialties > 0 ||
+      devUserRestored;
+
     return {
       success: true,
-      message: 'Carga inicial do PostgreSQL concluída com sucesso.',
+      message: hasMutations
+        ? 'Carga inicial do PostgreSQL concluída com sucesso.'
+        : 'Banco de dados já populado. Nenhuma alteração necessária.',
       counts: {
         users: INITIAL_USERS.length,
         plans: INITIAL_PLANS.length,
@@ -306,6 +354,11 @@ export async function seedInitialDatabase(): Promise<{ success: boolean; message
         guides: INITIAL_GUIDES.length,
         usages: INITIAL_USAGES.length,
       },
+      insertedCounts,
+      migratedPasswordUsers,
+      updatedPartnerSpecialties,
+      devUserRestored,
+      hasMutations,
     };
   } catch (err: any) {
     console.error('Erro durante o seed do PostgreSQL:', err);

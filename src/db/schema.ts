@@ -230,6 +230,8 @@ export const auditLogsTable = pgTable('audit_logs', {
   entityId: varchar('entity_id', { length: 64 }).notNull(),
   entityLabel: text('entity_label').notNull(),
   summary: text('summary').notNull(),
+  ipAddress: varchar('ip_address', { length: 64 }),
+  userAgent: text('user_agent'),
   beforeData: jsonb('before_data').$type<Record<string, any> | null>(),
   afterData: jsonb('after_data').$type<Record<string, any> | null>(),
   changedFields: jsonb('changed_fields').$type<string[]>().default([]),

@@ -755,7 +755,10 @@ export async function saveSettingsApi(settings: CompanySettings): Promise<boolea
  */
 export async function triggerDatabaseSeedApi(): Promise<{ success: boolean; message: string; counts?: any }> {
   try {
-    const res = await fetch(buildApiUrl('/api/seed'), { method: 'POST' });
+    const res = await fetch(buildApiUrl('/api/seed'), {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    });
     const parsed = await safeParseJsonResponse(res);
     if (parsed.isStaticHostingNoBackend || !parsed.data) {
       return {
@@ -845,7 +848,7 @@ export async function saveDatabaseConfigApi(params: {
   try {
     const res = await fetch(buildApiUrl('/api/save-db-config'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
     const parsed = await safeParseJsonResponse(res);

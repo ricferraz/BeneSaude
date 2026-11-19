@@ -273,6 +273,8 @@ export async function ensureDatabaseTables(): Promise<boolean> {
         entity_id VARCHAR(64) NOT NULL,
         entity_label TEXT NOT NULL,
         summary TEXT NOT NULL,
+        ip_address VARCHAR(64),
+        user_agent TEXT,
         before_data JSONB,
         after_data JSONB,
         changed_fields JSONB DEFAULT '[]'
@@ -326,6 +328,8 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       ALTER TABLE dependents ADD COLUMN IF NOT EXISTS exemption_reason TEXT;
       ALTER TABLE dependents ADD COLUMN IF NOT EXISTS is_pcd BOOLEAN DEFAULT FALSE;
       ALTER TABLE dependents ADD COLUMN IF NOT EXISTS promoted_to_client_id VARCHAR(64);
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS ip_address VARCHAR(64);
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS user_agent TEXT;
 
       -- Ampliação automática e idempotente de colunas VARCHAR legadas (previne erro "value too long for type character varying(15)")
       DO $$
@@ -400,6 +404,7 @@ export async function ensureDatabaseTables(): Promise<boolean> {
             ('audit_logs', 'module', 50),
             ('audit_logs', 'action', 50),
             ('audit_logs', 'entity_id', 64),
+            ('audit_logs', 'ip_address', 64),
             ('cash_closings', 'id', 64),
             ('cash_closings', 'closing_date', 35),
             ('cash_closings', 'closing_date_br', 35),
@@ -455,6 +460,7 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       CREATE INDEX IF NOT EXISTS idx_audit_logs_module ON audit_logs (module);
       CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs (action);
       CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs (actor_user_id);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_ip ON audit_logs (ip_address);
       CREATE INDEX IF NOT EXISTS idx_cash_closings_date ON cash_closings (closing_date DESC);
       CREATE INDEX IF NOT EXISTS idx_cash_closings_operator ON cash_closings (operator_user_id);
 

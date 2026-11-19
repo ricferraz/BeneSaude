@@ -337,6 +337,7 @@ export interface CompanySettings {
 }
 
 export type AuditModule =
+  | 'auth'
   | 'clients'
   | 'billing'
   | 'guides'
@@ -344,9 +345,14 @@ export type AuditModule =
   | 'partners'
   | 'users'
   | 'settings'
+  | 'database'
   | 'audit';
 
 export type AuditAction =
+  | 'login'
+  | 'login_failed'
+  | 'login_blocked'
+  | 'supervisor_verify'
   | 'create'
   | 'update'
   | 'delete'
@@ -355,6 +361,10 @@ export type AuditAction =
   | 'reactivate'
   | 'migrate'
   | 'authorize_override'
+  | 'auto_status'
+  | 'seed'
+  | 'db_config'
+  | 'security_upgrade'
   | 'prune';
 
 export interface AuditLog {
@@ -370,6 +380,8 @@ export interface AuditLog {
   entityId: string;
   entityLabel: string;
   summary: string;
+  ipAddress?: string | null;
+  userAgent?: string | null;
   beforeData?: Record<string, any> | null;
   afterData?: Record<string, any> | null;
   changedFields?: string[];
