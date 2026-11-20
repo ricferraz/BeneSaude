@@ -21,6 +21,23 @@
   --color-sky-900: #16355a;
   --color-sky-950: #0e2340;
 
+  /* Indigo segue a mesma escala institucional (sem acentos decorativos) */
+  --color-indigo-50: #f0f6fc;
+  --color-indigo-100: #dbeaf7;
+  --color-indigo-200: #bcd7ef;
+  --color-indigo-300: #8fbbe3;
+  --color-indigo-400: #5a98d3;
+  --color-indigo-500: #3278bd;
+  --color-indigo-600: #1f5fa3;
+  --color-indigo-700: #1a4d85;
+  --color-indigo-800: #183f6b;
+  --color-indigo-900: #16355a;
+  --color-indigo-950: #0e2340;
+
+  /* Raios mais contidos */
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+
   /* Sombras discretas */
   --shadow-lg: 0 4px 10px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.05);
   --shadow-xl: 0 8px 16px -4px rgb(15 23 42 / 0.10), 0 3px 6px -3px rgb(15 23 42 / 0.06);

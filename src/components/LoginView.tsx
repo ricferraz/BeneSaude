@@ -138,7 +138,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const effectiveLogoUrl = settings?.logoUrl;
 
   return (
-    <div className={isSwitchUser ? "w-full max-w-md animate-in fade-in zoom-in-95 duration-200" : "min-h-screen w-full flex flex-col items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-slate-100 via-slate-50 to-sky-50/50"}>
+    <div className={isSwitchUser ? "w-full max-w-md animate-in fade-in zoom-in-95 duration-200" : "min-h-screen w-full flex flex-col items-center justify-center p-4 sm:p-6 bg-slate-100"}>
       <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200/90 shadow-xl shadow-slate-200/50 p-6 sm:p-8 space-y-6">
         {/* Identidade Visual / Cabeçalho do Card */}
         <div className="text-center space-y-2">

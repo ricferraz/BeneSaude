@@ -93,7 +93,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     <div className="space-y-6">
       {/* Banner de Alerta de Dependentes Próximos ou com 21 Anos Completos */}
       {dependentAgeAlerts.length > 0 && (
-        <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-50 via-amber-100/50 to-white border border-amber-300 shadow-xs">
+        <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-300 shadow-xs">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-xs">
@@ -162,7 +162,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Banner Prioritário de Alerta de Mensalidades em Atraso */}
       {overdueCount > 0 && (
-        <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-rose-50 via-rose-100/60 to-white border border-rose-200 shadow-xs">
+        <div className="p-4 sm:p-5 rounded-2xl bg-rose-50 border border-rose-200 shadow-xs">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-xs">

@@ -159,7 +159,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
   return (
     <div className="space-y-6">
       {/* 1. SEÇÃO DE DUMP / BACKUP DO BANCO DE DADOS (NUVEM -> PC LOCAL) */}
-      <div className="p-6 rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white shadow-md border border-slate-800 space-y-5">
+      <div className="p-6 rounded-2xl bg-slate-900 text-white shadow-md border border-slate-800 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-indigo-500/20 text-indigo-400 rounded-xl border border-indigo-500/30">

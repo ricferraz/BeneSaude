@@ -251,7 +251,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Banner de Emissão de Carnê e Boletos Futuros */}
-      <div className="p-5 rounded-2xl bg-gradient-to-r from-sky-600 via-indigo-600 to-sky-700 text-white shadow-md">
+      <div className="p-5 rounded-2xl bg-sky-700 text-white shadow-md">
         <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <div className="w-12 h-12 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0">
