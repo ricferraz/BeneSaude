@@ -308,7 +308,12 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           birthDate: editDepBirth || d.birthDate,
           isPcd: editDepIsPcd,
           isExempt: true,
-          exemptionReason: editDepIsPcd ? 'Isenção PCD (Sem Limite)' : 'Isenção Integral de Dependentes',
+          exemptionReason:
+            editDepRel !== 'child'
+              ? 'Isenção Irrestrita por Parentesco'
+              : editDepIsPcd
+              ? 'Isenção PCD (Vitalícia)'
+              : 'Isenção Filho(a) até 21 anos',
         };
       }
       return d;
@@ -397,7 +402,12 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       createdAt: new Date().toISOString().split('T')[0],
       isPcd: newDepIsPcd,
       isExempt: true,
-      exemptionReason: newDepIsPcd ? 'Isenção PCD (Sem Limite)' : 'Isenção Integral de Dependentes',
+      exemptionReason:
+        newDepRel !== 'child'
+          ? 'Isenção Irrestrita por Parentesco'
+          : newDepIsPcd
+          ? 'Isenção PCD (Vitalícia)'
+          : 'Isenção Filho(a) até 21 anos',
     };
 
     const updated = {
@@ -764,7 +774,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               {client.dependents && client.dependents.length > 0 && (
                 <div className="space-y-2">
                   {client.dependents.map((dep) => {
-                    const status = calculateDependentAgeStatus(dep.birthDate, dep.isPcd);
+                    const status = calculateDependentAgeStatus(dep.birthDate, dep.isPcd, dep.relationship);
                     if (status.status === 'expired') {
                       return (
                         <div
@@ -1212,7 +1222,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                           <div className="text-slate-800 font-bold text-sm">{plan.name}</div>
                           <div className="text-[11px] text-emerald-700 mt-0.5 flex items-center gap-1 font-medium">
                             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>Dependentes 100% isentos até 21 anos (ou PCD sem limite)</span>
+                            <span>Isenção irrestrita para cônjuge/pais/outros; Filho(a) até 21 anos (ou PCD vitalício)</span>
                           </div>
                         </div>
                       )}
@@ -1432,9 +1442,13 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                           onChange={(e) => setNewDepIsPcd(e.target.checked)}
                           className="w-4 h-4 text-indigo-600 rounded cursor-pointer"
                         />
-                        <label htmlFor="inline-new-pcd" className="text-[11px] font-semibold text-slate-700 cursor-pointer flex items-center gap-1.5">
+                        <label htmlFor="inline-new-pcd" className="text-[11px] font-semibold text-slate-700 cursor-pointer flex items-center gap-1.5 flex-wrap">
                           <span className="font-bold text-indigo-800">Pessoa com Deficiência (PCD)</span>
-                          <span className="text-slate-500 text-[10.5px]">(sem limite de 21 anos, permanência indeterminada)</span>
+                          <span className="text-slate-500 text-[10.5px]">
+                            {newDepRel === 'child'
+                              ? '(sem limite de 21 anos, permanência indeterminada)'
+                              : '(dado cadastral — este parentesco já possui isenção irrestrita)'}
+                          </span>
                         </label>
                       </div>
                     </div>
@@ -1477,7 +1491,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {client.dependents.map((dep) => {
-                          const ageStatus = calculateDependentAgeStatus(dep.birthDate, dep.isPcd);
+                          const ageStatus = calculateDependentAgeStatus(dep.birthDate, dep.isPcd, dep.relationship);
 
                           // Se estiver editando este dependente
                           if (editingDependentId === dep.id && canEditClient) {
@@ -1564,9 +1578,13 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                           onChange={(e) => setEditDepIsPcd(e.target.checked)}
                                           className="w-4 h-4 text-indigo-600 rounded cursor-pointer"
                                         />
-                                        <label htmlFor={`edit-dep-pcd-${dep.id}`} className="text-[11px] font-semibold text-slate-700 cursor-pointer flex items-center gap-1.5">
+                                        <label htmlFor={`edit-dep-pcd-${dep.id}`} className="text-[11px] font-semibold text-slate-700 cursor-pointer flex items-center gap-1.5 flex-wrap">
                                           <span className="font-bold text-indigo-800">Pessoa com Deficiência (PCD)</span>
-                                          <span className="text-slate-500 text-[10.5px]">(sem limite de 21 anos)</span>
+                                          <span className="text-slate-500 text-[10.5px]">
+                                            {editDepRel === 'child'
+                                              ? '(sem limite de 21 anos)'
+                                              : '(dado cadastral — isenção irrestrita)'}
+                                          </span>
                                         </label>
                                       </div>
                                     </div>
@@ -1591,7 +1609,23 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                 </div>
                               </td>
                               <td className="px-3.5 py-2.5">
-                                {ageStatus.isPcd ? (
+                                {ageStatus.status === 'unrestricted_exempt' ? (
+                                  <div>
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[10px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-sm inline-flex items-center gap-1">
+                                        <span>Isenção Irrestrita</span>
+                                      </span>
+                                      {ageStatus.isPcd && (
+                                        <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded-sm">
+                                          PCD
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-teal-700 mt-0.5 font-medium">
+                                      Sem limite de idade por parentesco
+                                    </div>
+                                  </div>
+                                ) : ageStatus.status === 'pcd_unlimited' ? (
                                   <div>
                                     <span className="text-[10px] font-bold text-indigo-800 bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-sm inline-flex items-center gap-1">
                                       <span>PCD (Sem Limite de Idade)</span>
@@ -1623,7 +1657,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                 ) : (
                                   <div>
                                     <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-sm">
-                                      100% Isento (até 21 anos)
+                                      100% Isento (Filho(a) até 21 anos)
                                     </span>
                                     <div className="text-[10px] text-slate-400 mt-0.5">
                                       Limite: {ageStatus.limitDate} ({ageStatus.daysRemaining} dias)

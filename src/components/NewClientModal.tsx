@@ -152,7 +152,13 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
       createdAt: today,
       isPcd: Boolean(dep.isPcd),
       isExempt: true,
-      exemptionReason: isParticular ? 'Cliente Particular' : (dep.isPcd ? 'Isenção PCD (Vitalícia)' : 'Isenção Geral de Dependentes'),
+      exemptionReason: isParticular
+        ? 'Cliente Particular'
+        : dep.relationship !== 'child'
+        ? 'Isenção Irrestrita por Parentesco'
+        : dep.isPcd
+        ? 'Isenção PCD (Vitalícia)'
+        : 'Isenção Filho(a) até 21 anos',
     }));
 
     const newClient: Client = {
@@ -597,7 +603,7 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                   <span>4. Dependentes Vinculados ({dependents.length})</span>
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  Todos os dependentes são 100% isentos até os 21 anos. Dependentes com deficiência (PCD) não possuem limite de idade.
+                  Cônjuge, Pai/Mãe e Outros possuem isenção completa e irrestrita. Para Filho(a), a isenção vale até completar 21 anos (ou vitalícia para PCD).
                 </p>
               </div>
               <button
@@ -617,20 +623,25 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
             ) : (
               <div className="space-y-3">
                 {dependents.map((dep, idx) => {
+                  const isChildRel = dep.relationship === 'child';
                   return (
                     <div key={idx} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-bold text-slate-800">
                             Dependente #{idx + 1}
                           </span>
-                          {dep.isPcd ? (
+                          {!isChildRel ? (
+                            <span className="text-[10px] font-bold text-teal-800 bg-teal-100 px-2 py-0.5 rounded-sm">
+                              Isenção Irrestrita (Sem Limite)
+                            </span>
+                          ) : dep.isPcd ? (
                             <span className="text-[10px] font-bold text-indigo-800 bg-indigo-100 px-2 py-0.5 rounded-sm">
                               PCD (Permanência Vitalícia)
                             </span>
                           ) : (
                             <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-sm">
-                              100% Isento (até 21 anos)
+                              100% Isento (Filho(a) até 21 anos)
                             </span>
                           )}
                         </div>
@@ -718,7 +729,9 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                           >
                             <span className="font-bold text-indigo-800">Pessoa com Deficiência (PCD)</span>
                             <span className="text-slate-500 text-[10.5px]">
-                              — sem limite de 21 anos, permanência indeterminada
+                              {isChildRel
+                                ? '— sem limite de 21 anos, permanência indeterminada'
+                                : '— dado cadastral (este parentesco já possui isenção irrestrita)'}
                             </span>
                           </label>
                         </div>

@@ -298,23 +298,49 @@ export interface DependentAgeStatus {
   limitDateIso: string;
   daysRemaining: number;
   isPcd: boolean;
-  status: 'pcd_unlimited' | 'expired' | 'warning_90' | 'active';
+  hasAgeLimit: boolean;
+  status: 'unrestricted_exempt' | 'pcd_unlimited' | 'expired' | 'warning_90' | 'active';
   label: string;
   badgeClass: string;
 }
 
 /**
- * Calcula a situação de limite de 21 anos de dependente e condição PCD
+ * Calcula a situação de isenção e limite etário de dependente:
+ * - Parentesco diferente de 'child' (Filho(a)): isenção completa e irrestrita (sem limite de idade).
+ * - Parentesco 'child' (Filho(a)) + PCD: permanência vitalícia sem limite de idade.
+ * - Parentesco 'child' (Filho(a)) não-PCD: isento até completar 21 anos (alerta <= 90 dias).
  */
-export const calculateDependentAgeStatus = (birthDate: string, isPcd: boolean = false): DependentAgeStatus => {
+export const calculateDependentAgeStatus = (
+  birthDate: string,
+  isPcd: boolean = false,
+  relationship?: string
+): DependentAgeStatus => {
+  const isChildRelationship = !relationship || relationship === 'child';
+
   if (!birthDate) {
+    if (!isChildRelationship) {
+      return {
+        age: 0,
+        birthDateFormatted: '-',
+        limitDate: 'Isenção Irrestrita',
+        limitDateIso: '',
+        daysRemaining: 999999,
+        isPcd: Boolean(isPcd),
+        hasAgeLimit: false,
+        status: 'unrestricted_exempt',
+        label: 'Isenção Irrestrita (Sem Limite)',
+        badgeClass: 'bg-teal-50 text-teal-800 border-teal-200 font-semibold',
+      };
+    }
+
     return {
       age: 0,
       birthDateFormatted: '-',
-      limitDate: '-',
+      limitDate: isPcd ? 'Sem limite (PCD)' : '-',
       limitDateIso: '',
       daysRemaining: 999999,
       isPcd: Boolean(isPcd),
+      hasAgeLimit: !isPcd,
       status: isPcd ? 'pcd_unlimited' : 'active',
       label: isPcd ? 'PCD (Permanência Ilimitada)' : 'Regular',
       badgeClass: isPcd ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-slate-50 text-slate-700 border-slate-200',
@@ -349,12 +375,29 @@ export const calculateDependentAgeStatus = (birthDate: string, isPcd: boolean = 
     age--;
   }
 
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const birthDateFormatted = `${pad(d)}/${pad(m)}/${y}`;
+
+  // Regra de negócio: parentesco diferente de 'Filho(a)' possui isenção completa e irrestrita
+  if (!isChildRelationship) {
+    return {
+      age,
+      birthDateFormatted,
+      limitDate: 'Isenção Irrestrita',
+      limitDateIso: '',
+      daysRemaining: 999999,
+      isPcd: Boolean(isPcd),
+      hasAgeLimit: false,
+      status: 'unrestricted_exempt',
+      label: 'Isenção Irrestrita (Sem Limite)',
+      badgeClass: 'bg-teal-50 text-teal-800 border-teal-200 font-semibold',
+    };
+  }
+
   const limitYear = y + 21;
   const limitDateObj = new Date(limitYear, m - 1, d);
-  const pad = (n: number) => String(n).padStart(2, '0');
   const limitDate = `${pad(d)}/${pad(m)}/${limitYear}`;
   const limitDateIso = `${limitYear}-${pad(m)}-${pad(d)}`;
-  const birthDateFormatted = `${pad(d)}/${pad(m)}/${y}`;
 
   if (isPcd) {
     return {
@@ -364,6 +407,7 @@ export const calculateDependentAgeStatus = (birthDate: string, isPcd: boolean = 
       limitDateIso: '',
       daysRemaining: 999999,
       isPcd: true,
+      hasAgeLimit: false,
       status: 'pcd_unlimited',
       label: 'PCD • Permanência Ilimitada',
       badgeClass: 'bg-sky-50 text-sky-800 border-sky-200 font-bold',
@@ -382,6 +426,7 @@ export const calculateDependentAgeStatus = (birthDate: string, isPcd: boolean = 
       limitDateIso,
       daysRemaining,
       isPcd: false,
+      hasAgeLimit: true,
       status: 'expired',
       label: daysAgo === 0 ? 'Completou 21 anos hoje' : `21 anos atingidos há ${daysAgo} dia(s)`,
       badgeClass: 'bg-rose-50 text-rose-700 border-rose-200 font-bold',
@@ -396,6 +441,7 @@ export const calculateDependentAgeStatus = (birthDate: string, isPcd: boolean = 
       limitDateIso,
       daysRemaining,
       isPcd: false,
+      hasAgeLimit: true,
       status: 'warning_90',
       label: daysRemaining === 0 ? 'Completa 21 anos hoje' : `Faltam ${daysRemaining} dia(s) para 21 anos`,
       badgeClass: 'bg-amber-50 text-amber-800 border-amber-200 font-bold',
@@ -409,6 +455,7 @@ export const calculateDependentAgeStatus = (birthDate: string, isPcd: boolean = 
     limitDateIso,
     daysRemaining,
     isPcd: false,
+    hasAgeLimit: true,
     status: 'active',
     label: `${age} anos (Ativo)`,
     badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',

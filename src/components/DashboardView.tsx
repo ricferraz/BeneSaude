@@ -66,7 +66,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return acc + (plan?.basePrice || 0);
   }, 0);
 
-  // Dependentes que atingiram 21 anos ou estão a menos de 90 dias do limite (não PCD)
+  // Dependentes Filho(a) não-PCD que atingiram 21 anos ou estão a menos de 90 dias do limite
   const dependentAgeAlerts = useMemo(() => {
     const list: Array<{
       dep: Dependent;
@@ -76,7 +76,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     activeClients.forEach((client) => {
       client.dependents.forEach((dep) => {
-        const ageStatus = calculateDependentAgeStatus(dep.birthDate, dep.isPcd);
+        const ageStatus = calculateDependentAgeStatus(dep.birthDate, dep.isPcd, dep.relationship);
         if (ageStatus.status === 'expired' || ageStatus.status === 'warning_90') {
           list.push({ dep, titular: client, status: ageStatus });
         }
@@ -116,7 +116,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   )}
                 </div>
                 <p className="text-xs text-amber-800 mt-1 leading-relaxed">
-                  Por regra de negócio, dependentes não-PCD são isentos até os 21 anos. Casos que atingiram ou estão a menos de 90 dias do limite devem ser transferidos para um plano individual.
+                  Por regra de negócio, dependentes com parentesco <strong>Filho(a)</strong> não-PCD são isentos até completarem 21 anos (demais parentescos possuem isenção irrestrita). Casos que atingiram ou estão a menos de 90 dias do limite devem ser transferidos para um plano individual.
                 </p>
                 {dependentAgeAlerts[0] && (
                   <div className="mt-2 text-[11px] text-amber-950 bg-white/70 px-2.5 py-1 rounded-lg border border-amber-200 inline-block">

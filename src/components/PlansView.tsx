@@ -120,7 +120,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
                     <span>Dependentes:</span>
                   </div>
                   <span className="font-semibold text-emerald-800 text-[11px] bg-emerald-100/70 px-2 py-0.5 rounded">
-                    100% Isentos (até 21 anos / PCD)
+                    Isenção Irrestrita · Filho(a) até 21 anos / PCD
                   </span>
                 </div>
 

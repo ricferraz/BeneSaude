@@ -548,7 +548,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       birthDateFormatted: string;
       limitDate: string;
       daysRemaining: number;
-      status: 'pcd_unlimited' | 'expired' | 'warning_90' | 'active';
+      hasAgeLimit: boolean;
+      status: 'unrestricted_exempt' | 'pcd_unlimited' | 'expired' | 'warning_90' | 'active';
       statusLabel: string;
       badgeClass: string;
     }> = [];
@@ -556,7 +557,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     clients.forEach((c) => {
       if (c.status === 'cancelled') return;
       (c.dependents || []).forEach((d) => {
-        const ageStatus = calculateDependentAgeStatus(d.birthDate, d.isPcd);
+        const ageStatus = calculateDependentAgeStatus(d.birthDate, d.isPcd, d.relationship);
         list.push({
           dep: d,
           titular: c,
@@ -574,6 +575,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           birthDateFormatted: ageStatus.birthDateFormatted,
           limitDate: ageStatus.limitDate,
           daysRemaining: ageStatus.daysRemaining,
+          hasAgeLimit: ageStatus.hasAgeLimit,
           status: ageStatus.status,
           statusLabel: ageStatus.label,
           badgeClass: ageStatus.badgeClass,
@@ -623,10 +625,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     const total = dependentsAgeData.length;
     const expirados = dependentsAgeData.filter((d) => d.status === 'expired').length;
     const alerta90 = dependentsAgeData.filter((d) => d.status === 'warning_90').length;
-    const pcd = dependentsAgeData.filter((d) => d.isPcd).length;
+    const irrestritos = dependentsAgeData.filter((d) => d.status === 'unrestricted_exempt').length;
+    const pcd = dependentsAgeData.filter((d) => d.status === 'pcd_unlimited').length;
     const regulares = dependentsAgeData.filter((d) => d.status === 'active').length;
 
-    return { total, expirados, alerta90, pcd, regulares };
+    return { total, expirados, alerta90, irrestritos, pcd, semLimite: irrestritos + pcd, regulares };
   }, [dependentsAgeData]);
 
   // ---------------------------------------------------------------------------
@@ -760,14 +763,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           escapeCsv(formatCPF(item.depCpf)),
           escapeCsv(item.birthDateFormatted),
           escapeCsv(item.age !== null ? `${item.age} anos` : '-'),
-          escapeCsv(item.isPcd ? 'Sim (PCD - Isenção Vitalícia)' : 'Não (Limite 21 Anos)'),
+          escapeCsv(
+            item.status === 'unrestricted_exempt'
+              ? item.isPcd
+                ? 'Sim (PCD - Cadastral / Isenção Irrestrita)'
+                : 'Não (Isenção Irrestrita)'
+              : item.isPcd
+              ? 'Sim (PCD - Isenção Vitalícia)'
+              : 'Não (Filho(a) - Limite 21 Anos)'
+          ),
           escapeCsv(item.relationship),
           escapeCsv(item.titularName),
           escapeCsv(formatCPF(item.titularCpf)),
           escapeCsv(formatPhone(item.titularPhone)),
           escapeCsv(item.titularCode),
           escapeCsv(item.limitDate),
-          escapeCsv(item.isPcd ? 'Sem Limite' : item.daysRemaining),
+          escapeCsv(!item.hasAgeLimit ? 'Sem Limite' : item.daysRemaining),
           escapeCsv(item.statusLabel),
         ]);
       });
@@ -1121,10 +1132,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 cursor-pointer focus:outline-none"
             >
               <option value="all">Situação: Todos os Dependentes</option>
-              <option value="expired">Atingiram 21 Anos (Expirados)</option>
-              <option value="warning_90">Alerta Próximo (&lt; 90 dias)</option>
-              <option value="active">Regulares (Menos de 21 anos)</option>
-              <option value="pcd_unlimited">PCD (Sem Limite de Idade)</option>
+              <option value="expired">Filhos que Atingiram 21 Anos (Expirados)</option>
+              <option value="warning_90">Filhos em Alerta (&lt; 90 dias)</option>
+              <option value="active">Filhos Regulares (&lt; 21 anos)</option>
+              <option value="unrestricted_exempt">Isenção Irrestrita (Outros Parentescos)</option>
+              <option value="pcd_unlimited">Filhos PCD (Sem Limite de Idade)</option>
             </select>
           )}
 
@@ -1426,10 +1438,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               <span className="text-xl font-bold text-amber-700 tabular-nums">{dependentsAgeKPIs.alerta90}</span>
               <span className="text-[10px] text-amber-600 block mt-0.5 font-medium">Prestes a completar 21 anos</span>
             </div>
-            <div className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200 shadow-2xs">
-              <span className="text-[11px] font-semibold text-indigo-700 block">Dependentes PCD Vitalícios</span>
-              <span className="text-xl font-bold text-indigo-700 tabular-nums">{dependentsAgeKPIs.pcd}</span>
-              <span className="text-[10px] text-indigo-600 block mt-0.5 font-medium">Isenção permanente sem limite de idade</span>
+            <div className="p-4 rounded-xl bg-teal-50/50 border border-teal-200 shadow-2xs">
+              <span className="text-[11px] font-semibold text-teal-800 block">Sem Limite de Idade</span>
+              <span className="text-xl font-bold text-teal-800 tabular-nums">{dependentsAgeKPIs.semLimite}</span>
+              <span className="text-[10px] text-teal-700 block mt-0.5 font-medium">
+                {dependentsAgeKPIs.irrestritos} irrestrito(s) · {dependentsAgeKPIs.pcd} Filho(a) PCD
+              </span>
             </div>
           </>
         )}
@@ -1911,7 +1925,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             <span className="font-bold text-slate-900">{item.depName}</span>
                             {item.isPcd && (
                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                                <Sparkles className="w-2.5 h-2.5" /> PCD Vitalício
+                                <Sparkles className="w-2.5 h-2.5" /> {item.status === 'pcd_unlimited' ? 'PCD Vitalício' : 'PCD'}
                               </span>
                             )}
                           </div>
@@ -1952,7 +1966,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-center font-mono">
-                          {item.isPcd ? (
+                          {item.status === 'unrestricted_exempt' ? (
+                            <span className="text-teal-700 font-medium">Isenção Irrestrita</span>
+                          ) : item.status === 'pcd_unlimited' ? (
                             <span className="text-indigo-700 font-medium">Sem limite (PCD)</span>
                           ) : (
                             <span className="text-slate-700 font-medium">{item.limitDate}</span>
@@ -1964,12 +1980,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           >
                             {item.statusLabel}
                           </span>
-                          {!item.isPcd && item.daysRemaining > 0 && item.daysRemaining <= 90 && (
+                          {item.hasAgeLimit && item.daysRemaining > 0 && item.daysRemaining <= 90 && (
                             <span className="block text-[10px] text-amber-700 font-mono mt-0.5">
                               Faltam {item.daysRemaining} dias
                             </span>
                           )}
-                          {!item.isPcd && item.daysRemaining <= 0 && (
+                          {item.hasAgeLimit && item.daysRemaining <= 0 && (
                             <span className="block text-[10px] text-rose-700 font-mono mt-0.5">
                               Expirou há {Math.abs(item.daysRemaining)} dias
                             </span>

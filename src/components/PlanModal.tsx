@@ -113,7 +113,7 @@ export const PlanModal: React.FC<PlanModalProps> = ({
           <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200 text-emerald-900 flex items-start gap-2.5">
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <div className="text-[11px] leading-relaxed">
-              <span className="font-bold">Dependentes 100% Isentos:</span> Todos os dependentes cadastrados são 100% isentos de taxa ou cobrança de mensalidade adicional até completarem 21 anos de idade (ou sem limite de idade no caso de pessoas PCD).
+              <span className="font-bold">Dependentes 100% Isentos:</span> Cônjuge, Pai/Mãe e Outros possuem isenção completa e irrestrita. Dependentes com parentesco Filho(a) são isentos até completarem 21 anos de idade (ou sem limite de idade no caso de pessoas PCD).
             </div>
           </div>
 
