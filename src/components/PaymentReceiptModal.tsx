@@ -7,7 +7,7 @@ export interface PaymentReceiptData {
   receiptNumber: string;
   clientName: string;
   clientCpf: string;
-  description: string; // Ex: "Mensalidade 10/2026" ou "Guia de Atendimento GUA-2026-000101"
+  description: string; // Ex: "Mensalidade 10/2026" ou "Guia de Atendimento GC-2026-000001"
   partnerName?: string;
   specialtyName?: string;
   amount: number;

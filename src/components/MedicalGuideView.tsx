@@ -36,6 +36,7 @@ import {
   formatDateBR,
   formatDateTimeBR,
   generateGuideNumber,
+  formatGuideReceiptNumber,
   getCurrentDateTimeBR,
   generatePixCode,
   generateBoletoCode,
@@ -354,8 +355,13 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
     setIssueError(null);
 
     const guideId = `gui_${Date.now()}`;
-    const guideNumber = generateGuideNumber();
     const issuedAt = getCurrentDateTimeBR();
+    const isMemberGuide = clientType === 'conveniado';
+    const guideNumber = generateGuideNumber({
+      isMember: isMemberGuide,
+      existingGuides: guides,
+      issuedAt,
+    });
 
     // Data de validade (30 dias)
     const validDate = new Date();
@@ -466,10 +472,10 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
 
       if (saveResult.isNetworkError) {
         showToast(
-          `Guia ${guideNumber} salva offline! Será sincronizada ao restabelecer a conexão.`
+          `Guia ${finalGuide.guideNumber} salva offline! Será sincronizada ao restabelecer a conexão.`
         );
       } else {
-        showToast(`Guia ${guideNumber} emitida com sucesso! Status: A pagar.`);
+        showToast(`Guia ${finalGuide.guideNumber} emitida com sucesso! Status: A pagar.`);
       }
 
       // Fecha modal de confirmação
@@ -1369,7 +1375,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
                                 type="button"
                                 onClick={() => {
                                   const payload: PaymentReceiptData = {
-                                    receiptNumber: `REC-${g.guideNumber.replace('GUA-', '')}`,
+                                    receiptNumber: formatGuideReceiptNumber(g.guideNumber),
                                     clientName: g.clientName,
                                     clientCpf: g.patientCpf,
                                     description: `Guia de Atendimento Médico Nº ${g.guideNumber}`,

@@ -203,7 +203,7 @@ export interface Invoice {
   clientName: string;
   clientCpf: string;
   clientPhone: string;
-  referenceMonth: string; // ex: "10/2026" ou "Guia GUA-2026-001"
+  referenceMonth: string; // ex: "10/2026" ou "Guia GC-2026-000001"
   dueDate: string; // YYYY-MM-DD
   baseAmount: number;
   dependentsCount: number;
@@ -276,7 +276,7 @@ export interface MedicalGuideItem {
  */
 export interface MedicalGuide {
   id: string;
-  guideNumber: string; // ex: GUA-2026-000101
+  guideNumber: string; // ex: GC-2026-000001 (conveniado) ou GP-2026-000002 (particular)
   clientId: string;
   clientName: string;
   patientName: string; // Titular ou dependente atendido

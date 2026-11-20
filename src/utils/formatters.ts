@@ -888,13 +888,103 @@ export const formatInputDateTimeToBR = (val: string): string => {
   return val;
 };
 
+const GUIDE_STANDARD_REGEX = /^G([CP])-(\d{4})-(\d{6})$/;
+
 /**
- * Gera código oficial para a Guia de Atendimento (ex: GUA-2026-000101)
+ * Extrai o ano oficial (4 dígitos) da data de emissão da guia ou retorna o ano atual de Brasília (GMT-3)
  */
-export const generateGuideNumber = (seed?: number | string): string => {
-  const year = new Date().getFullYear();
-  const num = seed ? String(seed).slice(-6) : Math.floor(100000 + Math.random() * 900000);
-  return `GUA-${year}-${String(num).padStart(6, '0')}`;
+export const getGuideYearBR = (issuedAt?: string | null): number => {
+  if (issuedAt) {
+    const raw = String(issuedAt).trim();
+    const brMatch = raw.match(/^\d{2}\/\d{2}\/(\d{4})/);
+    if (brMatch) return parseInt(brMatch[1], 10);
+    const isoMatch = raw.match(/^(\d{4})-\d{2}-\d{2}/);
+    if (isoMatch) return parseInt(isoMatch[1], 10);
+  }
+  return parseInt(getCurrentDateIsoBR().slice(0, 4), 10) || new Date().getFullYear();
+};
+
+/**
+ * Extrai o sequencial numérico (6 dígitos) de uma guia no novo padrão (GC/GP-AAAA-000000) para um ano específico.
+ * Guias legadas (ex: GUA-...) ou de outros anos retornam 0 para não interferir na sequência anual.
+ */
+export const extractGuideSequenceForYear = (
+  guideNumber: string | null | undefined,
+  targetYear: number
+): number => {
+  if (!guideNumber) return 0;
+  const match = String(guideNumber).trim().toUpperCase().match(GUIDE_STANDARD_REGEX);
+  if (!match) return 0;
+  const parsedYear = parseInt(match[2], 10);
+  if (parsedYear !== targetYear) return 0;
+  const seq = parseInt(match[3], 10);
+  return Number.isFinite(seq) ? seq : 0;
+};
+
+/**
+ * Formata o código oficial da Guia de Atendimento no padrão GC/GP-AAAA-000000
+ * Ex.: GC-2026-000001 (Conveniado) | GP-2026-000002 (Particular)
+ */
+export const formatGuideNumber = (
+  isMember: boolean,
+  year: number,
+  sequence: number
+): string => {
+  const typeLetter = isMember ? 'C' : 'P';
+  const safeSeq = Math.max(1, Math.floor(sequence));
+  return `G${typeLetter}-${year}-${String(safeSeq).padStart(6, '0')}`;
+};
+
+export interface GenerateGuideNumberOptions {
+  isMember?: boolean;
+  existingGuides?: Array<{ guideNumber?: string | null }>;
+  year?: number;
+  issuedAt?: string | null;
+  sequence?: number;
+}
+
+/**
+ * Gera código oficial sequencial para a Guia de Atendimento:
+ * - G (fixo) + C (Conveniado) ou P (Particular)
+ * - Ano de emissão (4 dígitos, fuso de Brasília)
+ * - Sequencial anual de 6 dígitos compartilhado entre GC e GP (reinicia em 000001 a cada ano)
+ */
+export const generateGuideNumber = (
+  options?: GenerateGuideNumberOptions | boolean
+): string => {
+  const normalized: GenerateGuideNumberOptions =
+    typeof options === 'boolean' ? { isMember: options } : options || {};
+
+  const isMember = normalized.isMember !== false;
+  const targetYear = normalized.year || getGuideYearBR(normalized.issuedAt);
+
+  let nextSeq: number;
+  if (typeof normalized.sequence === 'number' && Number.isFinite(normalized.sequence)) {
+    nextSeq = Math.max(1, Math.floor(normalized.sequence));
+  } else {
+    const existing = normalized.existingGuides || [];
+    const maxSeq = existing.reduce(
+      (max, g) => Math.max(max, extractGuideSequenceForYear(g?.guideNumber, targetYear)),
+      0
+    );
+    nextSeq = maxSeq + 1;
+  }
+
+  return formatGuideNumber(isMember, targetYear, nextSeq);
+};
+
+/**
+ * Formata o número do recibo vinculado a uma guia:
+ * - Novo padrão: mantém o código completo da guia (ex: REC-GC-2026-000001, REC-GP-2026-000002)
+ * - Padrão legado (GUA-...): mantém compatibilidade retroativa (ex: REC-2026-000101)
+ */
+export const formatGuideReceiptNumber = (guideNumber?: string | null): string => {
+  const trimmed = String(guideNumber || '').trim();
+  if (!trimmed) return 'REC-000000';
+  if (/^GUA-/i.test(trimmed)) {
+    return `REC-${trimmed.replace(/^GUA-/i, '')}`;
+  }
+  return `REC-${trimmed}`;
 };
 
 /**

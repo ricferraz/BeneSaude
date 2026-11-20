@@ -81,6 +81,10 @@ import {
   formatDateBR,
   formatDateTimeBR,
   normalizeDateToIso,
+  getGuideYearBR,
+  extractGuideSequenceForYear,
+  formatGuideNumber,
+  generateGuideNumber,
 } from './src/utils/formatters';
 
 dotenv.config({ path: ['.env', '.env.local', '.env.example'] });
@@ -2681,10 +2685,17 @@ app.post('/api/guides', authenticateToken, requirePermission('guidesCreate'), as
     return res.status(400).json({ success: false, error: 'Dados da guia de atendimento não fornecidos.' });
   }
 
+  const issuedAtNormalized = guide.issuedAt
+    ? formatDateTimeBR(String(guide.issuedAt)) || String(guide.issuedAt)
+    : getCurrentDateTimeBR();
+  const isMemberGuide = guide.isMember !== false;
+  const guideYear = getGuideYearBR(issuedAtNormalized);
+
   const normalizedGuide = {
     ...guide,
+    isMember: isMemberGuide,
     patientRole: String(guide.patientRole || 'Titular').slice(0, 40),
-    issuedAt: guide.issuedAt ? formatDateTimeBR(String(guide.issuedAt)) || String(guide.issuedAt) : getCurrentDateTimeBR(),
+    issuedAt: issuedAtNormalized,
     validUntil: guide.validUntil ? formatDateBR(String(guide.validUntil)) || String(guide.validUntil) : '',
     authorizedAt: guide.authorizedAt ? formatDateTimeBR(String(guide.authorizedAt)) || String(guide.authorizedAt) : null,
     paidAt: guide.paidAt ? formatDateTimeBR(String(guide.paidAt)) || String(guide.paidAt) : null,
@@ -2693,15 +2704,53 @@ app.post('/api/guides', authenticateToken, requirePermission('guidesCreate'), as
   const normalizedInvoice = invoice
     ? {
         ...invoice,
-        referenceMonth: String(invoice.referenceMonth || `Guia ${normalizedGuide.guideNumber}`).slice(0, 100),
+        referenceMonth: String(invoice.referenceMonth || `Guia ${normalizedGuide.guideNumber || ''}`).slice(0, 100),
         dueDate: normalizeDateToIso(invoice.dueDate) || getCurrentDateIsoBR(),
         paidAt: invoice.paidAt ? formatDateTimeBR(String(invoice.paidAt)) || String(invoice.paidAt) : null,
       }
     : undefined;
 
+  const syncInvoiceReferenceWithGuideNumber = (officialGuideNumber: string) => {
+    if (!normalizedInvoice) return;
+    if (!normalizedInvoice.referenceMonth || /^Guia\s/i.test(normalizedInvoice.referenceMonth.trim())) {
+      normalizedInvoice.referenceMonth = `Guia ${officialGuideNumber}`.slice(0, 100);
+    }
+  };
+
   const persistGuideAndInvoice = async () => {
     if (!db) return;
     await db.transaction(async (tx) => {
+      // Idempotência: se a mesma guia (mesmo id) já foi gravada anteriormente, reutiliza seu número oficial
+      const existingById = await tx
+        .select({ guideNumber: medicalGuidesTable.guideNumber })
+        .from(medicalGuidesTable)
+        .where(eq(medicalGuidesTable.id, normalizedGuide.id))
+        .limit(1);
+
+      if (existingById.length > 0 && existingById[0].guideNumber) {
+        normalizedGuide.guideNumber = existingById[0].guideNumber;
+        syncInvoiceReferenceWithGuideNumber(normalizedGuide.guideNumber);
+        return;
+      }
+
+      // Lock transacional por ano para garantir sequencial único compartilhado (GC/GP) sem colisão entre operadores
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`medical_guides_seq_${guideYear}`}))`);
+
+      const yearPattern = `^G[CP]-${guideYear}-[0-9]{6}$`;
+      const existingYearGuides = await tx
+        .select({ guideNumber: medicalGuidesTable.guideNumber })
+        .from(medicalGuidesTable)
+        .where(sql`${medicalGuidesTable.guideNumber} ~ ${yearPattern}`);
+
+      const maxSeq = existingYearGuides.reduce(
+        (max, row) => Math.max(max, extractGuideSequenceForYear(row.guideNumber, guideYear)),
+        0
+      );
+
+      const officialGuideNumber = formatGuideNumber(isMemberGuide, guideYear, maxSeq + 1);
+      normalizedGuide.guideNumber = officialGuideNumber;
+      syncInvoiceReferenceWithGuideNumber(officialGuideNumber);
+
       await tx
         .insert(medicalGuidesTable)
         .values({
@@ -2790,7 +2839,18 @@ app.post('/api/guides', authenticateToken, requirePermission('guidesCreate'), as
         }
       }
     } else {
-      if (!INITIAL_GUIDES.some((g) => g.id === normalizedGuide.id)) {
+      const existingMem = INITIAL_GUIDES.find((g) => g.id === normalizedGuide.id);
+      if (existingMem) {
+        normalizedGuide.guideNumber = existingMem.guideNumber;
+        syncInvoiceReferenceWithGuideNumber(existingMem.guideNumber);
+      } else {
+        const officialGuideNumber = generateGuideNumber({
+          isMember: isMemberGuide,
+          existingGuides: INITIAL_GUIDES,
+          year: guideYear,
+        });
+        normalizedGuide.guideNumber = officialGuideNumber;
+        syncInvoiceReferenceWithGuideNumber(officialGuideNumber);
         INITIAL_GUIDES.unshift(normalizedGuide);
       }
       if (normalizedInvoice && !INITIAL_INVOICES.some((i) => i.id === normalizedInvoice.id)) {

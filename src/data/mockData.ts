@@ -670,7 +670,7 @@ export const INITIAL_INVOICES: Invoice[] = [
 export const INITIAL_GUIDES: MedicalGuide[] = [
   {
     id: 'gui_1001',
-    guideNumber: 'GUA-2026-000101',
+    guideNumber: 'GC-2026-000001',
     clientId: 'cli_1',
     clientName: 'Carlos Eduardo da Silva',
     patientName: 'Mariana Santos da Silva',

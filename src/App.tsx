@@ -52,6 +52,7 @@ import {
   canAccessSystemModule,
   canSettlePayments,
   formatPaymentMethodLabel,
+  formatGuideReceiptNumber,
 } from "./utils/formatters";
 
 import { TopBar } from "./components/TopBar";
@@ -791,7 +792,7 @@ export default function App() {
       setPaymentTargetToSettle(null);
       setSelectedPaymentReceipt({
         receiptNumber: finalGuide
-          ? `REC-${finalGuide.guideNumber.replace("GUA-", "")}`
+          ? formatGuideReceiptNumber(finalGuide.guideNumber)
           : `REC-${finalInvoice?.boletoCode || finalInvoice?.id || Date.now()}`,
         clientName:
           finalGuide?.clientName || finalInvoice?.clientName || "Cliente",

@@ -11,6 +11,7 @@ import {
   canViewBilling,
   canGenerateBilling,
   formatPaymentMethodLabel,
+  formatGuideReceiptNumber,
 } from '../utils/formatters';
 import { BoletoGeneratorView } from './BoletoGeneratorView';
 import { PaymentReceiptModal, PaymentReceiptData } from './PaymentReceiptModal';
@@ -407,7 +408,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
                                       );
                                       const receiptPayload: PaymentReceiptData = {
                                         receiptNumber: linkedGuide
-                                          ? `REC-${linkedGuide.guideNumber.replace('GUA-', '')}`
+                                          ? formatGuideReceiptNumber(linkedGuide.guideNumber)
                                           : `REC-${inv.boletoCode || inv.id}`,
                                         clientName: inv.clientName,
                                         clientCpf: linkedGuide?.patientCpf || inv.clientCpf,
