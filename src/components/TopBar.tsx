@@ -7,10 +7,11 @@ import {
   canAccessBillingModule,
   canViewCards,
   canViewReports,
+  canAccessCashClosing,
   canAccessSystemModule,
   getFirstPermittedTab,
 } from '../utils/formatters';
-import { ShieldCheck, Settings, Stethoscope, LogOut, ArrowRightLeft, FileBarChart2 } from 'lucide-react';
+import { ShieldCheck, Settings, Stethoscope, LogOut, ArrowRightLeft, FileBarChart2, Wallet } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
@@ -42,11 +43,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   const canAccessBilling = canAccessBillingModule(currentUser);
   const canAccessCards = canViewCards(currentUser);
   const canAccessReports = canViewReports(currentUser);
+  const canAccessCashClosingMenu = canAccessCashClosing(currentUser);
   const canAccessSystem = canAccessSystemModule(currentUser);
   const homeTab = getFirstPermittedTab(currentUser);
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-6 px-6 py-2.5 bg-white border-b border-slate-200">
+    <header className="sticky top-0 z-30 flex items-center justify-between gap-4 px-4 xl:px-6 py-2.5 bg-white border-b border-slate-200">
       {/* Zone 1: Brand Wordmark com Logotipo Customizável */}
       <div
         onClick={() => {
@@ -71,7 +73,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* Zone 2: Menus agrupados e filtrados 100% por permissões granulares */}
-      <nav className="hidden lg:flex items-center gap-6 text-xs font-medium text-slate-600">
+      <nav className="hidden lg:flex items-center gap-3.5 xl:gap-5 2xl:gap-6 text-xs font-medium text-slate-600 min-w-0 overflow-x-auto">
         {canAccessClients && (
           <button
             onClick={() => onSelectTab('clients')}
@@ -149,6 +151,24 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <FileBarChart2 className="w-3.5 h-3.5 text-slate-400" />
             <span>Relatórios</span>
+          </button>
+        )}
+
+        {canAccessCashClosingMenu && (
+          <button
+            onClick={() => onSelectTab('cash_closing')}
+            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 flex items-center gap-1.5 ${
+              currentTab === 'cash_closing'
+                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            <Wallet
+              className={`w-3.5 h-3.5 ${
+                currentTab === 'cash_closing' ? 'text-sky-600' : 'text-slate-400'
+              }`}
+            />
+            <span>Fechamento de Caixa</span>
           </button>
         )}
 

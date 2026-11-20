@@ -504,21 +504,21 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Cabeçalho do Módulo de Fechamento de Caixa */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 bg-white border border-slate-200 rounded-xl">
+      {/* Cabeçalho do Módulo Principal de Fechamento de Caixa */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 sm:p-5 bg-white border border-slate-200 rounded-xl shadow-2xs">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0">
             <Wallet className="w-5 h-5" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-900 leading-tight">
                 {canGeneral
                   ? viewMode === 'monthly'
                     ? 'Fechamento de Caixa Mensal (Geral por Funcionário)'
                     : 'Fechamento de Caixa Diário & Conferência Geral'
-                  : 'Meu Fechamento de Caixa Diário'}
-              </h3>
+                  : 'Fechamento de Caixa Diário'}
+              </h2>
               {canGeneral ? (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
                   Visão Geral Liberada

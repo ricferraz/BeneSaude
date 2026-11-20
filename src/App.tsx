@@ -48,6 +48,7 @@ import {
   canAccessBillingModule,
   canViewCards,
   canViewReports,
+  canAccessCashClosing,
   canAccessSystemModule,
   canSettlePayments,
   formatPaymentMethodLabel,
@@ -57,6 +58,7 @@ import { TopBar } from "./components/TopBar";
 import { DashboardView } from "./components/DashboardView";
 import { ClientsListView } from "./components/ClientsListView";
 import { BillingView } from "./components/BillingView";
+import { CashClosingView } from "./components/CashClosingView";
 import { CardsGalleryView } from "./components/CardsGalleryView";
 import { CadastrosView } from "./components/CadastrosView";
 import { MedicalGuideView } from "./components/MedicalGuideView";
@@ -89,6 +91,7 @@ import {
   ShieldAlert,
   FileBarChart2,
   RefreshCw,
+  Wallet,
 } from "lucide-react";
 import {
   loadInitialData,
@@ -301,6 +304,7 @@ export default function App() {
   const canAccessBilling = canAccessBillingModule(effectiveUser);
   const canAccessCards = canViewCards(effectiveUser);
   const canAccessReports = canViewReports(effectiveUser);
+  const canAccessCashClosingTab = canAccessCashClosing(effectiveUser);
   const canAccessSystem = canAccessSystemModule(effectiveUser);
   const permittedTabs = getPermittedTabs(effectiveUser);
   const firstPermittedTab = getFirstPermittedTab(effectiveUser);
@@ -1153,6 +1157,19 @@ export default function App() {
             <span>Relatórios</span>
           </button>
         )}
+        {canAccessCashClosingTab && (
+          <button
+            onClick={() => setCurrentTab("cash_closing")}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+              currentTab === "cash_closing"
+                ? "bg-sky-600 text-white font-semibold"
+                : "text-slate-600"
+            }`}
+          >
+            <Wallet className="w-3.5 h-3.5" />
+            <span>Fechamento de Caixa</span>
+          </button>
+        )}
         {canAccessSystem && (
           <button
             onClick={() => setCurrentTab("cadastros")}
@@ -1263,7 +1280,6 @@ export default function App() {
             plans={plans}
             settings={settings}
             currentUser={effectiveUser as User}
-            users={users}
             onOpenPixModal={(inv) => {
               if (canViewBilling(effectiveUser) || canSettlePayments(effectiveUser)) {
                 setSelectedInvoiceForPix(inv);
@@ -1275,7 +1291,6 @@ export default function App() {
               setSelectedInvoicesForBoletoPrint(invs)
             }
             onBatchGenerateInvoices={handleBatchGenerateInvoices}
-            showToast={showToast}
           />
         )}
 
@@ -1327,6 +1342,17 @@ export default function App() {
               </button>
             </div>
           ))}
+
+        {currentTab === "cash_closing" && canAccessCashClosingTab && (
+          <CashClosingView
+            invoices={invoices}
+            guides={guides}
+            users={users}
+            currentUser={effectiveUser as User}
+            settings={settings}
+            showToast={showToast}
+          />
+        )}
 
         {currentTab === "cadastros" &&
           (canAccessSystem ? (

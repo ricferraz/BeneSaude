@@ -1366,8 +1366,8 @@ export const canViewCashClosingGeneral = (
 };
 
 /**
- * Valida se o operador pode acessar a aba de Fechamento de Caixa
- * (possui permissão de baixa/recebimento OU permissão de fechamento geral).
+ * Valida se o operador pode acessar o menu exclusivo de Fechamento de Caixa
+ * (possui permissão "Dar Baixa de Pagamentos" OU permissão separada "Visualizar fechamento geral").
  */
 export const canAccessCashClosing = (
   user?: PermissionSubject
@@ -1381,9 +1381,7 @@ export const canAccessCashClosing = (
 };
 
 export const canAccessBillingModule = (user: PermissionSubject): boolean =>
-  canViewBilling(user) ||
-  canGenerateBilling(user) ||
-  canAccessCashClosing(user);
+  canViewBilling(user) || canGenerateBilling(user);
 
 /**
  * Regra única de delegação de recebimento:
@@ -1420,6 +1418,7 @@ export type AppTabId =
   | 'billing'
   | 'cards'
   | 'reports'
+  | 'cash_closing'
   | 'cadastros';
 
 export const getPermittedTabs = (user: PermissionSubject): AppTabId[] => {
@@ -1431,6 +1430,7 @@ export const getPermittedTabs = (user: PermissionSubject): AppTabId[] => {
   if (canViewCards(user)) tabs.push('cards');
   if (canViewDashboard(user)) tabs.push('dashboard');
   if (canViewReports(user)) tabs.push('reports');
+  if (canAccessCashClosing(user)) tabs.push('cash_closing');
   if (canAccessSystemModule(user)) tabs.push('cadastros');
   return tabs;
 };

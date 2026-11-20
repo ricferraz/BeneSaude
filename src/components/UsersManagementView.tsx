@@ -680,7 +680,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                       />
                       <div>
                         <span className="font-bold text-slate-800 block text-xs">Dar Baixa de Pagamentos</span>
-                        <span className="text-[10px] text-slate-500">Registrar recebimento de mensalidades e guias com operador</span>
+                        <span className="text-[10px] text-slate-500">Registrar recebimento de mensalidades e guias com operador (libera também o menu Fechamento de Caixa)</span>
                       </div>
                     </label>
 
@@ -693,7 +693,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                       />
                       <div>
                         <span className="font-bold text-slate-800 block text-xs">Visualizar fechamento geral</span>
-                        <span className="text-[10px] text-slate-500">Consultar fechamento diário de todos os funcionários e fechamento mensal completo com filtros</span>
+                        <span className="text-[10px] text-slate-500">Consultar fechamento diário de todos os funcionários e fechamento mensal completo no menu Fechamento de Caixa</span>
                       </div>
                     </label>
                   </div>
