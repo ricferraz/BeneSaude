@@ -238,7 +238,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
         </div>
         <button
           onClick={handleOpenNew}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2 bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
         >
           <UserPlus className="w-4 h-4" />
           <span>Cadastrar Novo Usuário</span>
@@ -250,7 +250,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
         {users.map((u) => (
           <div
             key={u.id}
-            className={`p-5 bg-white rounded-2xl border transition-all shadow-xs ${
+            className={`p-5 bg-white rounded-2xl border transition-all ${
               u.id === currentUser.id
                 ? 'border-sky-400 ring-2 ring-sky-500/10'
                 : 'border-slate-200 hover:border-slate-300'
@@ -856,7 +856,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg shadow-sm transition-all cursor-pointer"
+                  className="px-5 py-2 bg-sky-700 hover:bg-sky-800 text-white font-bold rounded-lg transition-all cursor-pointer"
                 >
                   {editingUser ? 'Salvar Alterações' : 'Criar Usuário'}
                 </button>
@@ -920,7 +920,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                 type="button"
                 onClick={handleConfirmDelete}
                 disabled={isDeleting}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
               >
                 {isDeleting ? (
                   <>

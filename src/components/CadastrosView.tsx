@@ -80,7 +80,7 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
 
   if (!hasAnyPermission) {
     return (
-      <div className="my-12 max-w-md mx-auto rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-xs">
+      <div className="my-12 max-w-md mx-auto rounded-2xl border border-rose-200 bg-white p-8 text-center">
         <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
           <ShieldAlert className="h-6 w-6" />
         </div>

@@ -55,7 +55,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
 
         <button
           onClick={onOpenNewPlan}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Criar Novo Plano</span>
@@ -71,12 +71,12 @@ export const PlansView: React.FC<PlansViewProps> = ({
           return (
             <div
               key={plan.id}
-              className={`p-6 rounded-2xl bg-white border flex flex-col justify-between shadow-2xs hover:shadow-md transition-all relative ${
+              className={`p-6 rounded-2xl bg-white border flex flex-col justify-between hover:shadow-md transition-all relative ${
                 plan.popular ? 'border-sky-500 ring-1 ring-sky-500' : 'border-slate-200'
               }`}
             >
               {plan.popular && (
-                <div className="absolute -top-3 right-6 bg-sky-600 text-white text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full shadow-xs flex items-center gap-1">
+                <div className="absolute -top-3 right-6 bg-sky-600 text-white text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-md shadow-xs flex items-center gap-1">
                   <Star className="w-3 h-3 fill-white" />
                   <span>Mais Escolhido</span>
                 </div>
