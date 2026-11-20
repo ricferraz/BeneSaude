@@ -9,9 +9,8 @@ import {
   generateCardNumber,
   calculateDependentsBilling,
   calculateDependentAgeStatus,
-  generateFutureCompetences,
+  generateCurrentAndNextYearCompetences,
   buildInvoiceForCompetence,
-  CompetenceOption,
   formatRelationshipBR,
   generatePixCode,
   generateBoletoCode,
@@ -90,17 +89,25 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     }
   }, [canEditClient]);
 
-  // Competências futuras para carnê
-  const availableFutureMonths = useMemo<CompetenceOption[]>(() => {
-    return generateFutureCompetences(2026, 10, 12);
-  }, []);
+  // Competências futuras dinâmicas para carnê (restante do ano atual + 12 meses do próximo ano)
+  const carnetCompetenceGroups = useMemo(() => generateCurrentAndNextYearCompetences(), []);
+  const {
+    currentYear: carnetCurrentYear,
+    nextYear: carnetNextYear,
+    currentMonth: carnetCurrentMonth,
+    currentYearCompetences: carnetCurrentYearMonths,
+    nextYearCompetences: carnetNextYearMonths,
+    allCompetences: availableFutureMonths,
+  } = carnetCompetenceGroups;
   const [selectedCarnetMonths, setSelectedCarnetMonths] = useState<Set<string>>(
-    new Set(['10/2026', '11/2026', '12/2026'])
+    () => new Set(carnetCompetenceGroups.allCompetences.slice(0, 3).map((m) => m.code))
   );
 
   // Filtros para aba de Emissão de Boletos
-  const [boletoStartDate, setBoletoStartDate] = useState<string>('2026-10-01');
-  const [boletoEndDate, setBoletoEndDate] = useState<string>('2026-12-31');
+  const [boletoStartDate, setBoletoStartDate] = useState<string>(
+    `${carnetCurrentYear}-${String(carnetCurrentMonth).padStart(2, '0')}-01`
+  );
+  const [boletoEndDate, setBoletoEndDate] = useState<string>(`${carnetCurrentYear}-12-31`);
   const [boletoStatusFilter, setBoletoStatusFilter] = useState<'unpaid' | 'all'>('unpaid');
   const [selectedBoletoIds, setSelectedBoletoIds] = useState<Set<string>>(new Set());
 
@@ -923,6 +930,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                       <label className="block text-[11px] font-semibold text-slate-700 mb-1">E-mail</label>
                       <input
                         type="email"
+                        placeholder="exemplo@email.com"
                         value={editEmail}
                         onChange={(e) => setEditEmail(e.target.value)}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
@@ -1038,7 +1046,9 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     </div>
                     <div className="flex items-center gap-2 text-slate-600">
                       <Mail className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{client.email}</span>
+                      <span className={client.email?.trim() ? undefined : 'text-slate-400 italic'}>
+                        {client.email?.trim() || 'Não informado'}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2 text-slate-600">
                       <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -1944,76 +1954,157 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         const next3 = availableFutureMonths.slice(0, 3).map((m) => m.code);
                         setSelectedCarnetMonths(new Set(next3));
                       }}
-                      className="px-2.5 py-1 text-xs font-bold text-sky-700 bg-white hover:bg-sky-50 border border-sky-300 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                      className="px-2.5 py-1 text-xs font-bold text-sky-700 bg-white hover:bg-sky-50 border border-sky-300 rounded-lg shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
                     >
                       Próximos 3 Meses
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        const currentYear = availableFutureMonths.filter((m) => m.isCurrentYear).map((m) => m.code);
+                        const currentYear = carnetCurrentYearMonths.map((m) => m.code);
                         setSelectedCarnetMonths(new Set(currentYear));
                       }}
-                      className="px-2.5 py-1 text-xs font-bold text-indigo-700 bg-white hover:bg-indigo-50 border border-indigo-300 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                      className="px-2.5 py-1 text-xs font-bold text-indigo-700 bg-white hover:bg-indigo-50 border border-indigo-300 rounded-lg shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
                     >
                       Até o Final do Ano
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setSelectedCarnetMonths(new Set(availableFutureMonths.map((m) => m.code)));
+                        const next12 = availableFutureMonths.slice(0, 12).map((m) => m.code);
+                        setSelectedCarnetMonths(new Set(next12));
                       }}
-                      className="px-2.5 py-1 text-xs font-bold text-emerald-700 bg-white hover:bg-emerald-50 border border-emerald-300 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                      className="px-2.5 py-1 text-xs font-bold text-emerald-700 bg-white hover:bg-emerald-50 border border-emerald-300 rounded-lg shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
                     >
                       Carnê 12 Meses
                     </button>
                     <button
                       type="button"
+                      onClick={() => {
+                        const nextYear = carnetNextYearMonths.map((m) => m.code);
+                        setSelectedCarnetMonths(new Set(nextYear));
+                      }}
+                      className="px-2.5 py-1 text-xs font-bold text-amber-800 bg-white hover:bg-amber-50 border border-amber-300 rounded-lg shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Próximo Ano ({carnetNextYear})
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setSelectedCarnetMonths(new Set())}
-                      className="px-2 py-1 text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+                      className="px-2 py-1 text-xs text-slate-400 hover:text-slate-600 cursor-pointer whitespace-nowrap"
                     >
                       Limpar
                     </button>
                   </div>
                 </div>
 
-                {/* Grade de Checkboxes dos 12 Meses Futuros */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2">
-                  {availableFutureMonths.map((comp) => {
-                    const isChecked = selectedCarnetMonths.has(comp.code);
-                    return (
-                      <div
-                        key={comp.code}
-                        onClick={() => {
-                          const next = new Set(selectedCarnetMonths);
-                          if (next.has(comp.code)) next.delete(comp.code);
-                          else next.add(comp.code);
-                          setSelectedCarnetMonths(next);
-                        }}
-                        className={`p-2.5 rounded-lg border text-xs cursor-pointer transition-all flex flex-col justify-between ${
-                          isChecked
-                            ? 'border-sky-500 bg-white shadow-2xs text-sky-950 font-bold'
-                            : 'border-slate-200/80 bg-white/70 hover:bg-white text-slate-600'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-mono text-[10px] text-slate-400">{comp.code}</span>
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => {}}
-                            className="w-3.5 h-3.5 text-sky-600 rounded border-slate-300 pointer-events-none"
-                          />
-                        </div>
-                        <div className="text-xs font-bold truncate">
-                          {comp.label.split('/')[0]}
-                        </div>
-                        <div className="text-[9px] text-slate-400 mt-0.5">
-                          {comp.year} {comp.isCurrentYear ? '(Ano Atual)' : ''}
-                        </div>
+                {/* Grade Separada em Duas Seções Visuais: Ano Atual e Próximo Ano */}
+                <div className="space-y-4">
+                  {/* Seção 1: Ano Atual */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-700">
+                        <span>Ano Atual</span>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="font-mono tabular-nums text-sky-700">{carnetCurrentYear}</span>
                       </div>
-                    );
-                  })}
+                      <span className="text-[10px] text-slate-500 font-mono tabular-nums">
+                        {carnetCurrentYearMonths.filter((m) => selectedCarnetMonths.has(m.code)).length} de {carnetCurrentYearMonths.length} selecionado(s)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2">
+                      {carnetCurrentYearMonths.map((comp) => {
+                        const isChecked = selectedCarnetMonths.has(comp.code);
+                        return (
+                          <div
+                            key={comp.code}
+                            onClick={() => {
+                              const next = new Set(selectedCarnetMonths);
+                              if (next.has(comp.code)) next.delete(comp.code);
+                              else next.add(comp.code);
+                              setSelectedCarnetMonths(next);
+                            }}
+                            className={`p-2.5 rounded-lg border text-xs cursor-pointer transition-all flex flex-col justify-between ${
+                              isChecked
+                                ? 'border-sky-500 bg-white shadow-2xs text-sky-950 font-bold'
+                                : 'border-slate-200/80 bg-white/70 hover:bg-white text-slate-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="font-mono tabular-nums text-[10px] text-slate-400">{comp.code}</span>
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => {}}
+                                className="w-3.5 h-3.5 text-sky-600 rounded border-slate-300 pointer-events-none"
+                              />
+                            </div>
+                            <div className="text-xs font-bold truncate">
+                              {comp.label.split('/')[0]}
+                            </div>
+                            <div className="text-[9px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                              {comp.year} · Ano Atual
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Seção 2: Próximo Ano (Jan a Dez) */}
+                  <div className="pt-3 border-t border-sky-200/70 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-700">
+                        <span>Próximo Ano</span>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="font-mono tabular-nums text-amber-700">{carnetNextYear}</span>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="font-medium text-slate-500">12 mensalidades (Jan a Dez)</span>
+                      </div>
+                      <span className="text-[10px] text-slate-500 font-mono tabular-nums">
+                        {carnetNextYearMonths.filter((m) => selectedCarnetMonths.has(m.code)).length} de 12 selecionado(s)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2">
+                      {carnetNextYearMonths.map((comp) => {
+                        const isChecked = selectedCarnetMonths.has(comp.code);
+                        return (
+                          <div
+                            key={comp.code}
+                            onClick={() => {
+                              const next = new Set(selectedCarnetMonths);
+                              if (next.has(comp.code)) next.delete(comp.code);
+                              else next.add(comp.code);
+                              setSelectedCarnetMonths(next);
+                            }}
+                            className={`p-2.5 rounded-lg border text-xs cursor-pointer transition-all flex flex-col justify-between ${
+                              isChecked
+                                ? 'border-amber-500 bg-white shadow-2xs text-amber-950 font-bold'
+                                : 'border-slate-200/80 bg-white/70 hover:bg-white text-slate-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="font-mono tabular-nums text-[10px] text-slate-400">{comp.code}</span>
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => {}}
+                                className="w-3.5 h-3.5 text-amber-600 rounded border-slate-300 pointer-events-none"
+                              />
+                            </div>
+                            <div className="text-xs font-bold truncate">
+                              {comp.label.split('/')[0]}
+                            </div>
+                            <div className="text-[9px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                              {comp.year} · Próximo Ano
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Ação de Emissão do Carnê deste Cliente */}

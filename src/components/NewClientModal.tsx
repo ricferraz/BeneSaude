@@ -40,7 +40,11 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
   const [cpf, setCpf] = useState(initialData?.cpf || '');
   const [rg, setRg] = useState(initialData?.rg || '');
   const [birthDate, setBirthDate] = useState(initialData?.birthDate || '');
-  const [email, setEmail] = useState(initialData?.email || '');
+  const [email, setEmail] = useState(
+    initialData?.email && initialData.email.trim().toLowerCase() !== 'cliente@benesaude.com.br'
+      ? initialData.email.trim()
+      : ''
+  );
   const [phone, setPhone] = useState(initialData?.phone || '');
 
   // Endereço
@@ -159,16 +163,16 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
       cpf,
       rg: rg || 'Não informado',
       birthDate: birthDate || '1990-01-01',
-      email: email || 'cliente@benesaude.com.br',
+      email: email.trim(),
       phone,
       address: {
-        street,
-        number: number || 'S/N',
-        complement,
-        neighborhood: neighborhood || 'Centro',
-        city,
-        state,
-        cep,
+        street: street.trim(),
+        number: number.trim() || 'S/N',
+        complement: complement.trim(),
+        neighborhood: neighborhood.trim() || 'Centro',
+        city: city.trim(),
+        state: state.trim().toUpperCase() || 'SP',
+        cep: cep.trim(),
       },
       planId: isParticular ? '' : selectedPlanId,
       dueDay: isParticular ? 0 : dueDay,
@@ -359,6 +363,19 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Complemento
+                </label>
+                <input
+                  type="text"
+                  placeholder="Apto, Bloco, Casa..."
+                  value={complement}
+                  onChange={(e) => setComplement(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Bairro
                 </label>
                 <input
@@ -366,18 +383,6 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                   placeholder="Centro"
                   value={neighborhood}
                   onChange={(e) => setNeighborhood(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Cidade
-                </label>
-                <input
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
@@ -393,6 +398,32 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                   value={cep}
                   onChange={(e) => setCep(formatCEP(e.target.value))}
                   className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Cidade
+                </label>
+                <input
+                  type="text"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  UF / Estado
+                </label>
+                <input
+                  type="text"
+                  maxLength={2}
+                  placeholder="SP"
+                  value={state}
+                  onChange={(e) => setState(e.target.value.toUpperCase())}
+                  className="w-full px-3 py-2 text-xs uppercase border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
             </div>

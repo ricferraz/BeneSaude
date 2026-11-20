@@ -275,7 +275,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Pendentes ({pendingCount})
+                  A Vencer ({pendingCount})
                 </button>
                 <button
                   onClick={() => setStatusFilter('paid')}
@@ -360,7 +360,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
                                 ? 'bg-rose-100 text-rose-700 font-bold'
                                 : 'bg-amber-100 text-amber-700'
                             }`}>
-                              {isPaid ? 'Pago' : effectiveStatus === 'cancelled' ? 'Cancelada' : isOverdue ? 'Em Atraso' : 'Pendente'}
+                              {isPaid ? 'Pago' : effectiveStatus === 'cancelled' ? 'Cancelada' : isOverdue ? 'Em Atraso' : 'A Vencer'}
                             </span>
                           </td>
 

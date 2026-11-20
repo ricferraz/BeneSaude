@@ -3,9 +3,8 @@ import { Invoice, Client, Plan, CompanySettings, User as UserType } from '../typ
 import {
   formatCurrency,
   formatDateBR,
-  generateFutureCompetences,
+  generateCurrentAndNextYearCompetences,
   buildInvoiceForCompetence,
-  CompetenceOption,
   isInvoiceOverdue,
   getEffectiveInvoiceStatus,
   canGenerateBilling,
@@ -42,14 +41,19 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
   // Modo de Escopo dos Clientes: 'all_clients' | 'selected_clients' | 'existing_invoices'
   const [targetScope, setTargetScope] = useState<'all_clients' | 'selected_clients' | 'existing_invoices'>('all_clients');
 
-  // Competências futuras disponíveis (12 meses a partir de Outubro/2026)
-  const futureCompetences = useMemo<CompetenceOption[]>(() => {
-    return generateFutureCompetences(2026, 10, 12);
-  }, []);
+  // Competências dinâmicas baseadas na data real do sistema (restante do ano atual + 12 meses do próximo ano)
+  const competenceGroups = useMemo(() => generateCurrentAndNextYearCompetences(), []);
+  const {
+    currentYear,
+    nextYear,
+    currentYearCompetences,
+    nextYearCompetences,
+    allCompetences: futureCompetences,
+  } = competenceGroups;
 
-  // Meses selecionados para emissão dos boletos (inicialmente os próximos 3 meses: Out, Nov, Dez)
+  // Meses selecionados inicialmente: próximos 3 meses a partir do mês vigente
   const [selectedCompetences, setSelectedCompetences] = useState<Set<string>>(
-    new Set(['10/2026', '11/2026', '12/2026'])
+    () => new Set(competenceGroups.allCompetences.slice(0, 3).map((c) => c.code))
   );
 
   // Busca e seleção individual/múltipla de clientes
@@ -106,22 +110,33 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
   };
 
   const handlePresetUntilEndOfYear = () => {
-    const currentYearMonths = futureCompetences.filter((c) => c.isCurrentYear).map((c) => c.code);
+    const currentYearMonths = currentYearCompetences.map((c) => c.code);
     setSelectedCompetences(new Set(currentYearMonths));
   };
 
-  const handlePresetNext6Months = () => {
-    const next6 = futureCompetences.slice(0, 6).map((c) => c.code);
-    setSelectedCompetences(new Set(next6));
+  const handlePresetFullCarnet12Months = () => {
+    const next12 = futureCompetences.slice(0, 12).map((c) => c.code);
+    setSelectedCompetences(new Set(next12));
   };
 
-  const handlePresetFullCarnet12Months = () => {
-    setSelectedCompetences(new Set(futureCompetences.map((c) => c.code)));
+  const handlePresetNextYear = () => {
+    const nextYearMonths = nextYearCompetences.map((c) => c.code);
+    setSelectedCompetences(new Set(nextYearMonths));
   };
 
   const handleClearCompetences = () => {
     setSelectedCompetences(new Set());
   };
+
+  const selectedCurrentYearCount = useMemo(
+    () => currentYearCompetences.filter((c) => selectedCompetences.has(c.code)).length,
+    [currentYearCompetences, selectedCompetences]
+  );
+
+  const selectedNextYearCount = useMemo(
+    () => nextYearCompetences.filter((c) => selectedCompetences.has(c.code)).length,
+    [nextYearCompetences, selectedCompetences]
+  );
 
   // Determinar clientes participantes da emissão futura
   const targetClients = useMemo(() => {
@@ -251,7 +266,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
                 Emissão de Boletos por Mês ou Carnê Completo com QR Code Pix
               </h3>
               <p className="text-xs text-sky-100 mt-0.5 max-w-2xl">
-                Escolha os clientes (todos ou específicos) e selecione múltiplos meses futuros (próximos 3 meses, até o fim do ano ou carnê anual) para gerar e imprimir carnês compactos prontos para pagamento.
+                Escolha os clientes (todos ou específicos) e selecione múltiplos meses futuros (próximos 3 meses, até o fim do ano, carnê 12 meses ou as 12 mensalidades do próximo ano) para gerar e imprimir carnês compactos prontos para pagamento.
               </p>
             </div>
           </div>
@@ -466,7 +481,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
                   <span>2. Selecione os Meses para Gerar o Carnê</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Marque individualmente os meses desejados ou use os atalhos para gerar rapidamente 3 meses, até o fim do ano ou carnê anual.
+                  Marque individualmente os meses desejados ou use os atalhos para gerar rapidamente 3 meses, até o fim do ano, carnê 12 meses ou o próximo ano completo ({nextYear}).
                 </p>
               </div>
 
@@ -475,74 +490,140 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
                 <button
                   type="button"
                   onClick={handlePresetNext3Months}
-                  className="px-2.5 py-1 text-xs font-bold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors cursor-pointer"
+                  className="px-2.5 py-1 text-xs font-bold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Próximos 3 Meses
                 </button>
                 <button
                   type="button"
                   onClick={handlePresetUntilEndOfYear}
-                  className="px-2.5 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors cursor-pointer"
+                  className="px-2.5 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Até o Final do Ano
                 </button>
                 <button
                   type="button"
-                  onClick={handlePresetNext6Months}
-                  className="px-2.5 py-1 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg transition-colors cursor-pointer"
-                >
-                  Próximos 6 Meses
-                </button>
-                <button
-                  type="button"
                   onClick={handlePresetFullCarnet12Months}
-                  className="px-2.5 py-1 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer"
+                  className="px-2.5 py-1 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Carnê 12 Meses
                 </button>
                 <button
                   type="button"
+                  onClick={handlePresetNextYear}
+                  className="px-2.5 py-1 text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Próximo Ano ({nextYear})
+                </button>
+                <button
+                  type="button"
                   onClick={handleClearCompetences}
-                  className="px-2 py-1 text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+                  className="px-2 py-1 text-xs text-slate-400 hover:text-slate-600 cursor-pointer whitespace-nowrap"
                 >
                   Limpar
                 </button>
               </div>
             </div>
 
-            {/* Grade de Checkboxes dos 12 Meses Futuros */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
-              {futureCompetences.map((comp) => {
-                const isSelected = selectedCompetences.has(comp.code);
-
-                return (
-                  <div
-                    key={comp.code}
-                    onClick={() => handleToggleCompetence(comp.code)}
-                    className={`p-3 rounded-xl border text-xs cursor-pointer transition-all flex flex-col justify-between ${
-                      isSelected
-                        ? 'border-sky-500 bg-sky-50/60 shadow-2xs text-sky-950 font-bold'
-                        : 'border-slate-200 hover:border-slate-300 bg-slate-50/50 text-slate-700 font-medium'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-mono text-[11px] text-slate-500">{comp.code}</span>
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => {}}
-                        className="w-4 h-4 text-sky-600 rounded border-slate-300 focus:ring-sky-500 pointer-events-none"
-                      />
-                    </div>
-                    <div className="text-sm font-extrabold truncate">
-                      {comp.label.split('/')[0]}
-                    </div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">
-                      Ano {comp.year} {comp.isCurrentYear ? '(Ano Atual)' : ''}
-                    </div>
+            {/* Grade Separada em Duas Seções Visuais: Ano Atual e Próximo Ano */}
+            <div className="space-y-5">
+              {/* Seção 1: Ano Atual */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-slate-800 font-bold">
+                    <span>Ano Atual</span>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span className="font-mono tabular-nums text-sky-700">{currentYear}</span>
                   </div>
-                );
-              })}
+                  <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    {selectedCurrentYearCount} de {currentYearCompetences.length} selecionado(s)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                  {currentYearCompetences.map((comp) => {
+                    const isSelected = selectedCompetences.has(comp.code);
+
+                    return (
+                      <div
+                        key={comp.code}
+                        onClick={() => handleToggleCompetence(comp.code)}
+                        className={`p-3 rounded-xl border text-xs cursor-pointer transition-all flex flex-col justify-between ${
+                          isSelected
+                            ? 'border-sky-500 bg-sky-50/60 shadow-2xs text-sky-950 font-bold'
+                            : 'border-slate-200 hover:border-slate-300 bg-slate-50/50 text-slate-700 font-medium'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="font-mono tabular-nums text-[11px] text-slate-500">{comp.code}</span>
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => {}}
+                            className="w-4 h-4 text-sky-600 rounded border-slate-300 focus:ring-sky-500 pointer-events-none"
+                          />
+                        </div>
+                        <div className="text-sm font-extrabold truncate">
+                          {comp.label.split('/')[0]}
+                        </div>
+                        <div className="text-[10px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                          {comp.year} · Ano Atual
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Seção 2: Próximo Ano (12 mensalidades de Janeiro a Dezembro) */}
+              <div className="pt-4 border-t border-slate-200/80 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-slate-800 font-bold">
+                    <span>Próximo Ano</span>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span className="font-mono tabular-nums text-amber-700">{nextYear}</span>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span className="text-[11px] font-medium text-slate-500">12 mensalidades (Jan a Dez)</span>
+                  </div>
+                  <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    {selectedNextYearCount} de 12 selecionado(s)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                  {nextYearCompetences.map((comp) => {
+                    const isSelected = selectedCompetences.has(comp.code);
+
+                    return (
+                      <div
+                        key={comp.code}
+                        onClick={() => handleToggleCompetence(comp.code)}
+                        className={`p-3 rounded-xl border text-xs cursor-pointer transition-all flex flex-col justify-between ${
+                          isSelected
+                            ? 'border-amber-500 bg-amber-50/60 shadow-2xs text-amber-950 font-bold'
+                            : 'border-slate-200 hover:border-slate-300 bg-slate-50/50 text-slate-700 font-medium'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="font-mono tabular-nums text-[11px] text-slate-500">{comp.code}</span>
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => {}}
+                            className="w-4 h-4 text-amber-600 rounded border-slate-300 focus:ring-amber-500 pointer-events-none"
+                          />
+                        </div>
+                        <div className="text-sm font-extrabold truncate">
+                          {comp.label.split('/')[0]}
+                        </div>
+                        <div className="text-[10px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                          {comp.year} · Próximo Ano
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -706,8 +787,11 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
                             {isPaid ? 'Pago' : isOverdue ? 'Em Atraso' : 'A Vencer'}
                           </span>
                           {!isAlreadySaved && (
-                            <span className="text-[9px] font-medium text-sky-700 bg-sky-100 px-1.5 py-0.2 rounded">
-                              Carnê Futuro
+                            <span
+                              className="text-[9px] font-medium text-sky-700 bg-sky-100 px-1.5 py-0.2 rounded"
+                              title="Ainda não gravado no banco; será salvo ao gerar ou imprimir"
+                            >
+                              Novo Boleto
                             </span>
                           )}
                         </div>

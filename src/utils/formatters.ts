@@ -434,17 +434,31 @@ const SHORT_MONTH_NAMES = [
   'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'
 ];
 
+export interface CurrentAndNextYearCompetences {
+  currentYear: number;
+  nextYear: number;
+  currentMonth: number;
+  currentYearCompetences: CompetenceOption[];
+  nextYearCompetences: CompetenceOption[];
+  allCompetences: CompetenceOption[];
+}
+
 /**
  * Gera lista de competências futuras para carnês e seleção
  */
 export const generateFutureCompetences = (
-  startYear: number = 2026,
-  startMonth: number = 10,
+  startYear?: number,
+  startMonth?: number,
   count: number = 12
 ): CompetenceOption[] => {
+  const todayIso = getCurrentDateIsoBR();
+  const [isoYear, isoMonth] = todayIso.split('-').map((n) => parseInt(n, 10));
+  const resolvedStartYear = Number.isFinite(startYear) ? (startYear as number) : isoYear;
+  const resolvedStartMonth = Number.isFinite(startMonth) ? (startMonth as number) : isoMonth;
+
   const list: CompetenceOption[] = [];
-  let m = startMonth;
-  let y = startYear;
+  let m = resolvedStartMonth;
+  let y = resolvedStartYear;
 
   for (let i = 0; i < count; i++) {
     const code = `${String(m).padStart(2, '0')}/${y}`;
@@ -456,7 +470,7 @@ export const generateFutureCompetences = (
       shortLabel,
       month: m,
       year: y,
-      isCurrentYear: y === startYear,
+      isCurrentYear: y === resolvedStartYear,
     });
 
     m++;
@@ -467,6 +481,38 @@ export const generateFutureCompetences = (
   }
 
   return list;
+};
+
+/**
+ * Gera dinamicamente (com base na data real do sistema no fuso Brasil) os meses
+ * restantes do ano atual e as 12 mensalidades completas (Jan–Dez) do ano subsequente.
+ */
+export const generateCurrentAndNextYearCompetences = (
+  referenceDateIso?: string
+): CurrentAndNextYearCompetences => {
+  const todayIso = referenceDateIso || getCurrentDateIsoBR();
+  const [currentYear, currentMonth] = todayIso.split('-').map((n) => parseInt(n, 10));
+  const nextYear = currentYear + 1;
+  const remainingCurrentYearCount = Math.max(1, 12 - currentMonth + 1);
+
+  const currentYearCompetences = generateFutureCompetences(
+    currentYear,
+    currentMonth,
+    remainingCurrentYearCount
+  );
+  const nextYearCompetences = generateFutureCompetences(nextYear, 1, 12).map((comp) => ({
+    ...comp,
+    isCurrentYear: false,
+  }));
+
+  return {
+    currentYear,
+    nextYear,
+    currentMonth,
+    currentYearCompetences,
+    nextYearCompetences,
+    allCompetences: [...currentYearCompetences, ...nextYearCompetences],
+  };
 };
 
 /**
