@@ -1,14 +1,53 @@
 @import "tailwindcss";
 
+/*
+ * Tokens da identidade institucional BeneSaúde.
+ * A escala "sky" do Tailwind é redefinida para o azul institucional, de modo que
+ * todos os componentes existentes adotem a nova paleta sem alteração de markup.
+ */
+@theme {
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-sky-50: #f0f6fc;
+  --color-sky-100: #dbeaf7;
+  --color-sky-200: #bcd7ef;
+  --color-sky-300: #8fbbe3;
+  --color-sky-400: #5a98d3;
+  --color-sky-500: #3278bd;
+  --color-sky-600: #1f5fa3;
+  --color-sky-700: #1a4d85;
+  --color-sky-800: #183f6b;
+  --color-sky-900: #16355a;
+  --color-sky-950: #0e2340;
+
+  /* Sombras discretas */
+  --shadow-lg: 0 4px 10px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.05);
+  --shadow-xl: 0 8px 16px -4px rgb(15 23 42 / 0.10), 0 3px 6px -3px rgb(15 23 42 / 0.06);
+  --shadow-2xl: 0 12px 24px -6px rgb(15 23 42 / 0.14);
+}
+
 @layer base {
   body {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-sans);
     color: #0f172a;
-    background-color: #f8fafc;
+    background-color: #f1f5f9;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
-  
+
   .font-mono, .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background-color: var(--color-sky-200);
+    color: var(--color-sky-950);
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-sky-500);
+    outline-offset: 2px;
   }
 }
 
