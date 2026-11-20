@@ -1,0 +1,10 @@
+{
+  "description": "A newly imported project prepared for deployment, with setup verification that helps teams confirm production and preview environments are ready.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

@@ -1,0 +1,1421 @@
+status: exited
+stdout file: /tmp/figaro-49afa08188014b89/runtime/tool-output/2338/bash/1/stdout (64774 bytes)
+stderr file: /tmp/figaro-49afa08188014b89/runtime/tool-output/2338/bash/1/stderr (0 bytes)
+exit code: 0
+
+OUTPUT TRUNCATED: the head-and-tail previews below are INCOMPLETE; the middle is omitted. Complete output is saved at the stdout/stderr paths above. If your task depends on omitted content, you MUST use `read` on the relevant file and follow its continuation offsets through the required content before generating or changing code. Do not guess or infer omitted content from the preview. Reading with bash again can truncate again.
+
+--- stdout (head + tail; full output in file above) ---
+
+### README_DATABASE.md
+# Persistência PostgreSQL com Drizzle ORM - BeneSaúde Card
+
+Este projeto foi configurado com arquitetura full-stack para persistência em **banco de dados PostgreSQL em servidor próprio**, utilizando **Drizzle ORM** no backend Express e sincronização transparente no frontend React.
+
+---
+
+## 1. Configuração de Conexão (.env)
+
+No arquivo `.env` da raiz do projeto, adicione a string de conexão da sua instância PostgreSQL:
+
+```bash
+DATABASE_URL=postgresql://usuario:senha@seu-host:5432/nome_banco
+```
+
+Ou usando variáveis individuais:
+```bash
+PGHOST=192.168.1.100
+PGPORT=5432
+PGUSER=postgres
+PGPASSWORD=sua_senha_secreta
+PGDATABASE=benesaude
+PGSSL=false
+```
+
+---
+
+## 2. Inicialização Automática de Tabelas (DDL)
+
+Ao iniciar o servidor (`npm run dev` ou `npm start`), o backend:
+1. Conecta-se à instância PostgreSQL configurada.
+2. Executa a criação segura de todas as tabelas e índices (`CREATE TABLE IF NOT EXISTS`):
+   - `company_settings` (Configurações, dados corporativos e chave Pix oficial)
+   - `plans` (Planos de saúde e política de dependentes)
+   - `partners` (Rede credenciada e clínicas)
+   - `clients` (Titulares, código do cliente estável e cartão)
+   - `dependents` (Dependentes e regras de isenção)
+   - `invoices` (Faturas, identificador do boleto e payload Pix)
+   - `benefit_usages` (Histórico de atendimentos na rede)
+3. Alimenta o banco com os dados iniciais padrão do sistema caso as tabelas estejam vazias.
+
+---
+
+## 3. Modo Resiliente / Fallback
+
+Se nenhuma variável `DATABASE_URL` for informada no `.env` ou se o servidor PostgreSQL estiver inacessível, o sistema:
+- **Não quebra**: O servidor Express inicializa normalmente.
+- **Modo Local**: Opera com fallback transparente no armazenamento local (`localStorage`).
+- **Sinalização Visual**: Exibe o badge `🟡 Modo Local` no topo e orientações detalhadas na aba **Sistema > Configurações**.
+
+---
+
+## 4. Deploy em Produção (Cloudflare Pages/Workers vs. Servidor Node.js)
+
+Plataformas de hospedagem estática como **Cloudflare Workers & Pages** publicam apenas o bundle compilado do frontend (`dist/` gerado pelo `vite build`) e **não executam** o servidor Express (`server.ts`) nem conexões TCP com o PostgreSQL.
+
+Para operar com o banco conectado em produção:
+1. **Deploy Full-Stack:** Implante o projeto em uma plataforma Node.js contínua (Render, Railway, Fly.io, Cloud Run ou VPS) executando `npx tsx server.ts` (ou `npm start` em Node 22.18+/24+) com `DATABASE_URL` configurada.
+2. **Deploy Separado (Cloudflare Pages + Backend Node.js):** Defina `VITE_API_BASE_URL` no build do Cloudflare Pages apontando para a URL pública do backend Express e configure `ALLOWED_ORIGINS` no backend.
+
+Consulte o guia completo em [`docs/GUIA_DEPLOY_CLOUDFLARE_E_BACKEND.md`](docs/GUIA_DEPLOY_CLOUDFLARE_E_BACKEND.md).
+
+
+### docs/GUIA_DEPLOY_CLOUDFLARE_E_BACKEND.md
+# Guia de Implantação (Deploy) — Cloudflare Pages/Workers, Backend Node.js e PostgreSQL/Supabase
+
+Este documento explica por que a publicação exclusiva em hospedagens estáticas (como **Cloudflare Workers & Pages**) deixa o banco de dados offline e detalha as duas arquiteturas recomendadas para colocar o sistema em produção conectado ao **PostgreSQL / Supabase**.
+
+---
+
+## 1. Por que o Banco Fica Offline no Cloudflare Pages / Workers?
+
+Ao conectar o repositório GitHub diretamente ao **Cloudflare Pages** (ou Workers Static Assets):
+
+- O comando `npm run build` (`vite build`) compila **apenas os arquivos estáticos do frontend React** na pasta `dist/`.
+- O Cloudflare Pages **não executa o servidor backend Node.js/Express (`server.ts`)** e não mantém conexões TCP persistentes com servidores PostgreSQL via driver `pg`.
+- Como consequência, todas as chamadas da interface para `/api/*` (`/api/status`, `/api/bootstrap`, `/api/test-connection`, `/api/save-db-config`, etc.) atingem o servidor estático do Cloudflare, que responde com **HTTP 405 Method Not Allowed** (corpo vazio) ou **HTML/404**.
+- Sem backend Express ativo, o sistema opera automaticamente em **Modo Local / Offline** (usando cache do navegador `localStorage`).
+
+> **Nota:** Nas versões atuais, o cliente da API (`src/services/api.ts`) detecta automaticamente esse cenário de hospedagem estática sem backend ativo e exibe o diagnóstico na tela **Sistema > Banco de Dados**.
+
+---
+
+## 2. Opções para Colocar o Sistema Online com Banco PostgreSQL/Supabase
+
+### Opção 1 — Deploy Full-Stack em Plataforma Node.js (Mais Simples)
+
+Implante o mesmo repositório GitHub em uma plataforma que execute o servidor Node.js contínuo (`server.ts` servindo a API `/api/*` e o frontend compilado `dist/`):
+
+- **Plataformas recomendadas:** Render, Railway, Fly.io, Google Cloud Run, Coolify ou VPS própria (Ubuntu + PM2/Docker).
+- **Configuração de Build e Inicialização:**
+  - **Build Command:** `npm install && npm run build`
+  - **Start Command:** `npx tsx server.ts` *(ou `npm start` quando rodando em Node.js 22.18+ / 24+ com suporte nativo a `.ts`)*
+- **Variáveis de Ambiente obrigatórias no servidor:**
+  ```env
+  NODE_ENV=production
+  PORT=3000
+  DATABASE_URL=postgresql://usuario:senha@host-supabase-ou-postgres:5432/postgres?sslmode=require
+  ```
+- *(Opcional)* Se o ambiente cloud usar SSL gerenciado (Supabase, Neon, RDS), inclua `sslmode=require` na `DATABASE_URL` ou defina `PGSSL=true`.
+
+---
+
+### Opção 2 — Manter o Frontend no Cloudflare Pages + Backend Node.js Separado
+
+Se desejar manter a interface React publicada na borda via **Cloudflare Pages** (`dist/`), hospede o servidor backend (`server.ts`) em um serviço Node.js (Render, Railway, Fly.io, Cloud Run ou VPS) e integre os dois via variáveis de ambiente:
+
+#### Passo A — Configurar o Backend Node.js (`server.ts`)
+No serviço onde o backend está hospedado, configure as variáveis de ambiente:
+
+```env
+NODE_ENV=production
+PORT=3000
+DATABASE_URL=postgresql://usuario:senha@host-supabase-ou-postgres:5432/postgres?sslmode=require
+ALLOWED_ORIGINS=https://*.pages.dev,https://seu-dominio-personalizado.com.br
+```
+
+> **Dica de CORS:** A variável `ALLOWED_ORIGINS` aceita múltiplos domínios separados por vírgula e suporta curingas (`*`, ex.: `https://*.pages.dev` ou `https://*.workers.dev`).
+
+#### Passo B — Configurar o Frontend no Cloudflare Pages
+No painel do seu projeto no **Cloudflare Pages** (**Settings > Environment variables**):
+
+1. Adicione a variável de build apontando para a URL pública do backend Node.js:
+   ```env
+   VITE_API_BASE_URL=https://sua-api-nodejs.exemplo.com
+   ```
+   *(Sem barra `/` no final.)*
+2. Mantenha o comando de build padrão:
+   - **Build command:** `npm run build`
+   - **Build output directory:** `dist`
+3. Dispare um novo deploy (**Retry deployment** ou novo push no GitHub) para que o Vite incorpore `VITE_API_BASE_URL` no bundle gerado.
+
+---
+
+## 3. Observações sobre Variáveis de Ambiente em Produção vs. Tela de Configuração
+
+- Ao clicar em **Salvar & Ativar Conexão** na tela **Sistema > Banco de Dados**, o backend testa a conexão, ativa o pool PostgreSQL em memória, cria/atualiza todas as tabelas automaticamente (`ensureDatabaseTables`) e tenta salvar o arquivo `.env` no disco.
+- Em containers cloud com sistema de arquivos efêmero ou somente leitura (Render, Cloud Run, Railway, Fly.io), a conexão passa a funcionar imediatamente em memória, mas **é obrigatório definir `DATABASE_URL` no painel de variáveis de ambiente da plataforma** para que a configuração permaneça após reinicializações do container.
+
+---
+
+## 4. Checklist Rápido de Verificação
+
+1. Acesse `<URL_DO_BACKEND>/api/status` no navegador.
+2. Verifique se o retorno é um JSON com `"connected": true`.
+3. Caso utilize **Opção 2** (Cloudflare Pages + backend separado), confirme no DevTools do navegador (aba **Network**) se as requisições estão indo para `<VITE_API_BASE_URL>/api/...` e se não há bloqueio de CORS (`ALLOWED_ORIGINS` configurado).
+4. Se estiver conectando ao **Supabase**, utilize preferencialmente a string do **Session Pooler / Transaction Pooler** (IPv4 compatível, porta `5432` ou `6543`) caso sua hospedagem Node.js não possua roteamento IPv6.
+
+### .figma/README.md
+# Figma Make and Code Layers files
+
+This directory contains scripts, configuration, and generated files that Figma
+Make and Code Layers use to install dependencies, run your app, build previews,
+and publish your site.
+
+Commit this directory to your repository so Figma Make and Code Layers can reuse
+it the next time this repository is imported and start your preview server right
+away, without setting up the project from scratch.
+
+To learn more about these files, see
+[Use Git with Figma Make and code layers](https://help.figma.com/hc/en-us/articles/44220165255063-Use-Git-with-Figma-Make-and-code-layers#h_01M5X47F86RN1RW0F8565KZHB8)
+in the Figma Help Center.
+
+### server.ts
+import express, { Request, Response } from 'express';
+import http from 'http';
+import { createServer as createViteServer } from 'vite';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+import fs from 'fs';
+import pg from 'pg';
+import {
+  getDb,
+  getPool,
+  isDatabaseConfigured,
+  databaseUrl,
+  ensureDatabaseTables,
+  initializePool,
+  getCurrentDbConfig,
+  checkRlsStatus,
+} from './src/db/index';
+import {
+  companySettingsTable,
+  plansTable,
+  partnersTable,
+  clientsTable,
+  dependentsTable,
+  invoicesTable,
+  benefitUsagesTable,
+  usersTable,
+  medicalGuidesTable,
+  auditLogsTable,
+  cashClosingsTable,
+} from './src/db/schema';
+import { seedInitialDatabase, SeedExecutionResult } from './src/db/seed';
+import {
+  hashPassword,
+  verifyPassword,
+  isHashedPassword,
+  sanitizeUser,
+  sanitizeUsers,
+  createSessionToken,
+  verifySessionToken,
+  sanitizeInput,
+  SessionTokenPayload,
+} from './src/utils/security';
+import {
+  DEFAULT_ADMIN_PERMISSIONS,
+  DEFAULT_SUPERVISOR_PERMISSIONS,
+  DEFAULT_ATTENDANT_PERMISSIONS,
+  DEFAULT_DEVELOPER_PERMISSIONS,
+  UserPermissions,
+  AuditLog,
+  AuditModule,
+  AuditAction,
+  CashClosing,
+  CashReceiptItem,
+} from './src/types';
+import { eq, inArray, desc, sql, lt } from 'drizzle-orm';
+import {
+  DEFAULT_COMPANY_SETTINGS,
+  INITIAL_PLANS,
+  INITIAL_PARTNERS,
+  INITIAL_CLIENTS,
+  INITIAL_INVOICES,
+  INITIAL_USAGES,
+  INITIAL_USERS,
+  INITIAL_GUIDES,
+} from './src/data/mockData';
+import { generateSqlDump, generateJsonDump, DatabaseDumpData } from './src/utils/dbDump';
+import {
+  syncClientsAndInvoicesStatus,
+  getEffectiveClientStatus,
+  getCurrentDateIsoBR,
+  getCurrentDateTimeBR,
+  sanitizeAuditSnapshot,
+  computeAuditDiffItems,
+  canViewAuditLogs,
+  canViewCashClosingGeneral,
+  canDelegatePaymentOperator,
+  hasUserPermission,
+  hasAnyUserPermission,
+  computeCashClosingBreakdown,
+  formatDateBR,
+  formatDateTimeBR,
+  normalizeDateToIso,
+  getGuideYearBR,
+  extractGuideSequenceForYear,
+  formatGuideNumber,
+  generateGuideNumber,
+} from './src/utils/formatters';
+
+dotenv.config({ path: ['.env', '.env.local', '.env.example'] });
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = parseInt(process.env.PORT || '3000', 10);
+const isProduction = process.env.NODE_ENV === 'production';
+
+// Confia em cabeçalhos de proxy reverso (Cloudflare, Nginx, Render) para leitura correta de req.ip
+app.set('trust proxy', true);
+
+// Blindagem HTTP (desativa x-powered-by e define cabeçalhos de proteção OWASP)
+app.disable('x-powered-by');
+app.use((_req: Request, res: Response, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
+// Suporte a CORS configurável via ALLOWED_ORIGINS (ex.: frontend no Cloudflare Pages -> backend Node.js)
+const configuredOrigins = [
+  ...(process.env.ALLOWED_ORIGINS || '').split(','),
+  process.env.APP_URL || '',
+]
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+function isOriginAllowed(origin: string): boolean {
+  if (configuredOrigins.includes('*')) return true;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (configuredOrigins.includes(normalized)) return true;
+  return configuredOrigins.some((pattern) => {
+    if (!pattern.includes('*')) return false;
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    return new RegExp(`^${escaped}$`, 'i').test(normalized);
+  });
+}
+
+app.use((req: Request, res: Response, next) => {
+  const origin = req.headers.origin;
+  if (origin && isOriginAllowed(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-user-role');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+  }
+  next();
+});
+
+app.use(express.json({ limit: '10mb' }));
+
+// Middleware Global de Sanitização contra Injeção de Scripts & XSS (OWASP A03)
+app.use((req: Request, _res: Response, next) => {
+  if (req.body && (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH')) {
+    const rawPassword = req.body.password;
+    req.body = sanitizeInput(req.body);
+    // Preserva a senha sem alteração de caracteres antes do hashing criptográfico
+    if (rawPassword !== undefined) {
+      req.body.password = rawPassword;
+    }
+  }
+  next();
+});
+
+/**
+ * Resposta de erro segura: mascara detalhes de queries SQL e internals de banco (OWASP A05)
+ */
+function isPgStringTruncationError(err: any): boolean {
+  const code = err?.code || err?.cause?.code;
+  return code === '22001';
+}
+
+function sendSafeError(res: Response, statusCode: number, err: any, publicMessage: string) {
+  const pgErr = err?.cause && typeof err.cause === 'object' ? err.cause : err;
+  console.error(`[Security Safe Error] Status ${statusCode}:`, {
+    code: pgErr?.code || err?.code,
+    table: pgErr?.table || err?.table,
+    column: pgErr?.column || err?.column,
+    constraint: pgErr?.constraint || err?.constraint,
+    detail: pgErr?.detail || err?.detail,
+    message: err?.message || pgErr?.message || err,
+  });
+  return res.status(statusCode).json({
+    success: false,
+    error: publicMessage,
+  });
+}
+
+async function syncClientStatusInDb(
+  dbOrTx: any,
+  clientId?: string | null,
+  auditCtx?: { req?: Request | null; reason?: string }
+) {
+  if (!dbOrTx || !clientId) return null;
+  try {
+    const [clientRows, clientInvoices] = await Promise.all([
+      dbOrTx.select().from(clientsTable).where(eq(clientsTable.id, clientId)),
+      dbOrTx.select().from(invoicesTable).where(eq(invoicesTable.clientId, clientId)),
+    ]);
+    const clientRow = clientRows[0];
+    if (!clientRow) return null;
+    const effectiveStatus = getEffectiveClientStatus(
+      {
+        id: clientRow.id,
+        status: (clientRow.status || 'active') as any,
+        clientType: (clientRow.clientType || 'conveniado') as any,
+      },
+      clientInvoices.map((inv: any) => ({
+        clientId: inv.clientId,
+        status: (inv.status || 'pending') as any,
+        dueDate: inv.dueDate,
+      })),
+      getCurrentDateIsoBR()
+    );
+    if (clientRow.status !== effectiveStatus) {
+      await dbOrTx.update(clientsTable).set({ status: effectiveStatus }).where(eq(clientsTable.id, clientId));
+      const reasonText = auditCtx?.reason || 'Sincronização Automática de Inadimplência';
+      await recordAuditLog(dbOrTx, auditCtx?.req || null, {
+        module: 'clients',
+        action: 'auto_status',
+        entityId: clientRow.id,
+        entityLabel: `${clientRow.name} (${clientRow.clientCode || 'S/N'})`,
+        summary: `Atualização automática de status de ${clientRow.name}: ${clientRow.status} → ${effectiveStatus} (${reasonText})`,
+        beforeData: { status: clientRow.status },
+        afterData: { status: effectiveStatus, origin: reasonText },
+        actor: auditCtx?.req && (auditCtx.req as any).user
+          ? undefined
+          : {
+              userId: 'system',
+              name: 'Sistema (Automático)',
+              username: 'system',
+              role: 'system',
+            },
+      });
+    }
+    return effectiveStatus;
+  } catch (err) {
+    console.warn('Aviso ao sincronizar status do cliente no PostgreSQL:', err);
+    return null;
+  }
+}
+
+/**
+ * Middleware de Autenticação por Token HMAC-SHA256 com validação ao vivo no banco (OWASP A01 / RBAC)
+ */
+async function authenticateToken(req: Request, res: Response, next: () => void) {
+  const db = getDb();
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : null;
+
+  if (token) {
+    const verified = verifySessionToken(token);
+    if (!verified.valid || !verified.payload) {
+      return res.status(401).json({
+        success: false,
+        revoked: true,
+        code: 'SESSION_INVALID',
+        error: verified.error || 'Token de autenticação inválido ou expirado.',
+      });
+    }
+
+    const liveUser = await resolveEffectiveSessionUser(db, verified.payload);
+    if (!liveUser || liveUser.notFound) {
+      return res.status(401).json({
+        success: false,
+        revoked: true,
+        code: 'SESSION_INVALID',
+        error: 'Usuário da sessão não encontrado. Faça login novamente.',
+      });
+    }
+
+    if (liveUser.active === false) {
+      return res.status(403).json({
+        success: false,
+        revoked: true,
+        code: 'USER_INACTIVE',
+        error: 'Usuário inativo. Contate o administrador do sistema.',
+      });
+    }
+
+    if (!hasAnyUserPermission(liveUser)) {
+      return res.status(403).json({
+        success: false,
+        revoked: true,
+        code: 'NO_PERMISSIONS',
+        error: 'Seu usuário não possui nenhuma permissão de acesso configurada. Contate o administrador.',
+      });
+    }
+
+    (req as any).user = {
+      ...verified.payload,
+      userId: liveUser.userId,
+      name: liveUser.name,
+      username: liveUser.username,
+      role: liveUser.role,
+      permissions: liveUser.permissions,
+      active: liveUser.active,
+    };
+    return next();
+  }
+
+  // Fallback controlado apenas quando operando sem banco PostgreSQL conectado
+  if (!db) {
+    const legacyRole = req.headers['x-user-role'] as string;
+    if (legacyRole && (legacyRole === 'admin' || legacyRole === 'supervisor' || legacyRole === 'attendant' || legacyRole === 'developer')) {
+      (req as any).user = {
+        userId: 'legacy_session',
+        name: 'Operador',
+        username: 'legacy',
+        role: legacyRole,
+        active: true,
+        permissions:
+          legacyRole === 'developer'
+            ? DEFAULT_DEVELOPER_PERMISSIONS
+            : legacyRole === 'admin'
+            ? DEFAULT_ADMIN_PERMISSIONS
+            : legacyRole === 'supervisor'
+            ? DEFAULT_SUPERVISOR_PERMISSIONS
+            : DEFAULT_ATTENDANT_PERMISSIONS,
+        issuedAt: Date.now(),
+        expiresAt: Date.now() + 3600000,
+      };
+      return next();
+    }
+
+### src/db/index.ts
+import { drizzle } from 'drizzle-orm/node-postgres';
+import pg from 'pg';
+import * as schema from './schema';
+import dotenv from 'dotenv';
+
+dotenv.config({ path: ['.env', '.env.local', '.env.example'] });
+
+const { Pool } = pg;
+
+export let databaseUrl =
+  (process.env.PGHOST && process.env.PGHOST !== 'localhost'
+    ? `postgresql://${process.env.PGUSER || 'postgres'}:${encodeURIComponent(process.env.PGPASSWORD || '')}@${process.env.PGHOST}:${process.env.PGPORT || 5432}/${process.env.PGDATABASE || 'postgres'}`
+    : process.env.DATABASE_URL) ||
+  (process.env.PGHOST
+    ? `postgresql://${process.env.PGUSER || 'postgres'}:${encodeURIComponent(process.env.PGPASSWORD || '')}@${process.env.PGHOST}:${process.env.PGPORT || 5432}/${process.env.PGDATABASE || 'postgres'}`
+    : '');
+
+export let isDatabaseConfigured = Boolean(databaseUrl && databaseUrl.trim().length > 0);
+
+let pool: pg.Pool | null = null;
+let dbInstance: ReturnType<typeof drizzle<typeof schema>> | null = null;
+
+export function initializePool(url: string) {
+  if (pool) {
+    try {
+      pool.end();
+    } catch (_) {}
+  }
+
+  databaseUrl = url;
+  isDatabaseConfigured = Boolean(url && url.trim().length > 0);
+
+  if (!isDatabaseConfigured) {
+    pool = null;
+    dbInstance = null;
+    return;
+  }
+
+  const isRemote =
+    process.env.PGSSL === 'true' ||
+    databaseUrl.includes('sslmode=require') ||
+    databaseUrl.includes('supabase.co') ||
+    databaseUrl.includes('neon.tech') ||
+    (!databaseUrl.includes('localhost') && !databaseUrl.includes('127.0.0.1'));
+
+  try {
+    pool = new Pool({
+      connectionString: databaseUrl,
+      ssl: isRemote ? { rejectUnauthorized: false } : undefined,
+      max: 10,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 7000,
+    });
+
+    pool.on('error', (err) => {
+      console.warn('Alerta no pool do PostgreSQL:', err.message);
+    });
+
+    dbInstance = drizzle(pool, { schema });
+  } catch (err) {
+    console.warn('Falha ao inicializar conexão com PostgreSQL:', err);
+  }
+}
+
+// Inicialização inicial com o .env carregado
+if (isDatabaseConfigured) {
+  initializePool(databaseUrl);
+}
+
+export const getDb = () => dbInstance;
+export const getPool = () => pool;
+
+export function getCurrentDbConfig() {
+  return {
+    host: process.env.PGHOST || (databaseUrl ? new URL(databaseUrl.replace(/^postgresql:\/\//, 'http://')).hostname : ''),
+    port: process.env.PGPORT || (databaseUrl ? new URL(databaseUrl.replace(/^postgresql:\/\//, 'http://')).port || '5432' : '5432'),
+    user: process.env.PGUSER || (databaseUrl ? new URL(databaseUrl.replace(/^postgresql:\/\//, 'http://')).username : 'postgres'),
+    database: process.env.PGDATABASE || (databaseUrl ? new URL(databaseUrl.replace(/^postgresql:\/\//, 'http://')).pathname.replace(/^\//, '') : 'benesaude'),
+    hasPassword: Boolean(process.env.PGPASSWORD || (databaseUrl && new URL(databaseUrl.replace(/^postgresql:\/\//, 'http://')).password)),
+    ssl: process.env.PGSSL === 'true' || Boolean(databaseUrl && databaseUrl.includes('sslmode=require')),
+    databaseUrlMasked: databaseUrl ? databaseUrl.replace(/:([^@]+)@/, ':*****@') : '',
+  };
+}
+
+/**
+ * Criação automática e segura de tabelas (DDL) se ainda não existirem na instância PostgreSQL
+ */
+export async function ensureDatabaseTables(): Promise<boolean> {
+  if (!pool) return false;
+  const client = await pool.connect();
+  try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS company_settings (
+        id VARCHAR(64) PRIMARY KEY DEFAULT 'default',
+        system_name TEXT NOT NULL DEFAULT 'BeneSaúde Card',
+        company_name TEXT NOT NULL,
+        trade_name TEXT,
+        cnpj VARCHAR(25) NOT NULL,
+        phone VARCHAR(30) NOT NULL,
+        whatsapp VARCHAR(30) NOT NULL,
+        email TEXT NOT NULL,
+        pix_key_type VARCHAR(20) DEFAULT 'email',
+        pix_key TEXT NOT NULL,
+        address JSONB NOT NULL,
+        logo_url TEXT DEFAULT '',
+        whatsapp_billing_template TEXT,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS plans (
+        id VARCHAR(64) PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        base_price DOUBLE PRECISION NOT NULL,
+        price_per_dependent DOUBLE PRECISION NOT NULL,
+        included_dependents_count INTEGER NOT NULL DEFAULT 0,
+        popular BOOLEAN DEFAULT FALSE,
+        active BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS users (
+        id VARCHAR(64) PRIMARY KEY,
+        name TEXT NOT NULL,
+        username VARCHAR(64) NOT NULL UNIQUE,
+        password TEXT NOT NULL,
+        role VARCHAR(20) NOT NULL DEFAULT 'attendant',
+        email TEXT,
+        phone VARCHAR(30),
+        active BOOLEAN DEFAULT TRUE,
+        avatar_url TEXT DEFAULT '',
+        permissions JSONB NOT NULL,
+        last_login_at VARCHAR(30),
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS partners (
+        id VARCHAR(64) PRIMARY KEY,
+        name TEXT NOT NULL,
+        category VARCHAR(30) NOT NULL,
+        discount_percentage DOUBLE PRECISION NOT NULL,
+        phone VARCHAR(30),
+        email TEXT,
+        address TEXT NOT NULL,
+        city TEXT NOT NULL,
+        notes TEXT,
+        active BOOLEAN DEFAULT TRUE,
+        specialties JSONB DEFAULT '[]',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS clients (
+        id VARCHAR(64) PRIMARY KEY,
+        client_code VARCHAR(64) NOT NULL,
+        name TEXT NOT NULL,
+        cpf VARCHAR(32) NOT NULL,
+        rg VARCHAR(32) DEFAULT '',
+        birth_date VARCHAR(35) NOT NULL,
+        email TEXT NOT NULL,
+        phone VARCHAR(40) NOT NULL,
+        address JSONB NOT NULL,
+        plan_id VARCHAR(64) NOT NULL,
+        due_day INTEGER NOT NULL DEFAULT 10,
+        status VARCHAR(32) NOT NULL DEFAULT 'active',
+        card_number VARCHAR(64) NOT NULL,
+        created_at VARCHAR(40) NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS dependents (
+        id VARCHAR(64) PRIMARY KEY,
+        client_id VARCHAR(64) NOT NULL,
+        name TEXT NOT NULL,
+        cpf VARCHAR(32) NOT NULL,
+        relationship VARCHAR(50) NOT NULL,
+        birth_date VARCHAR(35) NOT NULL,
+        c
+
+[truncated: omitted lines 663-979 (13645 bytes, bytes 25565-39209)]
+
+ partnerAddress: text('partner_address'),
+  partnerPhone: varchar('partner_phone', { length: 40 }),
+  specialtyId: text('specialty_id').notNull(),
+  specialtyName: text('specialty_name').notNull(),
+  category: varchar('category', { length: 64 }).notNull().default('consultation'),
+  costPrice: doublePrecision('cost_price').notNull().default(0),
+  privatePrice: doublePrecision('private_price').notNull().default(0),
+  chargedAmount: doublePrecision('charged_amount').notNull().default(0),
+  savings: doublePrecision('savings').notNull().default(0),
+  items: jsonb('items').$type<MedicalGuideItem[]>(),
+  invoiceId: varchar('invoice_id', { length: 64 }),
+  paymentStatus: varchar('payment_status', { length: 32 }).notNull().default('pending'),
+  paymentMethod: varchar('payment_method', { length: 40 }),
+  issuedAt: varchar('issued_at', { length: 50 }).notNull(),
+  validUntil: varchar('valid_until', { length: 50 }).notNull(),
+  hasOverdueAlert: boolean('has_overdue_alert').default(false),
+  authorizedByUserId: varchar('authorized_by_user_id', { length: 64 }),
+  authorizedByUserName: text('authorized_by_user_name'),
+  authorizedAt: varchar('authorized_at', { length: 50 }),
+  overrideJustification: text('override_justification'),
+  receivedByUserId: varchar('received_by_user_id', { length: 64 }),
+  receivedByUserName: text('received_by_user_name'),
+  paidAt: varchar('paid_at', { length: 50 }),
+  status: varchar('status', { length: 32 }).notNull().default('active'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+});
+
+/**
+ * Histórico de Uso de Benefícios
+ */
+export const benefitUsagesTable = pgTable('benefit_usages', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  clientId: varchar('client_id', { length: 64 }).notNull(),
+  clientName: text('client_name').notNull(),
+  patientName: text('patient_name').notNull(),
+  patientRole: varchar('patient_role', { length: 40 }).notNull().default('Titular'),
+  partnerName: text('partner_name').notNull(),
+  category: varchar('category', { length: 64 }).notNull(),
+  serviceName: text('service_name').notNull(),
+  date: varchar('date', { length: 35 }).notNull(),
+  standardPrice: doublePrecision('standard_price').notNull(),
+  benefitPrice: doublePrecision('benefit_price').notNull(),
+  savings: doublePrecision('savings').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+});
+
+/**
+ * Logs de Auditoria de Movimentações do Sistema
+ */
+export const auditLogsTable = pgTable('audit_logs', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  createdAt: varchar('created_at', { length: 50 }).notNull(),
+  createdAtIso: timestamp('created_at_iso', { withTimezone: true }).defaultNow().notNull(),
+  actorUserId: varchar('actor_user_id', { length: 64 }).notNull(),
+  actorName: text('actor_name').notNull(),
+  actorUsername: varchar('actor_username', { length: 64 }).notNull(),
+  actorRole: varchar('actor_role', { length: 40 }).notNull(),
+  module: varchar('module', { length: 50 }).notNull(),
+  action: varchar('action', { length: 50 }).notNull(),
+  entityId: varchar('entity_id', { length: 64 }).notNull(),
+  entityLabel: text('entity_label').notNull(),
+  summary: text('summary').notNull(),
+  ipAddress: varchar('ip_address', { length: 64 }),
+  userAgent: text('user_agent'),
+  beforeData: jsonb('before_data').$type<Record<string, any> | null>(),
+  afterData: jsonb('after_data').$type<Record<string, any> | null>(),
+  changedFields: jsonb('changed_fields').$type<string[]>().default([]),
+});
+
+/**
+ * Fechamentos de Caixa Diário (Consolidado por Operador/Dia)
+ */
+export const cashClosingsTable = pgTable('cash_closings', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  closingDate: varchar('closing_date', { length: 35 }).notNull(),
+  closingDateBR: varchar('closing_date_br', { length: 35 }).notNull(),
+  operatorUserId: varchar('operator_user_id', { length: 64 }).notNull(),
+  operatorName: text('operator_name').notNull(),
+  operatorUsername: varchar('operator_username', { length: 64 }).notNull(),
+  totalAmount: doublePrecision('total_amount').notNull().default(0),
+  transactionsCount: integer('transactions_count').notNull().default(0),
+  totalPix: doublePrecision('total_pix').notNull().default(0),
+  totalCash: doublePrecision('total_cash').notNull().default(0),
+  totalCreditCard: doublePrecision('total_credit_card').notNull().default(0),
+  totalBoleto: doublePrecision('total_boleto').notNull().default(0),
+  invoicesTotal: doublePrecision('invoices_total').notNull().default(0),
+  guidesTotal: doublePrecision('guides_total').notNull().default(0),
+  invoicesCount: integer('invoices_count').notNull().default(0),
+  guidesCount: integer('guides_count').notNull().default(0),
+  notes: text('notes').default(''),
+  closedAt: varchar('closed_at', { length: 50 }).notNull(),
+  closedAtIso: timestamp('closed_at_iso', { withTimezone: true }).defaultNow().notNull(),
+  closedByUserId: varchar('closed_by_user_id', { length: 64 }).notNull(),
+  closedByUserName: text('closed_by_user_name').notNull(),
+  itemsSnapshot: jsonb('items_snapshot').$type<CashReceiptItem[]>().default([]),
+});
+
+
+### src/db/seed.ts
+import { getDb, getPool, ensureDatabaseTables } from './index';
+import { hashPassword, isHashedPassword } from '../utils/security';
+import {
+  companySettingsTable,
+  plansTable,
+  partnersTable,
+  clientsTable,
+  dependentsTable,
+  invoicesTable,
+  benefitUsagesTable,
+  usersTable,
+  medicalGuidesTable,
+} from './schema';
+import {
+  DEFAULT_COMPANY_SETTINGS,
+  INITIAL_PLANS,
+  INITIAL_PARTNERS,
+  INITIAL_CLIENTS,
+  INITIAL_INVOICES,
+  INITIAL_USAGES,
+  INITIAL_USERS,
+  INITIAL_GUIDES,
+} from '../data/mockData';
+import { eq } from 'drizzle-orm';
+
+export interface SeedExecutionResult {
+  success: boolean;
+  message: string;
+  counts?: Record<string, number>;
+  insertedCounts?: Record<string, number>;
+  migratedPasswordUsers?: string[];
+  updatedPartnerSpecialties?: number;
+  devUserRestored?: boolean;
+  hasMutations?: boolean;
+}
+
+export async function seedInitialDatabase(): Promise<SeedExecutionResult> {
+  const db = getDb();
+  const pool = getPool();
+
+  if (!db || !pool) {
+    return {
+      success: false,
+      message: 'Banco de dados PostgreSQL não configurado no arquivo .env.',
+    };
+  }
+
+  try {
+    await ensureDatabaseTables();
+
+    const insertedCounts: Record<string, number> = {
+      users: 0,
+      settings: 0,
+      plans: 0,
+      partners: 0,
+      clients: 0,
+      dependents: 0,
+      invoices: 0,
+      guides: 0,
+      usages: 0,
+    };
+    const migratedPasswordUsers: string[] = [];
+    let updatedPartnerSpecialties = 0;
+    let devUserRestored = false;
+
+    // 0. Usuários e Permissões do Sistema (RBAC) com senhas criptografadas (scrypt)
+    const existingUsers = await db.select().from(usersTable);
+    if (existingUsers.length === 0) {
+      for (const u of INITIAL_USERS) {
+        const rawPassword = u.password || '123456';
+        const hashedPassword = await hashPassword(rawPassword);
+        await db.insert(usersTable).values({
+          id: u.id,
+          name: u.name,
+          username: u.username,
+          password: hashedPassword,
+          role: u.role,
+          email: u.email || '',
+          phone: u.phone || '',
+          active: u.active !== false,
+          avatarUrl: u.avatarUrl || '',
+          permissions: u.permissions,
+        });
+        insertedCounts.users += 1;
+      }
+    } else {
+      // Migração automática transparente de senhas em texto puro já gravadas
+      for (const u of existingUsers) {
+        if (!isHashedPassword(u.password)) {
+          const hashedPassword = await hashPassword(u.password || '123456');
+          await db.update(usersTable).set({ password: hashedPassword }).where(eq(usersTable.id, u.id));
+          migratedPasswordUsers.push(u.username);
+        }
+      }
+
+      // Garante que o usuário programador/desenvolvedor exista
+      const hasDev = existingUsers.some((u) => u.username === 'dev');
+      if (!hasDev) {
+        const devUser = INITIAL_USERS.find((u) => u.username === 'dev');
+        if (devUser) {
+          const hashedPassword = await hashPassword(devUser.password || 'dev123');
+          await db.insert(usersTable).values({
+            id: devUser.id,
+            name: devUser.name,
+            username: devUser.username,
+            password: hashedPassword,
+            role: devUser.role,
+            email: devUser.email || '',
+            phone: devUser.phone || '',
+            active: true,
+            avatarUrl: devUser.avatarUrl || '',
+            permissions: devUser.permissions,
+          });
+          insertedCounts.users += 1;
+          devUserRestored = true;
+        }
+      }
+    }
+
+    // 1. Configurações da Empresa
+    const existingSettings = await db.select().from(companySettingsTable).limit(1);
+    if (existingSettings.length === 0) {
+      await db.insert(companySettingsTable).values({
+        id: 'default',
+        systemName: DEFAULT_COMPANY_SETTINGS.systemName,
+        companyName: DEFAULT_COMPANY_SETTINGS.companyName,
+        tradeName: DEFAULT_COMPANY_SETTINGS.tradeName || DEFAULT_COMPANY_SETTINGS.systemName,
+        cnpj: DEFAULT_COMPANY_SETTINGS.cnpj,
+        phone: DEFAULT_COMPANY_SETTINGS.phone,
+        whatsapp: DEFAULT_COMPANY_SETTINGS.whatsapp,
+        email: DEFAULT_COMPANY_SETTINGS.email,
+        pixKeyType: DEFAULT_COMPANY_SETTINGS.pixKeyType || 'email',
+        pixKey: DEFAULT_COMPANY_SETTINGS.pixKey,
+        address: DEFAULT_COMPANY_SETTINGS.address,
+        logoUrl: DEFAULT_COMPANY_SETTINGS.logoUrl || '',
+        whatsappBillingTemplate: DEFAULT_COMPANY_SETTINGS.whatsappBillingTemplate,
+      });
+      insertedCounts.settings += 1;
+    }
+
+    // 2. Planos de Benefícios
+    const existingPlans = await db.select().from(plansTable);
+    if (existingPlans.length === 0) {
+      for (const p of INITIAL_PLANS) {
+        await db.insert(plansTable).values({
+          id: p.id,
+          name: p.name,
+          description: p.description,
+          basePrice: p.basePrice,
+          pricePerDependent: p.pricePerDependent,
+          includedDependentsCount: p.includedDependentsCount || 0,
+          popular: p.popular || false,
+          active: p.active !== false,
+        });
+        insertedCounts.plans += 1;
+      }
+    }
+
+    // 3. Parceiros e Clínicas Credenciadas (com tabela de especialidades)
+    const existingPartners = await db.select().from(partnersTable);
+    if (existingPartners.length === 0) {
+      for (const pt of INITIAL_PARTNERS) {
+        await db.insert(partnersTable).values({
+          id: pt.id,
+          name: pt.name,
+          category: pt.category,
+          discountPercentage: pt.discountPercentage,
+          phone: pt.phone || '',
+          email: pt.email || '',
+          address: pt.address,
+          city: pt.city,
+          notes: pt.notes || '',
+          active: pt.active !== false,
+          specialties: pt.specialties || [],
+        });
+        insertedCounts.partners += 1;
+      }
+    } else {
+      // Atualiza especialidades para os parceiros já existentes caso estejam sem
+      for (const pt of INITIAL_PARTNERS) {
+        const found = existingPartners.find((p) => p.id === pt.id);
+        if (found && (!found.specialties || (found.specialties as any[]).length === 0) && (pt.specialties || []).length > 0) {
+          await db
+            .update(partnersTable)
+            .set({ specialties: pt.specialties || [] })
+            .where(eq(partnersTable.id, pt.id));
+          updatedPartnerSpecialties += 1;
+        }
+      }
+    }
+
+    // 4. Clientes e Dependentes
+    const existingClients = await db.select().from(clientsTable);
+    if (existingClients.length === 0) {
+      for (const c of INITIAL_CLIENTS) {
+        await db.insert(clientsTable).values({
+          id: c.id,
+          clientCode: c.clientCode || '1001',
+          clientType: c.clientType || 'conveniado',
+          membershipDate: c.membershipDate || null,
+          cancelledAt: c.cancelledAt || null,
+          reactivatedAt: c.reactivatedAt || null,
+          name: c.name,
+          cpf: c.cpf,
+          rg: c.rg || '',
+          birthDate: c.birthDate,
+          email: c.email,
+          phone: c.phone,
+          address: c.address,
+          planId: c.planId,
+          dueDay: c.dueDay || 10,
+          status: c.status,
+          cardNumber: c.cardNumber,
+          createdAt: c.createdAt,
+        });
+        insertedCounts.clients += 1;
+
+        if (c.dependents && c.dependents.length > 0) {
+          for (const d of c.dependents) {
+            await db.insert(dependentsTable).values({
+              id: d.id,
+              clientId: c.id,
+              name: d.name,
+              cpf: d.cpf,
+              relationship: d.relationship,
+              birthDate: d.birthDate,
+              cardNumber: d.cardNumber,
+              createdAt: d.createdAt,
+              isExempt: d.isExempt || false,
+              exemptionReason: d.exemptionReason || '',
+            });
+            insertedCounts.dependents += 1;
+          }
+        }
+      }
+    }
+
+    // 5. Faturas e Boletos
+    const existingInvoices = await db.select().from(invoicesTable);
+    if (existingInvoices.length === 0) {
+      for (const inv of INITIAL_INVOICES) {
+        await db.insert(invoicesTable).values({
+          id: inv.id,
+          boletoCode: inv.boletoCode || 'BOL1001-0001',
+          clientId: inv.clientId,
+          clientName: inv.clientName,
+          clientCpf: inv.clientCpf,
+          clientPhone: inv.clientPhone,
+          referenceMonth: inv.referenceMonth,
+          dueDate: inv.dueDate,
+          baseAmount: inv.baseAmount,
+          dependentsCount: inv.dependentsCount || 0,
+          chargeableDependentsCount: inv.chargeableDependentsCount || 0,
+          exemptDependentsCount: inv.exemptDependentsCount || 0,
+          dependentsAmount: inv.dependentsAmount || 0,
+          totalAmount: inv.totalAmount,
+          status: inv.status,
+          paymentMethod: inv.paymentMethod || null,
+          paidAt: inv.paidAt || null,
+          pixCode: inv.pixCode || '',
+          receivedByUserId: inv.receivedByUserId || null,
+          receivedByUserName: inv.receivedByUserName || null,
+        });
+        insertedCounts.invoices += 1;
+      }
+    }
+
+    // 6. Guias Médicas de Atendimento
+    const existingGuides = await db.select().from(medicalGuidesTable);
+    if (existingGuides.length === 0) {
+      for (const g of INITIAL_GUIDES) {
+        await db.insert(medicalGuidesTable).values({
+          id: g.id,
+          guideNumber: g.guideNumber,
+          clientId: g.clientId,
+          clientName: g.clientName,
+          patientName: g.patientName,
+          patientRole: g.patientRole,
+          patientCpf: g.patientCpf,
+          cardNumber: g.cardNumber,
+          isMember: g.isMember !== false,
+          partnerId: g.partnerId,
+          partnerName: g.partnerName,
+          partnerAddress: g.partnerAddress || '',
+          partnerPhone: g.partnerPhone || '',
+          specialtyId: g.specialtyId,
+          specialtyName: g.specialtyName,
+          category: g.category,
+          costPrice: g.costPrice,
+          privatePrice: g.privatePrice,
+          chargedAmount: g.chargedAmount,
+          savings: g.savings,
+          items: g.items || [],
+          invoiceId: g.invoiceId || '',
+          paymentStatus: g.paymentStatus,
+          paymentMethod: g.paymentMethod || 'pix',
+          issuedAt: g.issuedAt,
+          validUntil: g.validUntil,
+          hasOverdueAlert: g.hasOverdueAlert || false,
+          authorizedByUserId: g.authorizedByUserId || null,
+          authorizedByUserName: g.authorizedByUserName || null,
+          authorizedAt: g.authorizedAt || null,
+          overrideJustification: g.overrideJustification || null,
+          receivedByUserId: g.receivedByUserId || null,
+          receivedByUserName: g.receivedByUserName || null,
+          paidAt: g.paidAt || null,
+          status: g.status,
+          notes: g.notes || '',
+        });
+        insertedCounts.guides += 1;
+      }
+    }
+
+    // 7. Utilizações de Benefícios
+    const existingUsages = await db.select().from(benefitUsagesTable);
+    if (existingUsages.length === 0) {
+      for (const u of INITIAL_USAGES) {
+        await db.insert(benefitUsagesTable).values({
+          id: u.id,
+          clientId: u.clientId,
+
+### src/services/api.ts
+import {
+  Client,
+  Invoice,
+  BenefitUsage,
+  Plan,
+  Partner,
+  CompanySettings,
+  User,
+  MedicalGuide,
+  AuditLog,
+  CashClosing,
+  CashReceiptItem,
+} from '../types';
+import { loadStoredData, persistAllData } from '../data/mockData';
+
+export interface DatabaseStatus {
+  connected: boolean;
+  configured: boolean;
+  isStaticHosting?: boolean;
+  serverTime?: string;
+  version?: string;
+  error?: string;
+  message?: string;
+  hint?: string;
+  config?: {
+    host: string;
+    port: string;
+    user: string;
+    database: string;
+    hasPassword: boolean;
+    ssl: boolean;
+    databaseUrlMasked: string;
+  };
+  stats?: {
+    clients: number;
+    invoices: number;
+  };
+  security?: {
+    rlsEnabled: boolean;
+    securedTables: string[];
+    totalTables: number;
+    status: string;
+  };
+}
+
+export interface BootstrapData {
+  isPostgres: boolean;
+  clients: Client[];
+  invoices: Invoice[];
+  usages: BenefitUsage[];
+  plans: Plan[];
+  partners: Partner[];
+  settings: CompanySettings;
+  users: User[];
+  guides: MedicalGuide[];
+}
+
+export const API_BASE_URL =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL
+    ? String(import.meta.env.VITE_API_BASE_URL).trim().replace(/\/+$/, '')
+    : '';
+
+export function buildApiUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return API_BASE_URL ? `${API_BASE_URL}${normalizedPath}` : normalizedPath;
+}
+
+const STATIC_HOSTING_HINT =
+  'O Cloudflare Pages/Workers publica apenas os arquivos estáticos do Vite (pasta dist) e não executa o servidor backend Node.js/Express (server.ts) nem conexões TCP com PostgreSQL. Para conectar ao Supabase/PostgreSQL: implante o projeto em um servidor Node.js ("npm start" ou "npx tsx server.ts", como Render, Railway, Fly.io, Cloud Run ou VPS) com DATABASE_URL configurada, ou defina a variável VITE_API_BASE_URL no build do Cloudflare Pages apontando para a URL do seu backend Express.';
+
+interface SafeJsonParseResult<T = any> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  rawText: string;
+  isHtmlOrEmpty: boolean;
+  isStaticHostingNoBackend: boolean;
+}
+
+async function safeParseJsonResponse<T = any>(res: Response): Promise<SafeJsonParseResult<T>> {
+  let rawText = '';
+  try {
+    rawText = await res.text();
+  } catch {
+    rawText = '';
+  }
+
+  const trimmed = rawText.trim();
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const looksLikeHtml =
+    contentType.includes('text/html') ||
+    trimmed.startsWith('<!') ||
+    trimmed.toLowerCase().startsWith('<html');
+
+  let data: T | null = null;
+  if (trimmed && !looksLikeHtml) {
+    try {
+      data = JSON.parse(trimmed) as T;
+    } catch {
+      data = null;
+    }
+  }
+
+  const isHtmlOrEmpty = !trimmed || looksLikeHtml || data === null;
+  const isStaticHostingNoBackend =
+    isHtmlOrEmpty && (res.status === 404 || res.status === 405 || res.status === 501 || res.ok);
+
+  return {
+    ok: res.ok,
+    status: res.status,
+    data,
+    rawText: trimmed,
+    isHtmlOrEmpty,
+    isStaticHostingNoBackend,
+  };
+}
+
+/**
+ * Consulta o status atual de conexão com o banco de dados PostgreSQL
+ */
+export async function fetchDatabaseStatus(): Promise<DatabaseStatus> {
+  try {
+    const res = await fetch(buildApiUrl('/api/status'));
+    const parsed = await safeParseJsonResponse<DatabaseStatus>(res);
+    if (parsed.isStaticHostingNoBackend || !parsed.data || !parsed.ok) {
+      return {
+        connected: false,
+        configured: false,
+        isStaticHosting: parsed.isStaticHostingNoBackend,
+        message: parsed.isStaticHostingNoBackend
+          ? 'Backend Node.js/Express (server.ts) não encontrado neste domínio.'
+          : 'Não foi possível se comunicar com o backend Express.',
+        error: parsed.isStaticHostingNoBackend
+          ? `HTTP ${res.status} sem resposta JSON da API (/api/status).`
+          : `HTTP ${res.status}`,
+        hint: parsed.isStaticHostingNoBackend ? STATIC_HOSTING_HINT : undefined,
+      };
+    }
+    return parsed.data;
+  } catch (err: any) {
+    return {
+      connected: false,
+      configured: false,
+      message: 'Não foi possível se comunicar com o backend Express.',
+      error: err.message || String(err),
+    };
+  }
+}
+
+/**
+ * Carrega todos os dados iniciais do PostgreSQL com fallback automático para localStorage
+ */
+export async function loadInitialData(): Promise<BootstrapData> {
+  try {
+    const token = getAuthToken();
+    const res = await fetch(buildApiUrl('/api/bootstrap'), {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    const parsed = await safeParseJsonResponse<BootstrapData>(res);
+    if (parsed.ok && parsed.data) {
+      const data = parsed.data;
+      if (data && (data.isPostgres || (data.clients && data.clients.length > 0))) {
+        persistAllData(
+          data.clients || [],
+          data.invoices || [],
+          data.usages || [],
+          data.plans || [],
+          data.partners || [],
+          data.settings,
+          data.users || [],
+          data.guides || []
+        );
+        return data;
+      }
+    }
+  } catch (err) {
+    console.warn('Backend indisponível, carregando via cache local:', err);
+  }
+
+  // Fallback transparente
+  const fallback = loadStoredData();
+  return {
+    isPostgres: false,
+    clients: fallback.clients,
+    invoices: fallback.invoices,
+    usages: fallback.usages,
+    plans: fallback.plans,
+    partners: fallback.partners,
+    settings: fallback.settings,
+    users: fallback.users || [],
+    guides: fallback.guides || [],
+  };
+}
+
+export interface LoginApiResponse {
+  success: boolean;
+  user?: User;
+  token?: string;
+  code?: string;
+  message?: string;
+  error?: string;
+  isNetworkError?: boolean;
+  lockedOut?: boolean;
+  lockoutSeconds?: number;
+  remainingAttempts?: number;
+}
+
+// Armazenamento em memória e persistência do token de sessão criptográfico
+let memoryAuthToken: string | null =
+  (typeof window !== 'undefined'
+    ? localStorage.getItem('benesaude_auth_token') || sessionStorage.getItem('benesaude_auth_token')
+    : null);
+
+export function setAuthToken(token: string | null, rememberMe: boolean = true) {
+  memoryAuthToken = token;
+  if (typeof window === 'undefined') return;
+  if (token) {
+    if (rememberMe) {
+      localStorage.setItem('benesaude_auth_token', token);
+    } else {
+      sessionStorage.setItem('benesaude_auth_token', token);
+    }
+  } else {
+    localStorage.removeItem('benesaude_auth_token');
+    sessionStorage.removeItem('benesaude_auth_token');
+  }
+}
+
+export function getAuthToken(): string | null {
+  if (memoryAuthToken) return memoryAuthToken;
+  if (typeof window !== 'undefined') {
+    return localStorage.getItem('benesaude_auth_token') || sessionStorage.getItem('benesaude_auth_token');
+  }
+  return null;
+}
+
+/**
+ * Retorna os headers de requisição incluindo o Bearer Token assinado contra acesso lateral (OWASP A01)
+ */
+export function getAuthHeaders(requesterRole?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const token = getAuthToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  if (requesterRole) {
+    headers['x-user-role'] = requesterRole;
+  }
+  return headers;
+}
+
+/**
+ * Autenticação de Usuário com Proteção contra Força Bruta e Emissão de Token Seguro
+ */
+export async function loginApi(
+  username: string,
+  password: string,
+  rememberMe: boolean = true
+): Promise<LoginApiResponse> {
+  try {
+    const res = await fetch(buildApiUrl('/api/auth/login'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    const rawText = await res.text();
+    let parsed: any = null;
+    try {
+      parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      parsed = null;
+    }
+
+    if (!parsed || typeof parsed !== 'object') {
+      if (res.status === 403) {
+        return {
+          success: false,
+          code: 'FORBIDDEN',
+          message: 'Usuário inativo ou sem permissão de acesso. Contate o administrador do sistema.',
+        };
+      }
+      if (res.status === 401) {
+        return {
+          success: false,
+          message: 'Usuário ou senha incorretos.',
+        };
+      }
+      return {
+        success: false,
+        isNetworkError: true,
+        message: 'Falha de comunicação com o servidor de autenticação.',
+      };
+    }
+
+    const normalizedMessage =
+      parsed.message ||
+      parsed.error ||
+      (!res.ok
+        ? res.status === 403
+          ? 'Usuário inativo ou sem permissão de acesso. Contate o administrador do sistema.'
+          : 'Usuário ou senha incorretos.'
+        : undefined);
+
+    const result: LoginApiResponse = {
+      ...parsed,
+      success: Boolean(parsed.success && res.ok),
+      message: normalizedMessage,
+    };
+
+    if (result.success && result.token) {
+      setAuthToken(result.token, rememberMe);
+    }
+    return result;
+  } catch {
+    return {
+      success: false,
+      isNetworkError: true,
+      message: 'Falha de comunicação com o servidor de autenticação.',
+
+--- stderr ---
+
+
+Use `read` on the stdout/stderr paths above for the full output.
