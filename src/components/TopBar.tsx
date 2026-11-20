@@ -1,17 +1,7 @@
 import React from 'react';
 import { CompanySettings, User } from '../types';
-import {
-  canViewDashboard,
-  canViewClients,
-  canAccessGuidesModule,
-  canAccessBillingModule,
-  canViewCards,
-  canViewReports,
-  canAccessCashClosing,
-  canAccessSystemModule,
-  getFirstPermittedTab,
-} from '../utils/formatters';
-import { ShieldCheck, Settings, Stethoscope, LogOut, ArrowRightLeft, FileBarChart2, Wallet } from 'lucide-react';
+import { getFirstPermittedTab } from '../utils/formatters';
+import { ShieldCheck, LogOut, ArrowRightLeft, Menu } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
@@ -24,168 +14,50 @@ interface TopBarProps {
   currentUser?: User;
   onSwitchUser?: () => void;
   onLogout?: () => void;
+  onOpenMenu?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
-  currentTab,
   onSelectTab,
   settings,
   currentUser,
   onSwitchUser,
   onLogout,
+  onOpenMenu,
 }) => {
   const systemName = settings?.systemName || 'BeneSaúde Card';
   const logoUrl = settings?.logoUrl;
 
-  const canAccessDashboard = canViewDashboard(currentUser);
-  const canAccessClients = canViewClients(currentUser);
-  const canAccessGuides = canAccessGuidesModule(currentUser);
-  const canAccessBilling = canAccessBillingModule(currentUser);
-  const canAccessCards = canViewCards(currentUser);
-  const canAccessReports = canViewReports(currentUser);
-  const canAccessCashClosingMenu = canAccessCashClosing(currentUser);
-  const canAccessSystem = canAccessSystemModule(currentUser);
   const homeTab = getFirstPermittedTab(currentUser);
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-4 px-4 xl:px-6 py-2.5 bg-white border-b border-slate-200">
-      {/* Zone 1: Brand Wordmark com Logotipo Customizável */}
-      <div
-        onClick={() => {
-          if (homeTab) onSelectTab(homeTab);
-        }}
-        className={`flex items-center gap-2.5 whitespace-nowrap shrink-0 group ${homeTab ? 'cursor-pointer' : 'cursor-default'}`}
-      >
-        {logoUrl ? (
-          <img
-            src={logoUrl}
-            alt={systemName}
-            className="h-8 max-w-[130px] object-contain rounded-md"
-          />
-        ) : (
-          <div className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shadow-xs group-hover:bg-sky-700 transition-colors">
-            <ShieldCheck className="w-4 h-4" />
-          </div>
-        )}
-        <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900">
-          {systemName}
-        </span>
+    <header className="sticky top-0 z-30 flex items-center justify-between gap-4 h-14 px-4 xl:px-6 bg-white border-b border-slate-200 print:hidden">
+      {/* Mobile: botão do menu + marca (no desktop a marca fica no menu lateral) */}
+      <div className="flex items-center gap-2.5 min-w-0 lg:invisible">
+        <button
+          type="button"
+          onClick={onOpenMenu}
+          className="lg:hidden p-1.5 -ml-1.5 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 cursor-pointer"
+          aria-label="Abrir menu"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+        <div
+          onClick={() => {
+            if (homeTab) onSelectTab(homeTab);
+          }}
+          className={`lg:hidden flex items-center gap-2 whitespace-nowrap min-w-0 ${homeTab ? 'cursor-pointer' : 'cursor-default'}`}
+        >
+          {logoUrl ? (
+            <img src={logoUrl} alt={systemName} className="h-7 max-w-[110px] object-contain rounded-md" />
+          ) : (
+            <div className="w-7 h-7 rounded-lg bg-sky-700 text-white flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </div>
+          )}
+          <span className="text-sm font-bold tracking-tight text-slate-900 truncate">{systemName}</span>
+        </div>
       </div>
-
-      {/* Zone 2: Menus agrupados e filtrados 100% por permissões granulares */}
-      <nav className="hidden lg:flex items-center gap-3.5 xl:gap-5 2xl:gap-6 text-xs font-medium text-slate-600 min-w-0 overflow-x-auto">
-        {canAccessClients && (
-          <button
-            onClick={() => onSelectTab('clients')}
-            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-              currentTab === 'clients'
-                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-                : 'hover:text-slate-900'
-            }`}
-          >
-            Clientes & Dependentes
-          </button>
-        )}
-
-        {canAccessGuides && (
-          <button
-            onClick={() => onSelectTab('guides')}
-            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 flex items-center gap-1.5 ${
-              currentTab === 'guides'
-                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-                : 'hover:text-slate-900'
-            }`}
-          >
-            <Stethoscope className="w-3.5 h-3.5 text-sky-600" />
-            <span>Guias de Atendimento</span>
-          </button>
-        )}
-
-        {canAccessBilling && (
-          <button
-            onClick={() => onSelectTab('billing')}
-            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 relative ${
-              currentTab === 'billing'
-                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-                : 'hover:text-slate-900'
-            }`}
-          >
-            <span>Cobranças & Boletos</span>
-          </button>
-        )}
-
-        {canAccessCards && (
-          <button
-            onClick={() => onSelectTab('cards')}
-            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-              currentTab === 'cards'
-                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-                : 'hover:text-slate-900'
-            }`}
-          >
-            Carteirinhas
-          </button>
-        )}
-
-        {canAccessDashboard && (
-          <button
-            onClick={() => onSelectTab('dashboard')}
-            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-              currentTab === 'dashboard'
-                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-                : 'hover:text-slate-900'
-            }`}
-          >
-            Dashboard Gerencial
-          </button>
-        )}
-
-        {canAccessReports && (
-          <button
-            onClick={() => onSelectTab('reports')}
-            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 flex items-center gap-1.5 ${
-              currentTab === 'reports'
-                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-                : 'hover:text-slate-900'
-            }`}
-          >
-            <FileBarChart2 className="w-3.5 h-3.5 text-slate-400" />
-            <span>Relatórios</span>
-          </button>
-        )}
-
-        {canAccessCashClosingMenu && (
-          <button
-            onClick={() => onSelectTab('cash_closing')}
-            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 flex items-center gap-1.5 ${
-              currentTab === 'cash_closing'
-                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-                : 'hover:text-slate-900'
-            }`}
-          >
-            <Wallet
-              className={`w-3.5 h-3.5 ${
-                currentTab === 'cash_closing' ? 'text-sky-600' : 'text-slate-400'
-              }`}
-            />
-            <span>Fechamento de Caixa</span>
-          </button>
-        )}
-
-        {canAccessSystem && (
-          <button
-            onClick={() => onSelectTab('cadastros')}
-            className={`cursor-pointer transition-colors whitespace-nowrap shrink-0 pb-0.5 flex items-center gap-1.5 ${
-              currentTab === 'cadastros'
-                ? 'text-sky-600 border-b-2 border-sky-600 font-semibold'
-                : 'hover:text-slate-900'
-            }`}
-          >
-            <Settings className="w-3.5 h-3.5 text-slate-400" />
-            <span>Sistema</span>
-          </button>
-        )}
-      </nav>
 
       {/* Zone 3: Controle do Operador */}
       <div className="flex items-center gap-2.5 shrink-0">
