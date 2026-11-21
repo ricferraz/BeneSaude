@@ -1356,7 +1356,6 @@ export default function App() {
             </div>
           ))}
       </main>
-      </div>
 
       {/* Rodapé Limpo e Dinâmico com Dados da Empresa */}
       <footer className="mt-auto border-t border-slate-200 bg-white px-6 py-4">
@@ -1403,6 +1402,7 @@ export default function App() {
           </div>
         </div>
       </footer>
+      </div>
 
       {/* MODAIS GLOBAIS */}
 

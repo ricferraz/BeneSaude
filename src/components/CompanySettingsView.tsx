@@ -697,7 +697,7 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
                 <span className="text-[10px] font-normal opacity-80">Online</span>
               </div>
 
-              <div className="bg-[#e7fedb] text-slate-900 p-3 rounded-lg rounded-tl-none shadow-xs text-xs whitespace-pre-wrap leading-relaxed max-w-[95%]">
+              <div className="bg-[#e7fedb] text-slate-900 p-3 rounded-lg rounded-tl-none shadow-xs text-xs whitespace-pre-wrap break-words leading-relaxed max-w-[95%]">
                 {formatWhatsAppBillingMessage(formData.whatsappBillingTemplate, {
                   clientName: 'Carlos Eduardo da Silva',
                   systemName: formData.systemName || 'BeneSaúde Card',
