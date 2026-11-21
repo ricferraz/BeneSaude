@@ -59,7 +59,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-lg font-bold text-slate-900">
-            Rede de Parceiros Credenciados
+            Parceiros
           </h2>
           <p className="text-xs text-slate-500">
             Gestão das clínicas, hospitais, laboratórios e farmácias que oferecem descontos aos clientes BeneSaúde.
@@ -79,7 +79,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-4 rounded-xl bg-white border border-slate-200">
           <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-semibold">Parceiros Credenciados</span>
+            <span className="text-xs font-semibold">Parceiros Cadastrados</span>
             <Building2 className="w-4 h-4 text-sky-600" />
           </div>
           <div className="text-2xl font-bold font-mono text-slate-900 tabular-nums">

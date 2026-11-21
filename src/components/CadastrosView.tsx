@@ -1,13 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Plan, Partner, Client, CompanySettings, User, Invoice, MedicalGuide, BenefitUsage } from '../types';
-import { PlansView } from './PlansView';
-import { PartnersView } from './PartnersView';
 import { CompanySettingsView } from './CompanySettingsView';
-import { UsersManagementView } from './UsersManagementView';
 import { DatabaseSettingsView } from './DatabaseSettingsView';
 import { AuditLogsView } from './AuditLogsView';
 import { canViewAuditLogs } from '../utils/formatters';
-import { Layers, Building2, Settings, Users, ShieldAlert, Database, History } from 'lucide-react';
+import { Settings, ShieldAlert, Database, History } from 'lucide-react';
 import { DatabaseStatus } from '../services/api';
 
 interface CadastrosViewProps {
@@ -17,16 +14,9 @@ interface CadastrosViewProps {
   settings: CompanySettings;
   users: User[];
   currentUser: User;
-  onUpdateUsers: (updatedUsers: User[]) => void;
   showToast: (msg: string) => void;
   onSaveSettings: (updated: CompanySettings) => void;
   onResetSettings?: () => void;
-  onOpenNewPlan: () => void;
-  onEditPlan: (plan: Plan) => void;
-  onDeletePlan: (planId: string) => void;
-  onOpenNewPartner: () => void;
-  onEditPartner: (partner: Partner) => void;
-  onDeletePartner: (partnerId: string) => void;
   dbStatus?: DatabaseStatus | null;
   onRefreshDbStatus?: () => void;
   invoices?: Invoice[];
@@ -41,16 +31,9 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
   settings,
   users,
   currentUser,
-  onUpdateUsers,
   showToast,
   onSaveSettings,
   onResetSettings,
-  onOpenNewPlan,
-  onEditPlan,
-  onDeletePlan,
-  onOpenNewPartner,
-  onEditPartner,
-  onDeletePartner,
   dbStatus,
   onRefreshDbStatus,
   invoices,
@@ -59,24 +42,28 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
 }) => {
   const isDeveloper = currentUser?.role === 'developer';
   const canSettings = Boolean(isDeveloper || currentUser?.permissions?.systemSettings);
-  const canUsers = Boolean(isDeveloper || currentUser?.permissions?.usersManage);
-  const canPlans = Boolean(isDeveloper || currentUser?.permissions?.plansManage);
-  const canPartners = Boolean(isDeveloper || currentUser?.permissions?.partnersManage);
   const canAuditLogs = canViewAuditLogs(currentUser);
 
-  const getInitialTab = (): 'settings' | 'plans' | 'partners' | 'users' | 'audit' | 'database' => {
+  const getInitialTab = (): 'settings' | 'audit' | 'database' => {
     if (canSettings) return 'settings';
-    if (canUsers) return 'users';
-    if (canPlans) return 'plans';
-    if (canPartners) return 'partners';
     if (canAuditLogs) return 'audit';
     if (isDeveloper) return 'database';
     return 'settings';
   };
 
-  const [activeTab, setActiveTab] = useState<'settings' | 'plans' | 'partners' | 'users' | 'audit' | 'database'>(getInitialTab);
+  const [activeTab, setActiveTab] = useState<'settings' | 'audit' | 'database'>(getInitialTab);
 
-  const hasAnyPermission = canSettings || canUsers || canPlans || canPartners || canAuditLogs || isDeveloper;
+  useEffect(() => {
+    if (activeTab === 'settings' && !canSettings) {
+      setActiveTab(canAuditLogs ? 'audit' : 'database');
+    } else if (activeTab === 'audit' && !canAuditLogs) {
+      setActiveTab(canSettings ? 'settings' : 'database');
+    } else if (activeTab === 'database' && !isDeveloper) {
+      setActiveTab(canSettings ? 'settings' : 'audit');
+    }
+  }, [activeTab, canSettings, canAuditLogs, isDeveloper]);
+
+  const hasAnyPermission = canSettings || canAuditLogs || isDeveloper;
 
   if (!hasAnyPermission) {
     return (
@@ -86,7 +73,7 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
         </div>
         <h3 className="mb-1 text-base font-bold text-slate-900">Acesso Restrito ao Sistema</h3>
         <p className="text-xs leading-relaxed text-slate-500">
-          Seu perfil não possui permissões administrativas para visualizar ou editar nenhum módulo do sistema.
+          Seu perfil não possui permissões administrativas para visualizar ou editar configurações e auditoria do sistema.
         </p>
       </div>
     );
@@ -102,7 +89,7 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
             <span className="text-xs font-normal text-slate-400">· {settings.systemName}</span>
           </h2>
           <p className="text-xs text-slate-500">
-            Gerenciamento administrativo da empresa, controle de usuários (RBAC), auditoria, planos e parceiros credenciados.
+            Configurações administrativas da empresa, histórico de auditoria e ferramentas de banco de dados.
           </p>
         </div>
 
@@ -119,48 +106,6 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
             >
               <Settings className="w-3.5 h-3.5" />
               <span>Configurações</span>
-            </button>
-          )}
-
-          {canUsers && (
-            <button
-              onClick={() => setActiveTab('users')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                activeTab === 'users'
-                  ? 'bg-white text-sky-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>Usuários & Acessos ({users.length})</span>
-            </button>
-          )}
-
-          {canPlans && (
-            <button
-              onClick={() => setActiveTab('plans')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                activeTab === 'plans'
-                  ? 'bg-white text-sky-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Planos ({plans.length})</span>
-            </button>
-          )}
-
-          {canPartners && (
-            <button
-              onClick={() => setActiveTab('partners')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                activeTab === 'partners'
-                  ? 'bg-white text-sky-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Building2 className="w-3.5 h-3.5" />
-              <span>Parceiros Credenciados ({partners.length})</span>
             </button>
           )}
 
@@ -203,34 +148,6 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
           settings={settings}
           onSaveSettings={onSaveSettings}
           onResetDefaults={onResetSettings}
-        />
-      )}
-
-      {activeTab === 'users' && canUsers && (
-        <UsersManagementView
-          users={users}
-          currentUser={currentUser}
-          onUpdateUsers={onUpdateUsers}
-          showToast={showToast}
-        />
-      )}
-
-      {activeTab === 'plans' && canPlans && (
-        <PlansView
-          plans={plans}
-          clients={clients}
-          onOpenNewPlan={onOpenNewPlan}
-          onEditPlan={onEditPlan}
-          onDeletePlan={onDeletePlan}
-        />
-      )}
-
-      {activeTab === 'partners' && canPartners && (
-        <PartnersView
-          partners={partners}
-          onOpenNewPartner={onOpenNewPartner}
-          onEditPartner={onEditPartner}
-          onDeletePartner={onDeletePartner}
         />
       )}
 

@@ -1521,14 +1521,23 @@ export const canViewCards = (user: PermissionSubject): boolean =>
 export const canViewReports = (user: PermissionSubject): boolean =>
   hasUserPermission(user, 'reportsView');
 
+export const canManageUsers = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'usersManage');
+
+export const canManagePlans = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'plansManage');
+
+export const canManagePartners = (user: PermissionSubject): boolean =>
+  hasUserPermission(user, 'partnersManage');
+
+export const canAccessRegistrationsModule = (user: PermissionSubject): boolean =>
+  canManageUsers(user) || canManagePlans(user) || canManagePartners(user);
+
 export const canAccessSystemModule = (user: PermissionSubject): boolean => {
   if (!user || user.active === false) return false;
   if (user.role === 'developer') return true;
   return Boolean(
     hasUserPermission(user, 'systemSettings') ||
-    hasUserPermission(user, 'usersManage') ||
-    hasUserPermission(user, 'plansManage') ||
-    hasUserPermission(user, 'partnersManage') ||
     canViewAuditLogs(user)
   );
 };
@@ -1597,30 +1606,78 @@ export const canSettlePayments = (
 export type AppTabId =
   | 'dashboard'
   | 'clients'
-  | 'guides'
-  | 'billing'
+  | 'guides_issue'
+  | 'guides_history'
+  | 'billing_invoices'
+  | 'billing_boletos'
   | 'cards'
   | 'reports'
   | 'cash_closing'
-  | 'cadastros';
+  | 'registrations_users'
+  | 'registrations_plans'
+  | 'registrations_partners'
+  | 'system';
 
 export const getPermittedTabs = (user: PermissionSubject): AppTabId[] => {
   if (!user || user.active === false) return [];
   const tabs: AppTabId[] = [];
   if (canViewClients(user)) tabs.push('clients');
-  if (canAccessGuidesModule(user)) tabs.push('guides');
-  if (canAccessBillingModule(user)) tabs.push('billing');
+  if (canCreateGuides(user)) tabs.push('guides_issue');
+  if (canViewGuides(user)) tabs.push('guides_history');
+  if (canViewBilling(user)) tabs.push('billing_invoices');
+  if (canGenerateBilling(user)) tabs.push('billing_boletos');
   if (canViewCards(user)) tabs.push('cards');
   if (canViewDashboard(user)) tabs.push('dashboard');
   if (canViewReports(user)) tabs.push('reports');
   if (canAccessCashClosing(user)) tabs.push('cash_closing');
-  if (canAccessSystemModule(user)) tabs.push('cadastros');
+  if (canManageUsers(user)) tabs.push('registrations_users');
+  if (canManagePlans(user)) tabs.push('registrations_plans');
+  if (canManagePartners(user)) tabs.push('registrations_partners');
+  if (canAccessSystemModule(user)) tabs.push('system');
   return tabs;
 };
 
 export const getFirstPermittedTab = (user: PermissionSubject): AppTabId | null => {
   const tabs = getPermittedTabs(user);
   return tabs.length > 0 ? tabs[0] : null;
+};
+
+/**
+ * Resolve destinos de navegação (incluindo atalhos legados como 'billing', 'guides' ou 'cadastros')
+ * para a aba concreta permitida ao operador.
+ */
+export const resolveNavigationTab = (
+  target: string,
+  user: PermissionSubject
+): AppTabId | null => {
+  const permitted = getPermittedTabs(user);
+  if (permitted.length === 0) return null;
+
+  if (permitted.includes(target as AppTabId)) {
+    return target as AppTabId;
+  }
+
+  if (target === 'guides') {
+    if (permitted.includes('guides_issue')) return 'guides_issue';
+    if (permitted.includes('guides_history')) return 'guides_history';
+  }
+
+  if (target === 'billing') {
+    if (permitted.includes('billing_invoices')) return 'billing_invoices';
+    if (permitted.includes('billing_boletos')) return 'billing_boletos';
+  }
+
+  if (target === 'registrations') {
+    if (permitted.includes('registrations_users')) return 'registrations_users';
+    if (permitted.includes('registrations_plans')) return 'registrations_plans';
+    if (permitted.includes('registrations_partners')) return 'registrations_partners';
+  }
+
+  if (target === 'cadastros') {
+    if (permitted.includes('system')) return 'system';
+  }
+
+  return null;
 };
 
 export const formatUserRoleLabelBR = (role?: string | null): string => {

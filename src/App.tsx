@@ -50,6 +50,12 @@ import {
   canViewReports,
   canAccessCashClosing,
   canAccessSystemModule,
+  canManageUsers,
+  canManagePlans,
+  canManagePartners,
+  canCreateGuides,
+  canViewGuides,
+  resolveNavigationTab,
   canSettlePayments,
   formatPaymentMethodLabel,
   formatGuideReceiptNumber,
@@ -64,6 +70,9 @@ import { CashClosingView } from "./components/CashClosingView";
 import { CardsGalleryView } from "./components/CardsGalleryView";
 import { CadastrosView } from "./components/CadastrosView";
 import { MedicalGuideView } from "./components/MedicalGuideView";
+import { UsersManagementView } from "./components/UsersManagementView";
+import { PlansView } from "./components/PlansView";
+import { PartnersView } from "./components/PartnersView";
 
 import { NewClientModal } from "./components/NewClientModal";
 import { ClientDetailModal } from "./components/ClientDetailModal";
@@ -318,13 +327,29 @@ export default function App() {
   const canCreateClients = canCreateEditClients(effectiveUser);
   const canRemoveClients = canDeleteClients(effectiveUser);
   const canAccessGuides = canAccessGuidesModule(effectiveUser);
+  const canIssueGuides = canCreateGuides(effectiveUser);
+  const canViewGuidesHistory = canViewGuides(effectiveUser);
   const canAccessBilling = canAccessBillingModule(effectiveUser);
+  const canViewBillingTab = canViewBilling(effectiveUser);
+  const canGenerateBillingTab = canGenerateBilling(effectiveUser);
   const canAccessCards = canViewCards(effectiveUser);
   const canAccessReports = canViewReports(effectiveUser);
   const canAccessCashClosingTab = canAccessCashClosing(effectiveUser);
+  const canManageUsersTab = canManageUsers(effectiveUser);
+  const canManagePlansTab = canManagePlans(effectiveUser);
+  const canManagePartnersTab = canManagePartners(effectiveUser);
   const canAccessSystem = canAccessSystemModule(effectiveUser);
   const permittedTabs = getPermittedTabs(effectiveUser);
   const firstPermittedTab = getFirstPermittedTab(effectiveUser);
+
+  const handleSelectTab = (tab: string) => {
+    const resolved = resolveNavigationTab(tab, effectiveUser);
+    if (resolved) {
+      setCurrentTab(resolved);
+    } else if (firstPermittedTab) {
+      setCurrentTab(firstPermittedTab);
+    }
+  };
 
   // Redireciona automaticamente caso a aba atual não seja permitida ao operador ou encerra sessão se inativo/sem permissões
   useEffect(() => {
@@ -1081,13 +1106,7 @@ export default function App() {
 
       <Sidebar
         currentTab={currentTab}
-        onSelectTab={(tab) => {
-          if (permittedTabs.includes(tab as any)) {
-            setCurrentTab(tab);
-          } else if (firstPermittedTab) {
-            setCurrentTab(firstPermittedTab);
-          }
-        }}
+        onSelectTab={handleSelectTab}
         settings={settings}
         currentUser={effectiveUser as User}
         collapsed={sidebarCollapsed}
@@ -1106,13 +1125,7 @@ export default function App() {
       <TopBar
         onOpenMenu={() => setMobileMenuOpen(true)}
         currentTab={currentTab}
-        onSelectTab={(tab) => {
-          if (permittedTabs.includes(tab as any)) {
-            setCurrentTab(tab);
-          } else if (firstPermittedTab) {
-            setCurrentTab(firstPermittedTab);
-          }
-        }}
+        onSelectTab={handleSelectTab}
         overdueCount={overdueInvoicesCount}
         guidesCount={guides.length}
         settings={settings}
@@ -1152,11 +1165,12 @@ export default function App() {
             settings={settings}
             currentUser={effectiveUser}
             onSelectTab={(tab) => {
-              if (!permittedTabs.includes(tab as any)) return;
-              if (tab === "reports") {
+              const resolved = resolveNavigationTab(tab, effectiveUser);
+              if (!resolved) return;
+              if (resolved === "reports") {
                 setReportsInitialModel("dependents_age_limit");
               }
-              setCurrentTab(tab);
+              setCurrentTab(resolved);
             }}
             onSelectClient={(c) => {
               if (canAccessClients) setSelectedClientForDetail(c);
@@ -1193,8 +1207,11 @@ export default function App() {
           />
         )}
 
-        {currentTab === "guides" && canAccessGuides && (
+        {((currentTab === "guides_issue" && canIssueGuides) ||
+          (currentTab === "guides_history" && canViewGuidesHistory)) &&
+          canAccessGuides && (
           <MedicalGuideView
+            mode={currentTab === "guides_issue" ? "emitir" : "historico"}
             clients={clients}
             invoices={invoices}
             partners={partners}
@@ -1210,8 +1227,11 @@ export default function App() {
           />
         )}
 
-        {currentTab === "billing" && canAccessBilling && (
+        {((currentTab === "billing_invoices" && canViewBillingTab) ||
+          (currentTab === "billing_boletos" && canGenerateBillingTab)) &&
+          canAccessBilling && (
           <BillingView
+            mode={currentTab === "billing_boletos" ? "boletos" : "invoices"}
             invoices={invoices}
             guides={guides}
             clients={clients}
@@ -1292,7 +1312,47 @@ export default function App() {
           />
         )}
 
-        {currentTab === "cadastros" &&
+        {currentTab === "registrations_users" && canManageUsersTab && (
+          <UsersManagementView
+            users={users}
+            currentUser={liveCurrentUser || currentUser}
+            onUpdateUsers={handleUpdateUsers}
+            showToast={showToast}
+          />
+        )}
+
+        {currentTab === "registrations_plans" && canManagePlansTab && (
+          <PlansView
+            plans={plans}
+            clients={clients}
+            onOpenNewPlan={() => {
+              setEditingPlan(null);
+              setIsPlanModalOpen(true);
+            }}
+            onEditPlan={(plan) => {
+              setEditingPlan(plan);
+              setIsPlanModalOpen(true);
+            }}
+            onDeletePlan={handleDeletePlan}
+          />
+        )}
+
+        {currentTab === "registrations_partners" && canManagePartnersTab && (
+          <PartnersView
+            partners={partners}
+            onOpenNewPartner={() => {
+              setEditingPartner(null);
+              setIsPartnerModalOpen(true);
+            }}
+            onEditPartner={(partner) => {
+              setEditingPartner(partner);
+              setIsPartnerModalOpen(true);
+            }}
+            onDeletePartner={handleDeletePartner}
+          />
+        )}
+
+        {currentTab === "system" &&
           (canAccessSystem ? (
             <CadastrosView
               plans={plans}
@@ -1301,28 +1361,9 @@ export default function App() {
               settings={settings}
               users={users}
               currentUser={liveCurrentUser || currentUser}
-              onUpdateUsers={handleUpdateUsers}
               showToast={showToast}
               onSaveSettings={handleSaveSettings}
               onResetSettings={handleResetSettings}
-              onOpenNewPlan={() => {
-                setEditingPlan(null);
-                setIsPlanModalOpen(true);
-              }}
-              onEditPlan={(plan) => {
-                setEditingPlan(plan);
-                setIsPlanModalOpen(true);
-              }}
-              onDeletePlan={handleDeletePlan}
-              onOpenNewPartner={() => {
-                setEditingPartner(null);
-                setIsPartnerModalOpen(true);
-              }}
-              onEditPartner={(partner) => {
-                setEditingPartner(partner);
-                setIsPartnerModalOpen(true);
-              }}
-              onDeletePartner={handleDeletePartner}
               dbStatus={dbStatus}
               onRefreshDbStatus={handleRefreshDbStatus}
               invoices={invoices}
@@ -1344,8 +1385,7 @@ export default function App() {
                     ? "Atendente"
                     : currentUser.role}
                 </strong>{" "}
-                não possui permissões administrativas para gerenciar configurações,
-                usuários, planos ou parceiros do sistema.
+                não possui permissões administrativas para gerenciar configurações ou auditoria do sistema.
               </p>
               <button
                 onClick={() => firstPermittedTab && setCurrentTab(firstPermittedTab)}
@@ -1472,7 +1512,7 @@ export default function App() {
           currentUser={effectiveUser}
           onClose={() => setSelectedClientForCard(null)}
           onGoToBilling={() => {
-            if (canAccessBilling) setCurrentTab("billing");
+            if (canAccessBilling) handleSelectTab("billing");
           }}
         />
       )}

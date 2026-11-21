@@ -59,6 +59,7 @@ import { QRCodeDisplay } from './QRCodeDisplay';
 import { saveMedicalGuideApi } from '../services/api';
 
 interface MedicalGuideViewProps {
+  mode: 'emitir' | 'historico';
   clients: Client[];
   invoices: Invoice[];
   partners: Partner[];
@@ -74,6 +75,7 @@ interface MedicalGuideViewProps {
 }
 
 export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
+  mode,
   clients,
   invoices,
   partners,
@@ -90,17 +92,14 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
   const canCreate = canCreateGuides(currentUser);
   const canViewHistory = canViewGuides(currentUser);
   const canSettle = canSettlePayments(currentUser, { allowGuideFallback: true });
-  const [activeTab, setActiveTab] = useState<'emitir' | 'historico'>(
-    canCreate ? 'emitir' : 'historico'
-  );
-
-  useEffect(() => {
-    if (activeTab === 'emitir' && !canCreate && canViewHistory) {
-      setActiveTab('historico');
-    } else if (activeTab === 'historico' && !canViewHistory && canCreate) {
-      setActiveTab('emitir');
-    }
-  }, [activeTab, canCreate, canViewHistory]);
+  const activeTab: 'emitir' | 'historico' =
+    mode === 'emitir'
+      ? canCreate
+        ? 'emitir'
+        : 'historico'
+      : canViewHistory
+      ? 'historico'
+      : 'emitir';
 
   // --- Estados da Emissão ---
   // 1. Busca do Paciente
@@ -524,44 +523,29 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Topo e Abas */}
+      {/* Cabeçalho contextual conforme o subitem selecionado no menu lateral */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Stethoscope className="w-6 h-6 text-sky-600" />
-            <span>Guias de Autorização de Atendimento</span>
+            {activeTab === 'emitir' ? (
+              <Stethoscope className="w-6 h-6 text-sky-600" />
+            ) : (
+              <Clock className="w-6 h-6 text-sky-600" />
+            )}
+            <span>
+              {activeTab === 'emitir' ? 'Emitir Nova Guia' : 'Histórico Emitido'}
+            </span>
+            {activeTab === 'historico' && (
+              <span className="text-xs font-semibold px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md">
+                {guides.length}
+              </span>
+            )}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Emissão de guias médicas com QR Code Pix para consultas e exames na rede credenciada.
+            {activeTab === 'emitir'
+              ? 'Emissão de guias médicas com QR Code Pix para consultas e exames na rede credenciada.'
+              : 'Consulte guias emitidas, status de pagamento, impressão A4, recibos e histórico de auditoria.'}
           </p>
-        </div>
-
-        <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
-          {canCreate && (
-            <button
-              onClick={() => setActiveTab('emitir')}
-              className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                activeTab === 'emitir'
-                  ? 'bg-white text-sky-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Emitir Nova Guia
-            </button>
-          )}
-          {canViewHistory && (
-            <button
-              onClick={() => setActiveTab('historico')}
-              className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === 'historico'
-                  ? 'bg-white text-sky-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5" />
-              <span>Histórico Emitido ({guides.length})</span>
-            </button>
-          )}
         </div>
       </div>
 

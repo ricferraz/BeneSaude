@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Invoice, Client, Plan, CompanySettings, User, MedicalGuide } from '../types';
 import {
   formatCurrency,
@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 
 interface BillingViewProps {
+  mode: 'invoices' | 'boletos';
   invoices: Invoice[];
   guides?: MedicalGuide[];
   clients: Client[];
@@ -36,6 +37,7 @@ interface BillingViewProps {
 }
 
 export const BillingView: React.FC<BillingViewProps> = ({
+  mode,
   invoices,
   guides = [],
   clients,
@@ -52,25 +54,17 @@ export const BillingView: React.FC<BillingViewProps> = ({
   const hasBillingGenerateAccess = canGenerateBilling(currentUser);
   const canSettle = canSettlePayments(currentUser);
 
-  const getDefaultSubTab = (): 'invoices' | 'boletos' => {
-    if (hasBillingViewAccess) return 'invoices';
-    return 'boletos';
-  };
-
-  const [activeSubTab, setActiveSubTab] = useState<'invoices' | 'boletos'>(
-    getDefaultSubTab
-  );
+  const activeSubTab: 'invoices' | 'boletos' =
+    mode === 'boletos'
+      ? hasBillingGenerateAccess
+        ? 'boletos'
+        : 'invoices'
+      : hasBillingViewAccess
+      ? 'invoices'
+      : 'boletos';
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'overdue' | 'pending' | 'paid'>('all');
   const [selectedReceipt, setSelectedReceipt] = useState<PaymentReceiptData | null>(null);
-
-  useEffect(() => {
-    if (activeSubTab === 'invoices' && !hasBillingViewAccess && hasBillingGenerateAccess) {
-      setActiveSubTab('boletos');
-    } else if (activeSubTab === 'boletos' && !hasBillingGenerateAccess && hasBillingViewAccess) {
-      setActiveSubTab('invoices');
-    }
-  }, [activeSubTab, hasBillingViewAccess, hasBillingGenerateAccess]);
 
   const excludedClientIds = useMemo(
     () =>
@@ -125,51 +119,24 @@ export const BillingView: React.FC<BillingViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header com Navegação Interna Agrupada */}
+      {/* Cabeçalho contextual conforme o subitem selecionado no menu lateral */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">
-            Cobranças & Mensalidades
+          <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+            <span>
+              {activeSubTab === 'boletos' ? 'Emissão de Boletos' : 'Faturas & Cobranças'}
+            </span>
+            {activeSubTab === 'invoices' && overdueCount > 0 && (
+              <span className="text-[11px] bg-rose-100 text-rose-700 px-2 py-0.5 rounded-md font-bold">
+                {overdueCount} em atraso
+              </span>
+            )}
           </h2>
           <p className="text-xs text-slate-500">
-            Gestão financeira unificada, controle de faturas, alerta de atraso e emissão de boletos com QR Code Pix.
+            {activeSubTab === 'boletos'
+              ? 'Geração e impressão de boletos mensais e carnês anuais com QR Code Pix.'
+              : 'Gestão financeira unificada, controle de faturas, alerta de atraso e baixas de pagamento.'}
           </p>
-        </div>
-
-        {/* Sub-abas de navegação agrupada */}
-        <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
-          {hasBillingViewAccess && (
-            <button
-              onClick={() => setActiveSubTab('invoices')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                activeSubTab === 'invoices'
-                  ? 'bg-white text-sky-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Receipt className="w-3.5 h-3.5" />
-              <span>Faturas & Cobranças</span>
-              {overdueCount > 0 && (
-                <span className="text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded font-bold">
-                  {overdueCount}
-                </span>
-              )}
-            </button>
-          )}
-
-          {hasBillingGenerateAccess && (
-            <button
-              onClick={() => setActiveSubTab('boletos')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                activeSubTab === 'boletos'
-                  ? 'bg-white text-sky-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Emissão de Boletos Pix</span>
-            </button>
-          )}
         </div>
       </div>
 
