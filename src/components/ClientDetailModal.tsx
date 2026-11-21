@@ -646,7 +646,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowMigrateModal(true)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-lg shadow-xs cursor-pointer transition-all ml-1"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs cursor-pointer transition-all ml-1"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Migrar para Conveniado</span>
@@ -1109,7 +1109,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setShowMigrateModal(true)}
-                            className="w-full py-2 px-3 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-lg shadow-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
+                            className="w-full py-2 px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
                           >
                             <Sparkles className="w-4 h-4" />
                             <span>Migrar de Particular para Conveniado</span>
@@ -1735,7 +1735,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowMigrateModal(true)}
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-lg shadow-xs cursor-pointer transition-all"
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs cursor-pointer transition-all"
                     >
                       <Sparkles className="w-4 h-4" />
                       <span>Migrar para Conveniado Agora</span>
@@ -1953,7 +1953,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowMigrateModal(true)}
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-lg shadow-xs cursor-pointer transition-all"
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs cursor-pointer transition-all"
                     >
                       <Sparkles className="w-4 h-4" />
                       <span>Migrar para Conveniado Agora</span>
@@ -1964,7 +1964,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
             ) : (
             <div className="space-y-6">
               {/* BLOCO 1: GERADOR DE CARNÊ PARA MESES FUTUROS */}
-              <div className="p-4 rounded-xl bg-gradient-to-r from-sky-50 to-indigo-50/60 border border-sky-200 space-y-3.5 shadow-2xs">
+              <div className="p-4 rounded-xl bg-sky-50 border border-sky-200 space-y-3.5 shadow-2xs">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
@@ -2632,7 +2632,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-150 my-6 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
                   <Sparkles className="w-5 h-5" />
                 </div>
                 <div>
@@ -2792,7 +2792,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 type="button"
                 onClick={handleConfirmMigration}
                 disabled={isMigrating || activePlansForMigration.length === 0}
-                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-xl shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition-all cursor-pointer disabled:opacity-50"
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>{isMigrating ? 'Migrando...' : 'Confirmar Migração & Gerar Fatura'}</span>

@@ -56,6 +56,7 @@ import {
 } from "./utils/formatters";
 
 import { TopBar } from "./components/TopBar";
+import { Sidebar } from "./components/Sidebar";
 import { DashboardView } from "./components/DashboardView";
 import { ClientsListView } from "./components/ClientsListView";
 import { BillingView } from "./components/BillingView";
@@ -88,11 +89,8 @@ import { clearServiceWorkerCaches } from "./utils/pwa";
 import {
   CheckCircle2,
   ShieldCheck,
-  Stethoscope,
   ShieldAlert,
-  FileBarChart2,
   RefreshCw,
-  Wallet,
 } from "lucide-react";
 import {
   loadInitialData,
@@ -208,6 +206,24 @@ export default function App() {
 
   // Toast de feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  // Preferência visual do menu lateral (não afeta dados nem sessão)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("benesaude_sidebar_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("benesaude_sidebar_collapsed", next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  };
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -1063,8 +1079,32 @@ export default function App() {
         </div>
       )}
 
-      {/* Top Bar Principal com Menus e Operador */}
+      <Sidebar
+        currentTab={currentTab}
+        onSelectTab={(tab) => {
+          if (permittedTabs.includes(tab as any)) {
+            setCurrentTab(tab);
+          } else if (firstPermittedTab) {
+            setCurrentTab(firstPermittedTab);
+          }
+        }}
+        settings={settings}
+        currentUser={effectiveUser as User}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={toggleSidebarCollapsed}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
+
+      {/* Coluna principal, deslocada pela largura do menu lateral */}
+      <div
+        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-200 print:pl-0 ${
+          sidebarCollapsed ? "lg:pl-[68px]" : "lg:pl-64"
+        }`}
+      >
+      {/* Top Bar Principal com Operador */}
       <TopBar
+        onOpenMenu={() => setMobileMenuOpen(true)}
         currentTab={currentTab}
         onSelectTab={(tab) => {
           if (permittedTabs.includes(tab as any)) {
@@ -1081,109 +1121,6 @@ export default function App() {
         onSwitchUser={() => setIsSwitchUserModalOpen(true)}
         onLogout={handleLogout}
       />
-
-      {/* Sub-header móvel para navegação limpa em telas menores (somente menus permitidos) */}
-      <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto px-4 py-2.5 bg-white border-b border-slate-200">
-        {canAccessClients && (
-          <button
-            onClick={() => setCurrentTab("clients")}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-              currentTab === "clients"
-                ? "bg-sky-600 text-white font-semibold"
-                : "text-slate-600"
-            }`}
-          >
-            Clientes & Família
-          </button>
-        )}
-        {canAccessGuides && (
-          <button
-            onClick={() => setCurrentTab("guides")}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer flex items-center gap-1 ${
-              currentTab === "guides"
-                ? "bg-sky-600 text-white font-semibold"
-                : "text-slate-600"
-            }`}
-          >
-            <Stethoscope className="w-3.5 h-3.5" />
-            <span>Guias de Atendimento</span>
-          </button>
-        )}
-        {canAccessBilling && (
-          <button
-            onClick={() => setCurrentTab("billing")}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-              currentTab === "billing"
-                ? "bg-sky-600 text-white font-semibold"
-                : "text-slate-600"
-            }`}
-          >
-            Cobranças
-          </button>
-        )}
-        {canAccessCards && (
-          <button
-            onClick={() => setCurrentTab("cards")}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-              currentTab === "cards"
-                ? "bg-sky-600 text-white font-semibold"
-                : "text-slate-600"
-            }`}
-          >
-            Carteirinhas
-          </button>
-        )}
-        {canAccessDashboard && (
-          <button
-            onClick={() => setCurrentTab("dashboard")}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-              currentTab === "dashboard"
-                ? "bg-sky-600 text-white font-semibold"
-                : "text-slate-600"
-            }`}
-          >
-            Dashboard Gerencial
-          </button>
-        )}
-        {canAccessReports && (
-          <button
-            onClick={() => setCurrentTab("reports")}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer flex items-center gap-1 ${
-              currentTab === "reports"
-                ? "bg-sky-600 text-white font-semibold"
-                : "text-slate-600"
-            }`}
-          >
-            <FileBarChart2 className="w-3.5 h-3.5" />
-            <span>Relatórios</span>
-          </button>
-        )}
-        {canAccessCashClosingTab && (
-          <button
-            onClick={() => setCurrentTab("cash_closing")}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer flex items-center gap-1 ${
-              currentTab === "cash_closing"
-                ? "bg-sky-600 text-white font-semibold"
-                : "text-slate-600"
-            }`}
-          >
-            <Wallet className="w-3.5 h-3.5" />
-            <span>Fechamento de Caixa</span>
-          </button>
-        )}
-        {canAccessSystem && (
-          <button
-            onClick={() => setCurrentTab("cadastros")}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer ${
-              currentTab === "cadastros"
-                ? "bg-sky-600 text-white font-semibold"
-                : "text-slate-600"
-            }`}
-          >
-            Sistema
-          </button>
-        )}
-      </div>
 
       {/* Área Central de Conteúdo */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
@@ -1465,6 +1402,7 @@ export default function App() {
           </div>
         </div>
       </footer>
+      </div>
 
       {/* MODAIS GLOBAIS */}
 

@@ -68,7 +68,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
 
         <button
           onClick={onOpenNewPartner}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Cadastrar Parceiro</span>
@@ -77,7 +77,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
 
       {/* KPI Cards Rápidos */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
+        <div className="p-4 rounded-xl bg-white border border-slate-200">
           <div className="flex items-center justify-between text-slate-500 mb-2">
             <span className="text-xs font-semibold">Parceiros Credenciados</span>
             <Building2 className="w-4 h-4 text-sky-600" />
@@ -90,7 +90,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
+        <div className="p-4 rounded-xl bg-white border border-slate-200">
           <div className="flex items-center justify-between text-slate-500 mb-2">
             <span className="text-xs font-semibold">Desconto Médio Oferecido</span>
             <Percent className="w-4 h-4 text-emerald-600" />
@@ -103,7 +103,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
+        <div className="p-4 rounded-xl bg-white border border-slate-200">
           <div className="flex items-center justify-between text-slate-500 mb-2">
             <span className="text-xs font-semibold">Categorias Cobertas</span>
             <Activity className="w-4 h-4 text-sky-600" />
@@ -118,7 +118,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
       </div>
 
       {/* Barra de Busca e Filtros */}
-      <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-3">
+      <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
         <div className="flex flex-col md:flex-row gap-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -199,7 +199,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
             return (
               <div
                 key={partner.id}
-                className="p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between"
+                className="p-5 rounded-2xl bg-white border border-slate-200 hover:shadow-md transition-all flex flex-col justify-between"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2 mb-2">

@@ -505,7 +505,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Cabeçalho do Módulo Principal de Fechamento de Caixa */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 sm:p-5 bg-white border border-slate-200 rounded-xl shadow-2xs">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 sm:p-5 bg-white border border-slate-200 rounded-xl">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0">
             <Wallet className="w-5 h-5" />
@@ -590,7 +590,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleOpenCloseModal()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors cursor-pointer"
               >
                 <Lock className="w-3.5 h-3.5" />
                 <span>Fechar Caixa do Dia</span>
@@ -621,7 +621,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
               <button
                 type="button"
                 onClick={openMonthlyPrintModal}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>Imprimir Fechamento Mensal</span>
@@ -821,7 +821,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-2.5 font-semibold">Funcionário</th>
                     <th className="px-4 py-2.5 font-semibold">Status</th>
@@ -932,7 +932,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-2.5 font-semibold">Funcionário</th>
                     <th className="px-4 py-2.5 font-semibold text-right">Dias Fechados</th>
@@ -1031,7 +1031,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-2.5 font-semibold">Data / Hora Baixa</th>
                   <th className="px-4 py-2.5 font-semibold">Documento</th>
@@ -1149,7 +1149,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
           return (
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-2.5 font-semibold">Data do Caixa</th>
                     <th className="px-4 py-2.5 font-semibold">Operador</th>
@@ -1338,7 +1338,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
                 type="button"
                 onClick={handleConfirmCloseCash}
                 disabled={isSubmittingClose}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-60"
               >
                 {isSubmittingClose ? (
                   <>

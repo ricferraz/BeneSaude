@@ -251,7 +251,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Banner de Emissão de Carnê e Boletos Futuros */}
-      <div className="p-5 rounded-2xl bg-gradient-to-r from-sky-600 via-indigo-600 to-sky-700 text-white shadow-md">
+      <div className="p-5 rounded-2xl bg-sky-700 text-white">
         <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <div className="w-12 h-12 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0">
@@ -287,7 +287,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
       </div>
 
       {/* PAINEL DE CONTROLE: SELEÇÃO DE CLIENTES E MESES */}
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden space-y-5 p-5">
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden space-y-5 p-5">
         {/* PASSO 1: ESCOLHA DE PÚBLICO / CLIENTES */}
         <div>
           <div className="flex items-center justify-between mb-3">
@@ -305,7 +305,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
             <label
               className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-start gap-3 ${
                 targetScope === 'all_clients'
-                  ? 'border-sky-600 bg-sky-50/50 shadow-2xs'
+                  ? 'border-sky-600 bg-sky-50/50'
                   : 'border-slate-200 hover:border-slate-300 bg-slate-50/50'
               }`}
             >
@@ -331,7 +331,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
             <label
               className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-start gap-3 ${
                 targetScope === 'selected_clients'
-                  ? 'border-sky-600 bg-sky-50/50 shadow-2xs'
+                  ? 'border-sky-600 bg-sky-50/50'
                   : 'border-slate-200 hover:border-slate-300 bg-slate-50/50'
               }`}
             >
@@ -357,7 +357,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
             <label
               className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all flex items-start gap-3 ${
                 targetScope === 'existing_invoices'
-                  ? 'border-amber-600 bg-amber-50/50 shadow-2xs'
+                  ? 'border-amber-600 bg-amber-50/50'
                   : 'border-slate-200 hover:border-slate-300 bg-slate-50/50'
               }`}
             >
@@ -437,7 +437,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
                       onClick={() => handleToggleClient(client.id)}
                       className={`p-2.5 rounded-lg border text-xs cursor-pointer transition-all flex items-start gap-2.5 ${
                         isChecked
-                          ? 'border-sky-500 bg-sky-50/50 shadow-2xs'
+                          ? 'border-sky-500 bg-sky-50/50'
                           : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
                       }`}
                     >
@@ -550,7 +550,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
                         onClick={() => handleToggleCompetence(comp.code)}
                         className={`p-3 rounded-xl border text-xs cursor-pointer transition-all flex flex-col justify-between ${
                           isSelected
-                            ? 'border-sky-500 bg-sky-50/60 shadow-2xs text-sky-950 font-bold'
+                            ? 'border-sky-500 bg-sky-50/60 text-sky-950 font-bold'
                             : 'border-slate-200 hover:border-slate-300 bg-slate-50/50 text-slate-700 font-medium'
                         }`}
                       >
@@ -600,7 +600,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
                         onClick={() => handleToggleCompetence(comp.code)}
                         className={`p-3 rounded-xl border text-xs cursor-pointer transition-all flex flex-col justify-between ${
                           isSelected
-                            ? 'border-amber-500 bg-amber-50/60 shadow-2xs text-amber-950 font-bold'
+                            ? 'border-amber-500 bg-amber-50/60 text-amber-950 font-bold'
                             : 'border-slate-200 hover:border-slate-300 bg-slate-50/50 text-slate-700 font-medium'
                         }`}
                       >
@@ -655,7 +655,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
             <button
               onClick={handleGenerateAndPrintCarnet}
               disabled={generatedFutureInvoices.filter((i) => i.status !== 'paid').length === 0}
-              className="inline-flex items-center gap-2 px-6 py-3 text-xs font-extrabold text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl shadow-xs transition-all cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-6 py-3 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-all cursor-pointer whitespace-nowrap"
             >
               <Printer className="w-4 h-4" />
               <span>Gerar & Imprimir Carnê Pix ({generatedFutureInvoices.filter((i) => i.status !== 'paid').length})</span>
@@ -665,7 +665,7 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
       </div>
 
       {/* TABELA DE PRÉ-VISUALIZAÇÃO DOS BOLETOS */}
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden">
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-3">
             <button
@@ -719,15 +719,15 @@ export const BoletoGeneratorView: React.FC<BoletoGeneratorViewProps> = ({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-3 w-10"></th>
-                  <th className="px-4 py-3 font-semibold">Cliente Titular</th>
-                  <th className="px-4 py-3 font-semibold">Competência</th>
-                  <th className="px-4 py-3 font-semibold">Data de Vencimento</th>
-                  <th className="px-4 py-3 font-semibold">Valor Total</th>
-                  <th className="px-4 py-3 font-semibold">Status / Origem</th>
-                  <th className="px-4 py-3 font-semibold text-right">Ação Individual</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Cliente Titular</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Competência</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Data de Vencimento</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Valor Total</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Status / Origem</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold text-right">Ação Individual</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

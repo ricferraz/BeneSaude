@@ -117,7 +117,7 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
         {canCreateClient && (
           <button
             onClick={onOpenNewClient}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Cadastrar Novo Cliente</span>
@@ -126,7 +126,7 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
       </div>
 
       {/* Barra de Busca e Filtros */}
-      <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-3">
+      <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
         <div className="flex flex-col md:flex-row gap-3">
           {/* Campo de Busca Principal */}
           <div className="relative flex-1">
@@ -254,7 +254,7 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
       </div>
 
       {/* Tabela de Clientes */}
-      <div className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden">
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {filteredClients.length === 0 ? (
           <div className="p-12 text-center text-xs text-slate-500">
             Nenhum cliente encontrado para os critérios de busca especificados.
@@ -262,16 +262,16 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Cliente Titular</th>
-                  <th className="px-4 py-3 font-semibold">Modalidade</th>
-                  <th className="px-4 py-3 font-semibold">Dependentes</th>
-                  <th className="px-4 py-3 font-semibold">Plano / Vínculo</th>
-                  <th className="px-4 py-3 font-semibold">Mensalidade Total</th>
-                  <th className="px-4 py-3 font-semibold">Vencimento</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold text-right">Ações</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Cliente Titular</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Modalidade</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Dependentes</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Plano / Vínculo</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Mensalidade Total</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Vencimento</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Status</th>
+                  <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -305,7 +305,7 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span
                                 onClick={() => onSelectClient(client)}
-                                className="font-bold text-slate-900 hover:text-sky-600 cursor-pointer transition-colors"
+                                className="font-bold text-slate-900 hover:text-sky-700 cursor-pointer transition-colors"
                               >
                                 {client.name}
                               </span>
@@ -331,14 +331,14 @@ export const ClientsListView: React.FC<ClientsListViewProps> = ({
                       <td className="px-4 py-3">
                         {isParticular ? (
                           <div className="space-y-0.5">
-                            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200">
                               Particular
                             </span>
                             <div className="text-[10px] text-slate-400">Atendimento avulso</div>
                           </div>
                         ) : (
                           <div className="space-y-0.5">
-                            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200">
+                            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 border border-sky-200">
                               Conveniado
                             </span>
                             {client.membershipDate && (

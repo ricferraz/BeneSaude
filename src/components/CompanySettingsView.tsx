@@ -141,7 +141,7 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
       )}
 
       {/* Banner Superior com Resumo e Ação de Salvar */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 rounded-2xl bg-white border border-slate-200">
         <div>
           <div className="flex items-center gap-2">
             <h3 className="text-base font-bold text-slate-900">
@@ -172,7 +172,7 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
 
           <button
             type="submit"
-            className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-xl shadow-xs transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-xl transition-all cursor-pointer"
           >
             <Save className="w-4 h-4" />
             <span>Salvar Configurações</span>
@@ -182,7 +182,7 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* COLUNA 1: LOGOTIPO & IDENTIDADE VISUAL */}
-        <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-4">
+        <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
           <div className="border-b border-slate-100 pb-3">
             <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
               <ImageIcon className="w-4 h-4 text-sky-600" />
@@ -298,7 +298,7 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
         {/* COLUNA 2 & 3: DADOS CADASTRAIS DA EMPRESA */}
         <div className="lg:col-span-2 space-y-6">
           {/* Card: Identificação da Empresa e Nome do Sistema */}
-          <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-4">
+          <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
             <div className="border-b border-slate-100 pb-3">
               <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
                 <Building2 className="w-4 h-4 text-sky-600" />
@@ -446,7 +446,7 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
           </div>
 
           {/* Card: Canais de Contato & Suporte */}
-          <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-4">
+          <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
             <div className="border-b border-slate-100 pb-3">
               <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
                 <Phone className="w-4 h-4 text-sky-600" />
@@ -502,7 +502,7 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
           </div>
 
           {/* Card: Endereço da Sede */}
-          <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-4">
+          <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
             <div className="border-b border-slate-100 pb-3">
               <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
                 <MapPin className="w-4 h-4 text-sky-600" />
@@ -615,7 +615,7 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
       </div>
 
       {/* SEÇÃO 3: PERSONALIZAÇÃO DA MENSAGEM DE COBRANÇA VIA WHATSAPP */}
-      <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-4">
+      <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
             <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
@@ -697,7 +697,7 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
                 <span className="text-[10px] font-normal opacity-80">Online</span>
               </div>
 
-              <div className="bg-[#e7fedb] text-slate-900 p-3 rounded-lg rounded-tl-none shadow-xs text-xs whitespace-pre-wrap leading-relaxed max-w-[95%]">
+              <div className="bg-[#e7fedb] text-slate-900 p-3 rounded-lg rounded-tl-none shadow-xs text-xs whitespace-pre-wrap break-words leading-relaxed max-w-[95%]">
                 {formatWhatsAppBillingMessage(formData.whatsappBillingTemplate, {
                   clientName: 'Carlos Eduardo da Silva',
                   systemName: formData.systemName || 'BeneSaúde Card',

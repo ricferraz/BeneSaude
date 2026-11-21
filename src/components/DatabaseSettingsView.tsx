@@ -159,7 +159,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
   return (
     <div className="space-y-6">
       {/* 1. SEÇÃO DE DUMP / BACKUP DO BANCO DE DADOS (NUVEM -> PC LOCAL) */}
-      <div className="p-6 rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white shadow-md border border-slate-800 space-y-5">
+      <div className="p-6 rounded-2xl bg-slate-900 text-white shadow-md border border-slate-800 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-indigo-500/20 text-indigo-400 rounded-xl border border-indigo-500/30">
@@ -170,10 +170,10 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
                 <h3 className="text-base font-bold text-white tracking-wide">
                   Dump do Banco de Dados PostgreSQL
                 </h3>
-                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                   Backup Nuvem ➔ PC Local
                 </span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
                   Exclusivo Programador
                 </span>
               </div>
@@ -188,7 +188,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
               type="button"
               disabled={isDumpingSql}
               onClick={handleDownloadDumpSql}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 active:scale-98 rounded-xl shadow-xs transition-all cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 active:scale-98 rounded-xl transition-all cursor-pointer disabled:opacity-50"
               title="Gerar e transferir arquivo de script SQL completo"
             >
               <Download className={`w-4 h-4 ${isDumpingSql ? 'animate-bounce' : ''}`} />
@@ -260,7 +260,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
       </div>
 
       {/* 2. CARD: BANCO DE DADOS RELACIONAL POSTGRESQL (CONFIGURAÇÃO DO HOST) */}
-      <div className="p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-4">
+      <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2.5">
             <div className="p-2 bg-sky-50 text-sky-700 rounded-xl border border-sky-200">
@@ -271,13 +271,13 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
                 <span>Configurações do PostgreSQL</span>
                 {dbStatus?.connected ? (
                   <>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                       Conectado
                     </span>
                     {dbStatus?.security?.rlsEnabled && (
                       <span
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200"
                         title="Row Level Security ativado"
                       >
                         <ShieldCheck className="w-3 h-3 text-sky-600" />
@@ -286,7 +286,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
                     )}
                   </>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                     Modo Local / Standalone
                   </span>
@@ -553,7 +553,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
                     showToast(`Falha ao conectar: ${result.error || result.message}`);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>{isSavingDb ? 'Salvando...' : 'Salvar & Ativar Conexão'}</span>
@@ -659,7 +659,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
       </div>
 
       {/* 3. SEÇÃO: SEGURANÇA & ROW LEVEL SECURITY (RLS SUPABASE / OWASP) */}
-      <div className="p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-5">
+      <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2.5">
             <div className="p-2 bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-200">
@@ -668,7 +668,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
             <div>
               <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
                 <span>Segurança & Row Level Security (RLS Supabase / OWASP)</span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                   <Check className="w-3 h-3 text-emerald-600" />
                   OWASP Top 10 Alinhado
                 </span>
@@ -865,7 +865,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
                 onClick={() => setActiveRlsTab('script')}
                 className={`px-3 py-2 font-semibold border-b-2 transition-colors cursor-pointer ${
                   activeRlsTab === 'script'
-                    ? 'border-emerald-600 text-emerald-800 bg-white rounded-t-lg shadow-2xs'
+                    ? 'border-emerald-600 text-emerald-800 bg-white rounded-t-lg'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -876,7 +876,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
                 onClick={() => setActiveRlsTab('instructions')}
                 className={`px-3 py-2 font-semibold border-b-2 transition-colors cursor-pointer ${
                   activeRlsTab === 'instructions'
-                    ? 'border-emerald-600 text-emerald-800 bg-white rounded-t-lg shadow-2xs'
+                    ? 'border-emerald-600 text-emerald-800 bg-white rounded-t-lg'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -887,7 +887,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
                 onClick={() => setActiveRlsTab('verify')}
                 className={`px-3 py-2 font-semibold border-b-2 transition-colors cursor-pointer ${
                   activeRlsTab === 'verify'
-                    ? 'border-emerald-600 text-emerald-800 bg-white rounded-t-lg shadow-2xs'
+                    ? 'border-emerald-600 text-emerald-800 bg-white rounded-t-lg'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -914,7 +914,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
 
               {activeRlsTab === 'instructions' && (
                 <div className="p-6 bg-slate-50 space-y-4 text-xs text-slate-700">
-                  <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-3">
+                  <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-3">
                     <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                       <Terminal className="w-4 h-4 text-indigo-600" />
                       <span>Passo a Passo: Como Aplicar no Supabase</span>
@@ -945,7 +945,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
 
               {activeRlsTab === 'verify' && (
                 <div className="p-6 bg-slate-50 space-y-4 text-xs text-slate-700">
-                  <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-3">
+                  <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -1002,7 +1002,7 @@ WHERE p.proname = 'rls_auto_enable'
                   type="button"
                   onClick={handleCopyRlsScript}
                   disabled={loadingRlsScript || !rlsScriptText}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-all cursor-pointer shadow-xs disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-all cursor-pointer disabled:opacity-50"
                 >
                   {copiedScript ? (
                     <>

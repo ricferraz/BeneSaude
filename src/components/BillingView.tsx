@@ -191,7 +191,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
           {/* Cards de Resumo Financeiro */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {/* Total Recebido */}
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
+            <div className="p-4 rounded-xl bg-white border border-slate-200">
               <div className="flex items-center justify-between text-slate-500 mb-2">
                 <span className="text-xs font-semibold">Total Recebido (Quitações)</span>
                 <CheckCircle className="w-4 h-4 text-emerald-600" />
@@ -205,7 +205,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
             </div>
 
             {/* Em Atraso / Inadimplência */}
-            <div className="p-4 rounded-xl bg-white border border-rose-200 shadow-2xs bg-rose-50/20">
+            <div className="p-4 rounded-xl bg-white border border-rose-200 bg-rose-50/20">
               <div className="flex items-center justify-between text-rose-700 mb-2">
                 <span className="text-xs font-semibold">Inadimplência (Em Atraso)</span>
                 <AlertCircle className="w-4 h-4 text-rose-600" />
@@ -219,7 +219,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
             </div>
 
             {/* A Vencer / Pendente */}
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs">
+            <div className="p-4 rounded-xl bg-white border border-slate-200">
               <div className="flex items-center justify-between text-slate-500 mb-2">
                 <span className="text-xs font-semibold">A Vencer no Mês</span>
                 <Clock className="w-4 h-4 text-amber-600" />
@@ -234,7 +234,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
           </div>
 
           {/* Barra de Filtros e Busca */}
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-3">
+          <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
             <div className="flex flex-col md:flex-row gap-3">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -293,7 +293,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
           </div>
 
           {/* Tabela de Faturas */}
-          <div className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden">
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             {filteredInvoices.length === 0 ? (
               <div className="p-12 text-center text-xs text-slate-500">
                 Nenhuma fatura encontrada com os filtros selecionados.
@@ -301,14 +301,14 @@ export const BillingView: React.FC<BillingViewProps> = ({
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                  <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
                     <tr>
-                      <th className="px-4 py-3 font-semibold">Cliente Titular</th>
-                      <th className="px-4 py-3 font-semibold">Referência</th>
-                      <th className="px-4 py-3 font-semibold">Vencimento</th>
-                      <th className="px-4 py-3 font-semibold">Total</th>
-                      <th className="px-4 py-3 font-semibold">Status</th>
-                      <th className="px-4 py-3 font-semibold text-right">Ações de Cobrança</th>
+                      <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Cliente Titular</th>
+                      <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Referência</th>
+                      <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Vencimento</th>
+                      <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Total</th>
+                      <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold">Status</th>
+                      <th className="px-4 py-2.5 text-[11px] uppercase tracking-wide font-semibold text-right">Ações de Cobrança</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -380,7 +380,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
                                   </button>
                                   <button
                                     onClick={() => onOpenPixModal(inv)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-md transition-colors cursor-pointer shadow-2xs"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-md transition-colors cursor-pointer"
                                   >
                                     <Smartphone className="w-3.5 h-3.5" />
                                     <span>Pix / Zap</span>
