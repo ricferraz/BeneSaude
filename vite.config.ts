@@ -29,7 +29,7 @@ export default defineConfig(() => {
           short_name: 'BeneSaúde',
           description:
             'Sistema de gestão de cartões de benefícios de saúde, cadastro de clientes e dependentes, cobranças, guias de atendimento e carteirinhas digitais.',
-          theme_color: '#0284c7',
+          theme_color: '#1f5fa3',
           background_color: '#f8fafc',
           display: 'standalone',
           start_url: '/',

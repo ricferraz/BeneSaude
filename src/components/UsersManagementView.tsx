@@ -278,7 +278,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                   u.role === 'developer'
                     ? 'bg-emerald-50 text-emerald-800 border border-emerald-300'
                     : u.role === 'admin'
-                    ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                    ? 'bg-sky-50 text-sky-800 border border-sky-200'
                     : u.role === 'supervisor'
                     ? 'bg-amber-50 text-amber-800 border border-amber-200'
                     : 'bg-slate-100 text-slate-700 border border-slate-200'
@@ -641,7 +641,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                 {/* 3. Financeiro & Cobranças */}
                 <div>
                   <div className="text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-violet-500"></span>
+                    <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
                     <span>3. Faturamento & Cobranças</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
