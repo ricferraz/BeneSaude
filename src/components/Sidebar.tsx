@@ -78,7 +78,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return (
       <>
         <div
-          className={`flex items-center h-14 shrink-0 border-b border-sky-300 ${
+          className={`flex items-center h-14 shrink-0 border-b border-sky-500 ${
             labels ? 'justify-between px-4' : 'justify-center px-2'
           }`}
         >
@@ -96,22 +96,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <img
                 src={logoUrl}
                 alt={systemName}
-                className={`h-8 object-contain rounded-md ${labels ? 'max-w-[130px]' : 'max-w-[36px]'}`}
+                className={`h-8 object-contain rounded-md bg-white p-0.5 ${labels ? 'max-w-[130px]' : 'max-w-[36px]'}`}
               />
             ) : (
-              <div className="w-8 h-8 shrink-0 rounded-lg bg-sky-700 text-white flex items-center justify-center">
+              <div className="w-8 h-8 shrink-0 rounded-lg bg-white text-sky-700 flex items-center justify-center">
                 <ShieldCheck className="w-4 h-4" />
               </div>
             )}
             {labels && !logoUrl && (
-              <span className="text-sm font-bold tracking-tight text-slate-900 truncate">{systemName}</span>
+              <span className="text-sm font-bold tracking-tight text-white truncate">{systemName}</span>
             )}
           </div>
           {isMobile && (
             <button
               type="button"
               onClick={onCloseMobile}
-              className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-sky-200 cursor-pointer"
+              className="p-1.5 text-sky-100 hover:text-white rounded-lg hover:bg-sky-700 cursor-pointer"
               aria-label="Fechar menu"
             >
               <X className="w-4 h-4" />
@@ -139,11 +139,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     labels ? 'px-3 py-2' : 'justify-center px-0 py-2.5'
                   } ${
                     active
-                      ? 'bg-white text-sky-800 font-semibold ring-1 ring-sky-300'
-                      : 'text-slate-600 hover:bg-sky-200 hover:text-slate-900 font-medium'
+                      ? 'bg-white text-sky-800 font-semibold'
+                      : 'text-sky-50 hover:bg-sky-700 hover:text-white font-medium'
                   }`}
                 >
-                  <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-sky-700' : 'text-slate-500'}`} />
+                  <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-sky-700' : 'text-sky-200'}`} />
                   {labels && <span className="truncate text-left">{item.label}</span>}
                 </button>
               );
@@ -151,13 +151,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
 
         {!isMobile && (
-          <div className="shrink-0 border-t border-sky-300 p-2">
+          <div className="shrink-0 border-t border-sky-500 p-2">
             <button
               type="button"
               onClick={onToggleCollapsed}
               title={collapsed ? 'Expandir menu' : 'Recolher menu'}
               aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
-              className={`w-full flex items-center gap-3 rounded-lg py-2 text-xs font-medium text-slate-500 hover:bg-sky-200 hover:text-slate-900 cursor-pointer transition-colors ${
+              className={`w-full flex items-center gap-3 rounded-lg py-2 text-xs font-medium text-sky-100 hover:bg-sky-700 hover:text-white cursor-pointer transition-colors ${
                 collapsed ? 'justify-center px-0' : 'px-3'
               }`}
             >
@@ -180,7 +180,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {/* Desktop: fixo e recolhível */}
       <aside
-        className={`hidden lg:flex fixed inset-y-0 left-0 z-40 flex-col bg-sky-100 border-r border-sky-300 transition-[width] duration-200 print:hidden ${
+        className={`hidden lg:flex fixed inset-y-0 left-0 z-40 flex-col bg-sky-600 border-r border-sky-700 transition-[width] duration-200 print:hidden ${
           collapsed ? 'w-[68px]' : 'w-64'
         }`}
       >
@@ -191,7 +191,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-50 print:hidden" role="dialog" aria-modal="true">
           <div className="absolute inset-0 bg-slate-900/50" onClick={onCloseMobile} />
-          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] flex flex-col bg-sky-100 border-r border-sky-300">
+          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] flex flex-col bg-sky-600 border-r border-sky-700">
             {renderContent(true)}
           </aside>
         </div>
