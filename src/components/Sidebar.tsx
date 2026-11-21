@@ -143,7 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       : 'text-slate-600 hover:bg-sky-200 hover:text-slate-900 font-medium'
                   }`}
                 >
-                  <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-sky-700' : 'text-slate-400'}`} />
+                  <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-sky-700' : 'text-slate-500'}`} />
                   {labels && <span className="truncate text-left">{item.label}</span>}
                 </button>
               );
