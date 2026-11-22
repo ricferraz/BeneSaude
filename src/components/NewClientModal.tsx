@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Plan, Client, Dependent, Relationship, ClientType } from '../types';
 import {
   formatCurrency,
@@ -16,6 +16,7 @@ interface NewClientModalProps {
   initialData?: Partial<Client> | null;
   onClose: () => void;
   onSaveClient: (client: Client) => void;
+  onShowToast?: (msg: string, variant?: 'success' | 'warning' | 'error') => void;
 }
 
 interface DependentForm {
@@ -31,7 +32,9 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
   initialData,
   onClose,
   onSaveClient,
+  onShowToast,
 }) => {
+  const formRef = useRef<HTMLFormElement>(null);
   // Modalidade de Cadastro: Conveniado ou Particular
   const [clientType, setClientType] = useState<ClientType>(initialData?.clientType || 'conveniado');
 
@@ -89,8 +92,24 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
     ]);
   };
 
+  const clearFieldError = (key: string) => {
+    setErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
   const handleRemoveDependent = (index: number) => {
     setDependents(dependents.filter((_, i) => i !== index));
+    setErrors((prev) => {
+      const next: Record<string, string> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        if (!k.startsWith('dep_')) next[k] = v;
+      });
+      return next;
+    });
   };
 
   const handleDependentChange = (index: number, field: keyof DependentForm, value: any) => {
@@ -101,19 +120,41 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
       (updated[index] as any)[field] = value;
     }
     setDependents(updated);
+    if (field === 'name' || field === 'birthDate') {
+      clearFieldError(`dep_${index}_${field}`);
+    }
   };
 
-  const validate = (): boolean => {
+  const validate = (): { valid: boolean; errs: Record<string, string>; missingLabels: string[] } => {
     const errs: Record<string, string> = {};
-    if (!name.trim()) errs.name = 'Nome completo é obrigatório';
-    if (!cpf.trim()) errs.cpf = 'CPF é obrigatório';
-    if (!phone.trim()) errs.phone = 'Telefone é obrigatório';
-    if (!street.trim()) errs.street = 'Rua é obrigatória';
+    const missingLabels: string[] = [];
+
+    if (!name.trim()) {
+      errs.name = 'Nome completo é obrigatório';
+      missingLabels.push('Nome Completo');
+    }
+    if (!cpf.trim()) {
+      errs.cpf = 'CPF é obrigatório';
+      missingLabels.push('CPF');
+    }
+    if (!birthDate.trim()) {
+      errs.birthDate = 'Data de nascimento é obrigatória';
+      missingLabels.push('Data de Nascimento');
+    }
+    if (!phone.trim()) {
+      errs.phone = 'WhatsApp / Celular é obrigatório';
+      missingLabels.push('WhatsApp / Celular');
+    }
+    if (!street.trim()) {
+      errs.street = 'Logradouro (Rua / Av) é obrigatório';
+      missingLabels.push('Logradouro');
+    }
 
     // Validação de plano ativo para venda SOMENTE se for Conveniado
     if (clientType === 'conveniado') {
       if (!selectedPlan || selectedPlan.active === false) {
         errs.plan = 'O plano selecionado está inativo para novas adesões. Escolha um plano ativo.';
+        missingLabels.push('Plano Ativo');
       }
     }
 
@@ -121,16 +162,46 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
     dependents.forEach((dep, idx) => {
       if (!dep.name.trim()) {
         errs[`dep_${idx}_name`] = 'Nome do dependente é obrigatório';
+        missingLabels.push(`Nome do Dependente #${idx + 1}`);
+      }
+      if (!dep.birthDate.trim()) {
+        errs[`dep_${idx}_birthDate`] = 'Data de nascimento do dependente é obrigatória';
+        missingLabels.push(`Data de Nascimento do Dependente #${idx + 1}`);
       }
     });
 
     setErrors(errs);
-    return Object.keys(errs).length === 0;
+    return { valid: Object.keys(errs).length === 0, errs, missingLabels };
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validate()) return;
+    const { valid, errs, missingLabels } = validate();
+    if (!valid) {
+      const firstErrorKey = Object.keys(errs)[0];
+      if (firstErrorKey && formRef.current) {
+        const targetEl = formRef.current.querySelector<HTMLElement>(
+          `[data-error-field="${firstErrorKey}"]`
+        );
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const focusable = targetEl.matches('input, select, textarea')
+            ? targetEl
+            : targetEl.querySelector<HTMLElement>('input, select, textarea');
+          focusable?.focus({ preventScroll: true });
+        }
+      }
+
+      const previewFields = missingLabels.slice(0, 3).join(', ');
+      const extraCount = missingLabels.length > 3 ? ` e mais ${missingLabels.length - 3}` : '';
+      const alertText =
+        missingLabels.length === 1
+          ? `Preencha o campo obrigatório: ${previewFields}.`
+          : `Preencha os campos obrigatórios: ${previewFields}${extraCount}.`;
+
+      onShowToast?.(alertText, 'warning');
+      return;
+    }
 
     const clientId = `cli_${Date.now()}`;
     const isParticular = clientType === 'particular';
@@ -142,10 +213,10 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
     const finalizedDependents: Dependent[] = dependents.map((dep, idx) => ({
       id: `dep_${Date.now()}_${idx}`,
       clientId,
-      name: dep.name,
+      name: dep.name.trim(),
       cpf: dep.cpf || 'Não informado',
       relationship: dep.relationship,
-      birthDate: dep.birthDate || '2000-01-01',
+      birthDate: dep.birthDate.trim(),
       cardNumber: isParticular
         ? `PART-DEP-${idx + 1}`
         : generateCardNumber('5040'),
@@ -165,10 +236,10 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
       id: clientId,
       clientType,
       membershipDate: isParticular ? undefined : getCurrentDateBR(),
-      name,
+      name: name.trim(),
       cpf,
       rg: rg || 'Não informado',
-      birthDate: birthDate || '1990-01-01',
+      birthDate: birthDate.trim(),
       email: email.trim(),
       phone,
       address: {
@@ -219,7 +290,7 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
         </div>
 
         {/* Formulário com rolagem */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto py-4 space-y-6 pr-1">
+        <form ref={formRef} noValidate onSubmit={handleSubmit} className="flex-1 overflow-y-auto py-4 space-y-6 pr-1">
           {/* Banner de Transição de Dependente Expirado para Titular */}
           {initialData?.name && (
             <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl flex items-start gap-3">
@@ -241,8 +312,8 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
               1. Dados Pessoais do Titular
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <div className="md:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <div className="md:col-span-2" data-error-field="name">
+                <label className={`block text-xs font-semibold mb-1 ${errors.name ? 'text-rose-700' : 'text-slate-700'}`}>
                   Nome Completo *
                 </label>
                 <input
@@ -250,16 +321,22 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                   required
                   placeholder="Ex: Ana Clara Barbosa de Almeida"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 ${
-                    errors.name ? 'border-rose-400 bg-rose-50' : 'border-slate-300'
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    clearFieldError('name');
+                  }}
+                  aria-invalid={Boolean(errors.name)}
+                  className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 ${
+                    errors.name
+                      ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500/30 focus:ring-rose-500'
+                      : 'border-slate-300 focus:ring-sky-500'
                   }`}
                 />
-                {errors.name && <p className="text-[11px] text-rose-600 mt-1">{errors.name}</p>}
+                {errors.name && <p className="text-[11px] text-rose-600 font-medium mt-1">{errors.name}</p>}
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <div data-error-field="cpf">
+                <label className={`block text-xs font-semibold mb-1 ${errors.cpf ? 'text-rose-700' : 'text-slate-700'}`}>
                   CPF *
                 </label>
                 <input
@@ -268,12 +345,18 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                   maxLength={14}
                   placeholder="000.000.000-00"
                   value={cpf}
-                  onChange={(e) => setCpf(formatCPF(e.target.value))}
-                  className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 ${
-                    errors.cpf ? 'border-rose-400 bg-rose-50' : 'border-slate-300'
+                  onChange={(e) => {
+                    setCpf(formatCPF(e.target.value));
+                    clearFieldError('cpf');
+                  }}
+                  aria-invalid={Boolean(errors.cpf)}
+                  className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 ${
+                    errors.cpf
+                      ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500/30 focus:ring-rose-500'
+                      : 'border-slate-300 focus:ring-sky-500'
                   }`}
                 />
-                {errors.cpf && <p className="text-[11px] text-rose-600 mt-1">{errors.cpf}</p>}
+                {errors.cpf && <p className="text-[11px] text-rose-600 font-medium mt-1">{errors.cpf}</p>}
               </div>
 
               <div>
@@ -289,20 +372,30 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Data de Nascimento
+              <div data-error-field="birthDate">
+                <label className={`block text-xs font-semibold mb-1 ${errors.birthDate ? 'text-rose-700' : 'text-slate-700'}`}>
+                  Data de Nascimento *
                 </label>
                 <input
                   type="date"
+                  required
                   value={birthDate}
-                  onChange={(e) => setBirthDate(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  onChange={(e) => {
+                    setBirthDate(e.target.value);
+                    clearFieldError('birthDate');
+                  }}
+                  aria-invalid={Boolean(errors.birthDate)}
+                  className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 ${
+                    errors.birthDate
+                      ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500/30 focus:ring-rose-500'
+                      : 'border-slate-300 focus:ring-sky-500'
+                  }`}
                 />
+                {errors.birthDate && <p className="text-[11px] text-rose-600 font-medium mt-1">{errors.birthDate}</p>}
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <div data-error-field="phone">
+                <label className={`block text-xs font-semibold mb-1 ${errors.phone ? 'text-rose-700' : 'text-slate-700'}`}>
                   WhatsApp / Celular *
                 </label>
                 <input
@@ -311,12 +404,18 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                   maxLength={15}
                   placeholder="(11) 98765-4321"
                   value={phone}
-                  onChange={(e) => setPhone(formatPhone(e.target.value))}
-                  className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 ${
-                    errors.phone ? 'border-rose-400 bg-rose-50' : 'border-slate-300'
+                  onChange={(e) => {
+                    setPhone(formatPhone(e.target.value));
+                    clearFieldError('phone');
+                  }}
+                  aria-invalid={Boolean(errors.phone)}
+                  className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 ${
+                    errors.phone
+                      ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500/30 focus:ring-rose-500'
+                      : 'border-slate-300 focus:ring-sky-500'
                   }`}
                 />
-                {errors.phone && <p className="text-[11px] text-rose-600 mt-1">{errors.phone}</p>}
+                {errors.phone && <p className="text-[11px] text-rose-600 font-medium mt-1">{errors.phone}</p>}
               </div>
 
               <div className="md:col-span-2">
@@ -340,8 +439,8 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
               2. Endereço Residencial
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-              <div className="md:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <div className="md:col-span-2" data-error-field="street">
+                <label className={`block text-xs font-semibold mb-1 ${errors.street ? 'text-rose-700' : 'text-slate-700'}`}>
                   Logradouro (Rua / Av) *
                 </label>
                 <input
@@ -349,9 +448,18 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                   required
                   placeholder="Rua das Acácias"
                   value={street}
-                  onChange={(e) => setStreet(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  onChange={(e) => {
+                    setStreet(e.target.value);
+                    clearFieldError('street');
+                  }}
+                  aria-invalid={Boolean(errors.street)}
+                  className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 ${
+                    errors.street
+                      ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500/30 focus:ring-rose-500'
+                      : 'border-slate-300 focus:ring-sky-500'
+                  }`}
                 />
+                {errors.street && <p className="text-[11px] text-rose-600 font-medium mt-1">{errors.street}</p>}
               </div>
 
               <div>
@@ -565,9 +673,11 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                     })}
                   </div>
                 )}
-                {errors.plan && (
-                  <p className="text-[11px] text-rose-600 font-semibold mb-3">{errors.plan}</p>
-                )}
+                <div data-error-field="plan">
+                  {errors.plan && (
+                    <p className="text-[11px] text-rose-600 font-semibold mb-3">{errors.plan}</p>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-3 pt-2">
                   <label className="text-xs font-semibold text-slate-700 whitespace-nowrap">
@@ -656,8 +766,8 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        <div className="sm:col-span-2">
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        <div className="sm:col-span-2" data-error-field={`dep_${idx}_name`}>
+                          <label className={`block text-[11px] font-semibold mb-1 ${errors[`dep_${idx}_name`] ? 'text-rose-700' : 'text-slate-600'}`}>
                             Nome do Dependente *
                           </label>
                           <input
@@ -666,8 +776,18 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                             placeholder="Nome completo"
                             value={dep.name}
                             onChange={(e) => handleDependentChange(idx, 'name', e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500"
+                            aria-invalid={Boolean(errors[`dep_${idx}_name`])}
+                            className={`w-full px-2.5 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 ${
+                              errors[`dep_${idx}_name`]
+                                ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500/30 focus:ring-rose-500'
+                                : 'bg-white border-slate-300 focus:ring-sky-500'
+                            }`}
                           />
+                          {errors[`dep_${idx}_name`] && (
+                            <p className="text-[11px] text-rose-600 font-medium mt-1">
+                              {errors[`dep_${idx}_name`]}
+                            </p>
+                          )}
                         </div>
 
                         <div>
@@ -700,16 +820,27 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                           />
                         </div>
 
-                        <div className="sm:col-span-2">
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Data de Nascimento
+                        <div className="sm:col-span-2" data-error-field={`dep_${idx}_birthDate`}>
+                          <label className={`block text-[11px] font-semibold mb-1 ${errors[`dep_${idx}_birthDate`] ? 'text-rose-700' : 'text-slate-600'}`}>
+                            Data de Nascimento *
                           </label>
                           <input
                             type="date"
+                            required
                             value={dep.birthDate}
                             onChange={(e) => handleDependentChange(idx, 'birthDate', e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500"
+                            aria-invalid={Boolean(errors[`dep_${idx}_birthDate`])}
+                            className={`w-full px-2.5 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 ${
+                              errors[`dep_${idx}_birthDate`]
+                                ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500/30 focus:ring-rose-500'
+                                : 'bg-white border-slate-300 focus:ring-sky-500'
+                            }`}
                           />
+                          {errors[`dep_${idx}_birthDate`] && (
+                            <p className="text-[11px] text-rose-600 font-medium mt-1">
+                              {errors[`dep_${idx}_birthDate`]}
+                            </p>
+                          )}
                         </div>
                       </div>
 

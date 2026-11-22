@@ -142,17 +142,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200/90 shadow-xl shadow-slate-200/50 p-6 sm:p-8 space-y-6">
         {/* Identidade Visual / Cabeçalho do Card */}
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-sky-600 text-white shadow-md shadow-sky-600/20 mb-1">
-            {effectiveLogoUrl ? (
+          {effectiveLogoUrl ? (
+            <div className="flex items-center justify-center mb-2">
               <img
                 src={effectiveLogoUrl}
                 alt={effectiveSystemName}
-                className="w-10 h-10 object-contain rounded-xl"
+                className="max-h-16 max-w-[220px] w-auto object-contain"
               />
-            ) : (
+            </div>
+          ) : (
+            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-sky-600 text-white shadow-md shadow-sky-600/20 mb-1">
               <ShieldCheck className="w-7 h-7" />
-            )}
-          </div>
+            </div>
+          )}
 
           <div>
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">

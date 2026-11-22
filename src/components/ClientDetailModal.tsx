@@ -48,6 +48,7 @@ interface ClientDetailModalProps {
   onOpenBoletoPrint?: (invoices: Invoice[]) => void;
   onBatchGenerateInvoices?: (invoices: Invoice[], andPrint?: boolean) => void;
   onPromoteDependent?: (dependent: Dependent, titularClient: Client) => void;
+  onShowToast?: (msg: string, variant?: 'success' | 'warning' | 'error') => void;
 }
 
 export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
@@ -64,6 +65,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   onOpenBoletoPrint,
   onBatchGenerateInvoices,
   onPromoteDependent,
+  onShowToast,
 }) => {
   const canEditClient = canCreateEditClients(currentUser);
   const canDeleteClient = canDeleteClients(currentUser) && Boolean(onDeleteClient);
@@ -118,6 +120,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const [newDepRel, setNewDepRel] = useState<Relationship>('child');
   const [newDepBirth, setNewDepBirth] = useState('');
   const [newDepIsPcd, setNewDepIsPcd] = useState(false);
+  const [newDepErrors, setNewDepErrors] = useState<{ name?: string; birthDate?: string }>({});
 
   // Identificação do tipo de cliente
   const isParticular = client.clientType === 'particular';
@@ -389,15 +392,34 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   };
 
   const handleSaveNewDependent = () => {
-    if (!canEditClient || !newDepName.trim()) return;
+    if (!canEditClient) return;
+
+    const errs: { name?: string; birthDate?: string } = {};
+    const missing: string[] = [];
+    if (!newDepName.trim()) {
+      errs.name = 'Nome do dependente é obrigatório';
+      missing.push('Nome Completo');
+    }
+    if (!newDepBirth.trim()) {
+      errs.birthDate = 'Data de nascimento é obrigatória';
+      missing.push('Data de Nascimento');
+    }
+    setNewDepErrors(errs);
+    if (missing.length > 0) {
+      onShowToast?.(
+        `Preencha ${missing.length === 1 ? 'o campo obrigatório' : 'os campos obrigatórios'} do dependente: ${missing.join(', ')}.`,
+        'warning'
+      );
+      return;
+    }
 
     const newDep: Dependent = {
       id: `dep_${Date.now()}`,
       clientId: client.id,
-      name: newDepName,
+      name: newDepName.trim(),
       cpf: newDepCpf || 'Não informado',
       relationship: newDepRel,
-      birthDate: newDepBirth || '2000-01-01',
+      birthDate: newDepBirth.trim(),
       cardNumber: generateCardNumber('5040'),
       createdAt: new Date().toISOString().split('T')[0],
       isPcd: newDepIsPcd,
@@ -420,6 +442,7 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     setNewDepCpf('');
     setNewDepBirth('');
     setNewDepIsPcd(false);
+    setNewDepErrors({});
     setShowAddDep(false);
   };
 
@@ -1397,15 +1420,28 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                       <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nome Completo *</label>
+                        <label className={`block text-[11px] font-semibold mb-1 ${newDepErrors.name ? 'text-rose-700' : 'text-slate-600'}`}>
+                          Nome Completo *
+                        </label>
                         <input
                           type="text"
                           required
                           value={newDepName}
-                          onChange={(e) => setNewDepName(e.target.value)}
+                          onChange={(e) => {
+                            setNewDepName(e.target.value);
+                            if (newDepErrors.name) setNewDepErrors((prev) => ({ ...prev, name: undefined }));
+                          }}
+                          aria-invalid={Boolean(newDepErrors.name)}
                           placeholder="Ex: Gabriel da Silva"
-                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500"
+                          className={`w-full px-2.5 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 ${
+                            newDepErrors.name
+                              ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500/30 focus:ring-rose-500'
+                              : 'bg-white border-slate-300 focus:ring-sky-500'
+                          }`}
                         />
+                        {newDepErrors.name && (
+                          <p className="text-[11px] text-rose-600 font-medium mt-1">{newDepErrors.name}</p>
+                        )}
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">Parentesco</label>
@@ -1431,6 +1467,29 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                           className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500"
                         />
                       </div>
+                      <div className="sm:col-span-2">
+                        <label className={`block text-[11px] font-semibold mb-1 ${newDepErrors.birthDate ? 'text-rose-700' : 'text-slate-600'}`}>
+                          Data de Nascimento *
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={newDepBirth}
+                          onChange={(e) => {
+                            setNewDepBirth(e.target.value);
+                            if (newDepErrors.birthDate) setNewDepErrors((prev) => ({ ...prev, birthDate: undefined }));
+                          }}
+                          aria-invalid={Boolean(newDepErrors.birthDate)}
+                          className={`w-full px-2.5 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 ${
+                            newDepErrors.birthDate
+                              ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-500/30 focus:ring-rose-500'
+                              : 'bg-white border-slate-300 focus:ring-sky-500'
+                          }`}
+                        />
+                        {newDepErrors.birthDate && (
+                          <p className="text-[11px] text-rose-600 font-medium mt-1">{newDepErrors.birthDate}</p>
+                        )}
+                      </div>
                     </div>
 
                     <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between gap-2">
@@ -1455,12 +1514,17 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
                     <div className="flex justify-end gap-2 pt-2">
                       <button
-                        onClick={() => setShowAddDep(false)}
+                        type="button"
+                        onClick={() => {
+                          setShowAddDep(false);
+                          setNewDepErrors({});
+                        }}
                         className="px-3 py-1.5 text-xs text-slate-600 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                       >
                         Cancelar
                       </button>
                       <button
+                        type="button"
                         onClick={handleSaveNewDependent}
                         className="px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg cursor-pointer"
                       >

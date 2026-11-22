@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Client,
   Invoice,
@@ -97,6 +97,7 @@ import { clearServiceWorkerCaches } from "./utils/pwa";
 
 import {
   CheckCircle2,
+  AlertTriangle,
   ShieldCheck,
   ShieldAlert,
   RefreshCw,
@@ -213,8 +214,12 @@ export default function App() {
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
 
-  // Toast de feedback
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  // Toast de feedback (sucesso, alerta ou erro)
+  const [toastState, setToastState] = useState<{
+    message: string;
+    variant: 'success' | 'warning' | 'error';
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   // Preferência visual do menu lateral (não afeta dados nem sessão)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -234,9 +239,18 @@ export default function App() {
     });
   };
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+  const showToast = (
+    msg: string,
+    variant: 'success' | 'warning' | 'error' = 'success'
+  ) => {
+    setToastState({ message: msg, variant });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastState(null);
+      toastTimerRef.current = null;
+    }, variant === 'success' ? 3500 : 4800);
   };
 
   const applyBootstrapData = (initData: Awaited<ReturnType<typeof loadInitialData>>) => {
@@ -1096,11 +1110,26 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col text-slate-900">
       <OfflineIndicator />
-      {/* Toast flutuante de notificação */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 bg-slate-900 text-white text-xs font-semibold rounded-xl shadow-xl animate-in slide-in-from-bottom-3 duration-200 border border-slate-700">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{toastMessage}</span>
+      {/* Toast flutuante de notificação (sempre acima de modais) */}
+      {toastState && (
+        <div
+          role={toastState.variant === 'success' ? 'status' : 'alert'}
+          className={`fixed bottom-6 right-6 z-[70] flex items-center gap-2.5 px-4 py-3 text-xs font-semibold rounded-xl shadow-xl animate-in slide-in-from-bottom-3 duration-200 border max-w-md ${
+            toastState.variant === 'warning'
+              ? 'bg-amber-950 text-amber-50 border-amber-500/70'
+              : toastState.variant === 'error'
+              ? 'bg-rose-950 text-rose-50 border-rose-500/70'
+              : 'bg-slate-900 text-white border-slate-700'
+          }`}
+        >
+          {toastState.variant === 'warning' ? (
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          ) : toastState.variant === 'error' ? (
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
+          <span className="leading-snug">{toastState.message}</span>
         </div>
       )}
 
@@ -1471,6 +1500,7 @@ export default function App() {
             handleSaveClient(newClient);
             setInitialClientForNewModal(null);
           }}
+          onShowToast={showToast}
         />
       )}
 
@@ -1497,6 +1527,7 @@ export default function App() {
           onOpenBoletoPrint={(invs) => setSelectedInvoicesForBoletoPrint(invs)}
           onBatchGenerateInvoices={handleBatchGenerateInvoices}
           onPromoteDependent={handlePromoteDependent}
+          onShowToast={showToast}
         />
       )}
 

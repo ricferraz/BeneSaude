@@ -260,17 +260,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
             title={systemName}
           >
             {logoUrl ? (
-              <img
-                src={logoUrl}
-                alt={systemName}
-                className={`h-8 object-contain rounded-md bg-white p-0.5 ${labels ? 'max-w-[130px]' : 'max-w-[36px]'}`}
-              />
+              <div className="w-8 h-8 shrink-0 rounded-lg bg-white p-1 flex items-center justify-center shadow-2xs">
+                <img
+                  src={logoUrl}
+                  alt={systemName}
+                  className="w-full h-full object-contain"
+                />
+              </div>
             ) : (
               <div className="w-8 h-8 shrink-0 rounded-lg bg-white text-sky-700 flex items-center justify-center">
                 <ShieldCheck className="w-4 h-4" />
               </div>
             )}
-            {labels && !logoUrl && (
+            {labels && (
               <span className="text-sm font-bold tracking-tight text-white truncate">{systemName}</span>
             )}
           </div>
