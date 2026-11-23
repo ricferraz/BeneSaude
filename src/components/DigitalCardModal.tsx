@@ -3,6 +3,7 @@ import { Client, Plan, CompanySettings, User as UserType } from '../types';
 import { DigitalCardItem } from './DigitalCardItem';
 import { exportElementToPdf, triggerNativePrint } from '../utils/printPdf';
 import { getClientCode, canAccessBillingModule } from '../utils/formatters';
+import { PrintableModalPortal } from './PrintableModalPortal';
 import { X, User, Users, Printer, CheckCircle, XCircle, Download, Loader2, ShieldAlert, Sparkles } from 'lucide-react';
 
 interface DigitalCardModalProps {
@@ -49,35 +50,48 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
 
   const handlePrint = async () => {
     setIsGeneratingPdf(true);
-    const safeName = currentPatientName.toLowerCase().replace(/[^a-z0-9]/g, '_');
-    await exportElementToPdf('single-digital-card-container', {
-      filename: `identificacao_${safeName}_${Date.now()}`,
-      orientation: 'portrait',
-      scale: 2,
-      marginMm: 8,
-      autoPrint: true,
-    });
-    setIsGeneratingPdf(false);
-    triggerNativePrint();
+    try {
+      const printed = triggerNativePrint();
+      if (!printed) {
+        const safeName = currentPatientName.toLowerCase().replace(/[^a-z0-9]/g, '_');
+        await exportElementToPdf('single-digital-card-container', {
+          filename: `identificacao_${safeName}_${Date.now()}`,
+          orientation: 'portrait',
+          scale: 2,
+          marginMm: 8,
+          autoPrint: true,
+        });
+      }
+    } catch (err) {
+      console.error('Erro ao imprimir carteirinha:', err);
+      triggerNativePrint();
+    } finally {
+      setIsGeneratingPdf(false);
+    }
   };
 
   const handleDownloadPdf = async () => {
     setIsGeneratingPdf(true);
-    const safeName = currentPatientName.toLowerCase().replace(/[^a-z0-9]/g, '_');
-    await exportElementToPdf('single-digital-card-container', {
-      filename: `identificacao_${safeName}_${Date.now()}`,
-      orientation: 'portrait',
-      scale: 2,
-      marginMm: 8,
-    });
-    setIsGeneratingPdf(false);
+    try {
+      const safeName = currentPatientName.toLowerCase().replace(/[^a-z0-9]/g, '_');
+      await exportElementToPdf('single-digital-card-container', {
+        filename: `identificacao_${safeName}_${Date.now()}`,
+        orientation: 'portrait',
+        scale: 2,
+        marginMm: 8,
+      });
+    } finally {
+      setIsGeneratingPdf(false);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
+    <PrintableModalPortal
+      overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
+      cardClassName="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200"
+    >
         {/* Header do Modal */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
+        <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5 print:hidden">
           <div>
             <h3 className="text-base font-bold text-slate-900">
               {isParticular ? 'Identificação do Paciente (Particular)' : 'Carteirinha Digital do Beneficiário'}
@@ -98,7 +112,7 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
 
         {/* Seletor de Titular ou Dependentes */}
         {client.dependents.length > 0 && (
-          <div className="mb-5">
+          <div className="mb-5 print:hidden">
             <label className="block text-xs font-semibold text-slate-600 mb-2">
               Selecione o Cartão da Família:
             </label>
@@ -141,7 +155,7 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
 
         {/* Alerta se o cliente estiver em atraso */}
         {isBlocked && (
-          <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start justify-between gap-3">
+          <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start justify-between gap-3 print:hidden">
             <div>
               <span className="font-bold">Atenção: Cartão Suspenso!</span> Mensalidade em atraso detectada. O atendimento com desconto pode ser recusado pelo credenciado até a regularização.
             </div>
@@ -160,7 +174,11 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
         )}
 
         {/* Cartão renderizado com container de captura */}
-        <div id="single-digital-card-container" className="py-2 bg-white rounded-xl">
+        <div
+          id="single-digital-card-container"
+          data-print-content="true"
+          className="py-2 bg-white rounded-xl"
+        >
           {isParticular ? (
             <div className="rounded-2xl p-6 bg-gradient-to-br from-slate-900 via-amber-950/80 to-slate-900 text-white shadow-xl border border-amber-500/30 relative overflow-hidden">
               <div className="flex items-start justify-between mb-5">
@@ -204,7 +222,8 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowScannerResult(true)}
-                  className="underline hover:text-white cursor-pointer font-medium"
+                  data-html2canvas-ignore="true"
+                  className="underline hover:text-white cursor-pointer font-medium print:hidden"
                 >
                   Testar validação no balcão
                 </button>
@@ -228,7 +247,7 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
 
         {/* Resultado da simulação de scanner da clínica/recepção */}
         {showScannerResult && (
-          <div className="mt-4 p-4 rounded-xl border border-slate-200 bg-slate-50 animate-in fade-in duration-200">
+          <div className="mt-4 p-4 rounded-xl border border-slate-200 bg-slate-50 animate-in fade-in duration-200 print:hidden">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
                 Simulador do Sistema Credenciado (Balcão)
@@ -285,7 +304,7 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
         )}
 
         {/* Rodapé de Ações com Salvar PDF e Imprimir Funcionais */}
-        <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+        <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 print:hidden">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -333,7 +352,6 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
             Fechar
           </button>
         </div>
-      </div>
-    </div>
+    </PrintableModalPortal>
   );
 };

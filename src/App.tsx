@@ -1114,7 +1114,7 @@ export default function App() {
       {toastState && (
         <div
           role={toastState.variant === 'success' ? 'status' : 'alert'}
-          className={`fixed bottom-6 right-6 z-[70] flex items-center gap-2.5 px-4 py-3 text-xs font-semibold rounded-xl shadow-xl animate-in slide-in-from-bottom-3 duration-200 border max-w-md ${
+          className={`fixed bottom-6 right-6 z-[70] print:hidden flex items-center gap-2.5 px-4 py-3 text-xs font-semibold rounded-xl shadow-xl animate-in slide-in-from-bottom-3 duration-200 border max-w-md ${
             toastState.variant === 'warning'
               ? 'bg-amber-950 text-amber-50 border-amber-500/70'
               : toastState.variant === 'error'
@@ -1427,7 +1427,7 @@ export default function App() {
       </main>
 
       {/* Rodapé Limpo e Dinâmico com Dados da Empresa */}
-      <footer className="mt-auto border-t border-slate-200 bg-white px-6 py-4">
+      <footer className="mt-auto border-t border-slate-200 bg-white px-6 py-4 print:hidden">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
           <div className="flex items-center gap-2">
             {settings.logoUrl ? (

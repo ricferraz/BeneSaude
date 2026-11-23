@@ -3,6 +3,7 @@ import { Invoice, Client, Plan, CompanySettings } from '../types';
 import { QRCodeDisplay } from './QRCodeDisplay';
 import { formatCurrency, formatDateBR, generatePixCode, generateBoletoCode } from '../utils/formatters';
 import { exportElementToPdf, triggerNativePrint } from '../utils/printPdf';
+import { PrintableModalPortal } from './PrintableModalPortal';
 import {
   X, Printer, ShieldCheck, Smartphone, Copy, Calendar,
   User, Users, Scissors, Layers, CheckCircle2, FileText,
@@ -85,8 +86,10 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/70 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white print:static">
-      <div className="bg-white rounded-2xl max-w-4xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 my-4 max-h-[95vh] flex flex-col print:border-none print:shadow-none print:max-h-none print:max-w-none print:p-0 print:my-0">
+    <PrintableModalPortal
+      overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 bg-slate-900/70 backdrop-blur-xs overflow-y-auto"
+      cardClassName="bg-white rounded-2xl max-w-4xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 my-4 max-h-[95vh] flex flex-col"
+    >
         {/* Header de Ações (oculto na impressão) */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-200 shrink-0 print:hidden gap-3 mb-4">
           <div className="flex items-center gap-2.5">
@@ -194,8 +197,9 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
         </div>
 
         {/* ÁREA DE IMPRESSÃO / VISUALIZAÇÃO COM ID PARA CAPTURA HTML2CANVAS */}
-        <div 
+        <div
           id="printable-boletos-content"
+          data-print-content="true"
           className="flex-1 overflow-y-auto pr-1 pb-8 print:overflow-visible print:p-0 bg-white"
         >
           {/* FORMATO 1: CARNÊ COMPACTO (MÚLTIPLOS POR FOLHA A4) */}
@@ -563,7 +567,6 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </PrintableModalPortal>
   );
 };

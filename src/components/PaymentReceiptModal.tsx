@@ -1,6 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { CompanySettings } from '../types';
 import { formatCurrency, formatCPF, formatDateTimeBR } from '../utils/formatters';
+import { triggerNativePrint } from '../utils/printPdf';
+import { PrintableModalPortal } from './PrintableModalPortal';
 import { Receipt, Printer, X, ShieldCheck, CheckCircle2, FileText } from 'lucide-react';
 
 export interface PaymentReceiptData {
@@ -39,12 +41,14 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
     : 'Av. Paulista, 1200 - São Paulo/SP';
 
   const handlePrint = () => {
-    window.print();
+    triggerNativePrint();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
+    <PrintableModalPortal
+      overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
+      cardClassName="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200"
+    >
         {/* Header do Modal */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4 print:hidden">
           <div className="flex items-center gap-2.5">
@@ -110,12 +114,15 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
         </div>
 
         {/* Visualização do Recibo */}
-        <div className="max-h-[65vh] overflow-y-auto p-4 bg-slate-100/70 rounded-xl flex justify-center">
+        <div className="max-h-[65vh] overflow-y-auto p-4 bg-slate-100/70 rounded-xl flex justify-center print:max-h-none print:overflow-visible print:p-0 print:bg-white print:rounded-none print:block">
           {printFormat === 'thermal' ? (
             /* Layout Recibo Térmico 80mm */
             <div
+              id="printable-receipt-content"
+              data-print-content="true"
+              data-print-format="thermal"
               ref={printAreaRef}
-              className="w-[300px] bg-white p-5 shadow-md border border-slate-300 font-mono text-[11px] text-slate-800 leading-tight print:w-[300px] print:shadow-none print:border-none print:p-0"
+              className="w-[300px] bg-white p-5 shadow-md border border-slate-300 font-mono text-[11px] text-slate-800 leading-tight print:w-[76mm] print:shadow-none print:border-none print:p-0"
             >
               <div className="text-center pb-2 border-b border-dashed border-slate-400">
                 <div className="font-bold text-xs uppercase tracking-wider">{systemName}</div>
@@ -172,15 +179,18 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
                   <div className="font-semibold text-slate-900">{receipt.receivedByUserName}</div>
                 </div>
                 <div className="text-center pt-3 text-[9px] text-slate-500">
-                  BeneSaúde Card • Agradecemos a preferência!
+                  {systemName} • Agradecemos a preferência!
                 </div>
               </div>
             </div>
           ) : (
             /* Layout Recibo A4 */
             <div
+              id="printable-receipt-content"
+              data-print-content="true"
+              data-print-format="a4"
               ref={printAreaRef}
-              className="w-full max-w-xl bg-white p-8 shadow-md border border-slate-200 text-xs text-slate-800 space-y-5 print:shadow-none print:border-none print:p-0"
+              className="w-full max-w-xl bg-white p-8 shadow-md border border-slate-200 text-xs text-slate-800 space-y-5 print:max-w-none print:w-full print:shadow-none print:border-none print:p-0"
             >
               <div className="flex justify-between items-start pb-4 border-b border-slate-200">
                 <div>
@@ -256,7 +266,6 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
             Fechar
           </button>
         </div>
-      </div>
-    </div>
+    </PrintableModalPortal>
   );
 };

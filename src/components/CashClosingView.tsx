@@ -21,6 +21,8 @@ import {
   formatPaymentMethodBR,
 } from '../utils/formatters';
 import { fetchCashClosingsApi, createCashClosingApi } from '../services/api';
+import { triggerNativePrint } from '../utils/printPdf';
+import { PrintableModalPortal } from './PrintableModalPortal';
 import {
   Wallet,
   Calendar,
@@ -1359,8 +1361,10 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
 
       {/* Modal de Relatório Detalhado e Impressão A4 */}
       {reportModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col print:shadow-none print:border-none print:max-h-none print:p-0">
+        <PrintableModalPortal
+          overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
+          cardClassName="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col"
+        >
             {/* Barra de ações (oculta na impressão) */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4 print:hidden shrink-0">
               <div>
@@ -1385,7 +1389,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => triggerNativePrint()}
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
@@ -1404,6 +1408,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
             {/* Área imprimível A4 */}
             <div
               id="printable-cash-closing-content"
+              data-print-content="true"
               className="flex-1 overflow-y-auto space-y-5 text-xs text-slate-800 pr-1 print:overflow-visible"
             >
               {/* Cabeçalho Oficial da Empresa */}
@@ -1610,8 +1615,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
                 </div>
               </div>
             </div>
-          </div>
-        </div>
+        </PrintableModalPortal>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { MedicalGuide, CompanySettings } from '../types';
 import {
   formatCurrency,
@@ -6,8 +6,10 @@ import {
   formatRelationshipBR,
   formatCategoryBR,
 } from '../utils/formatters';
-import { Printer, X, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { exportElementToPdf, triggerNativePrint } from '../utils/printPdf';
+import { Printer, X, ShieldCheck, CheckCircle2, Download, Loader2 } from 'lucide-react';
 import { QRCodeDisplay } from './QRCodeDisplay';
+import { PrintableModalPortal } from './PrintableModalPortal';
 
 interface MedicalGuidePrintModalProps {
   guide: MedicalGuide;
@@ -21,6 +23,7 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
   onClose,
 }) => {
   const printAreaRef = useRef<HTMLDivElement>(null);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const systemName = settings?.systemName || 'BeneSaúde Card';
   const companyName = settings?.companyName || 'BeneSaúde Benefícios & Saúde Suplementar Ltda';
@@ -31,8 +34,43 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
     ? `${settings.address.street}, ${settings.address.number} ${settings.address.complement || ''} - ${settings.address.neighborhood}, ${settings.address.city}/${settings.address.state}`
     : 'Av. Paulista, 1200 - São Paulo/SP';
 
-  const handlePrint = () => {
-    window.print();
+  const safeGuideFileCode = guide.guideNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  const handlePrint = async () => {
+    setIsGeneratingPdf(true);
+    try {
+      const printed = triggerNativePrint();
+      if (!printed) {
+        await exportElementToPdf('printable-guide-content', {
+          filename: `guia_${safeGuideFileCode}`,
+          orientation: 'portrait',
+          scale: 2,
+          marginMm: 8,
+          autoPrint: true,
+        });
+      }
+    } catch (err) {
+      console.error('Erro ao imprimir guia médica:', err);
+      triggerNativePrint();
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    setIsGeneratingPdf(true);
+    try {
+      await exportElementToPdf('printable-guide-content', {
+        filename: `guia_${safeGuideFileCode}`,
+        orientation: 'portrait',
+        scale: 2,
+        marginMm: 8,
+      });
+    } catch (err) {
+      console.error('Erro ao salvar PDF da guia médica:', err);
+    } finally {
+      setIsGeneratingPdf(false);
+    }
   };
 
   // URL de validação para o QR Code da guia
@@ -41,12 +79,14 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
   const hasMultipleItems = guide.items && guide.items.length > 1;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200 max-h-[95vh] flex flex-col">
-        {/* Header Modal com Botão Imprimir */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-200 mb-4 shrink-0 print:hidden">
+    <PrintableModalPortal
+      overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
+      cardClassName="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200 max-h-[95vh] flex flex-col"
+    >
+        {/* Header Modal com Botões Salvar PDF e Imprimir */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200 mb-4 shrink-0 print:hidden">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-6 h-6" />
             </div>
             <div>
@@ -59,13 +99,43 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 self-end sm:self-auto">
             <button
-              onClick={handlePrint}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs rounded-xl shadow-sm transition-all cursor-pointer"
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={isGeneratingPdf}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition-all cursor-pointer whitespace-nowrap disabled:opacity-60"
+              title="Gerar e baixar arquivo PDF da guia médica"
             >
-              <Printer className="w-4 h-4" />
-              <span>Imprimir Guia A4</span>
+              {isGeneratingPdf ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Gerando PDF...</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4" />
+                  <span>Salvar PDF (.pdf)</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handlePrint}
+              disabled={isGeneratingPdf}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs rounded-xl shadow-sm transition-all cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              {isGeneratingPdf ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Imprimindo...</span>
+                </>
+              ) : (
+                <>
+                  <Printer className="w-4 h-4" />
+                  <span>Imprimir Guia A4</span>
+                </>
+              )}
             </button>
             <button
               onClick={onClose}
@@ -77,10 +147,12 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
         </div>
 
         {/* Visualização de Impressão A4 */}
-        <div className="flex-1 overflow-y-auto p-4 bg-slate-100/70 rounded-xl flex justify-center">
+        <div className="flex-1 overflow-y-auto p-4 bg-slate-100/70 rounded-xl flex justify-center print:p-0 print:bg-white print:rounded-none print:overflow-visible print:block">
           <div
+            id="printable-guide-content"
+            data-print-content="true"
             ref={printAreaRef}
-            className="w-full max-w-3xl bg-white p-8 sm:p-12 shadow-md border border-slate-300 text-slate-900 font-sans text-xs leading-relaxed print:shadow-none print:border-none print:p-0 print:max-w-none"
+            className="w-full max-w-3xl bg-white p-8 sm:p-12 shadow-md border border-slate-300 text-slate-900 font-sans text-xs leading-relaxed print:shadow-none print:border-none print:p-0 print:max-w-none print:w-full"
           >
             {/* Topo Oficial Timbrado */}
             <div className="flex items-start justify-between pb-6 border-b-2 border-slate-900">
@@ -119,7 +191,7 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
               <div>
                 <span className="text-[10px] uppercase font-bold text-slate-400 block">Tipo de Atendimento</span>
                 <span className="text-xs font-bold text-sky-900">
-                  {guide.isMember ? 'Conveniado BeneSaúde Card' : 'Atendimento Particular / Avulso'}
+                  {guide.isMember ? `Conveniado ${systemName}` : 'Atendimento Particular / Avulso'}
                 </span>
               </div>
               <div>
@@ -302,7 +374,7 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
 
             {/* Rodapé institucional */}
             <div className="mt-8 pt-4 border-t border-slate-200 text-center text-[9px] text-slate-400">
-              BeneSaúde Card • Central de Atendimento ao Credenciado e Associado: {phone} • {email}
+              {systemName} • Central de Atendimento ao Credenciado e Associado: {phone} • {email}
             </div>
           </div>
         </div>
@@ -318,14 +390,41 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 px-5 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs rounded-xl shadow-sm transition-all cursor-pointer"
+            onClick={handleDownloadPdf}
+            disabled={isGeneratingPdf}
+            className="inline-flex items-center gap-1.5 px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition-all cursor-pointer disabled:opacity-60"
           >
-            <Printer className="w-4 h-4" />
-            <span>Imprimir A4</span>
+            {isGeneratingPdf ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Gerando PDF...</span>
+              </>
+            ) : (
+              <>
+                <Download className="w-4 h-4" />
+                <span>Salvar PDF (.pdf)</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            disabled={isGeneratingPdf}
+            className="inline-flex items-center gap-1.5 px-5 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs rounded-xl shadow-sm transition-all cursor-pointer disabled:opacity-60"
+          >
+            {isGeneratingPdf ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Imprimindo...</span>
+              </>
+            ) : (
+              <>
+                <Printer className="w-4 h-4" />
+                <span>Imprimir A4</span>
+              </>
+            )}
           </button>
         </div>
-      </div>
-    </div>
+    </PrintableModalPortal>
   );
 };

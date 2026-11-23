@@ -96,38 +96,84 @@
     print-color-adjust: exact !important;
   }
 
+  html,
   body {
     background-color: #ffffff !important;
     color: #000000 !important;
     padding: 0 !important;
     margin: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
   }
 
-  /* Oculta toda a aplicação externa quando um modal de impressão estiver ativo */
-  body:has(#printable-boletos-content, #printable-cards-content, #printable-cash-closing-content) > #root > *:not(:has(#printable-boletos-content, #printable-cards-content, #printable-cash-closing-content)) {
+  /* Quando qualquer modal imprimível (Portal) estiver ativo, oculta toda a aplicação principal (#root) e elementos auxiliares */
+  body.has-print-modal > #root,
+  body:has([data-print-modal="true"]) > #root,
+  body.has-print-modal > :not([data-print-modal="true"]),
+  body:has([data-print-modal="true"]) > :not([data-print-modal="true"]) {
     display: none !important;
   }
 
-  /* Remove overlays escuros de modal e posicionamento fixo para fluxo natural de páginas */
-  .fixed.inset-0 {
+  /* Remove overlay, posicionamento fixo e restrições de altura do modal para fluxo natural multipágina */
+  [data-print-modal="true"] {
     position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
     padding: 0 !important;
     margin: 0 !important;
-    background: transparent !important;
+    background: #ffffff !important;
     backdrop-filter: none !important;
     overflow: visible !important;
   }
 
-  /* Contêiner do conteúdo dos boletos, carteirinhas e fechamento de caixa */
-  #printable-boletos-content,
-  #printable-cards-content,
-  #printable-cash-closing-content {
+  [data-print-modal-card="true"] {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+    animation: none !important;
+    transform: none !important;
+  }
+
+  /* Contêiner do conteúdo imprimível: sem cortes de rolagem, sem sombras e sem fundo acinzentado */
+  [data-print-content="true"] {
+    display: block !important;
     overflow: visible !important;
     height: auto !important;
     max-height: none !important;
     padding: 0 !important;
     margin: 0 !important;
     width: 100% !important;
+    max-width: none !important;
+    border: none !important;
+    box-shadow: none !important;
+    background-color: #ffffff !important;
+  }
+
+  /* Preserva largura compacta de bobina 80mm para recibos em modo térmico */
+  #printable-receipt-content[data-print-format="thermal"],
+  [data-print-content="true"][data-print-format="thermal"] {
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 !important;
+  }
+
+  /* Preserva proporção natural da carteirinha individual na folha impressa */
+  #single-digital-card-container[data-print-content="true"] {
+    max-width: 115mm !important;
+    margin: 0 auto !important;
   }
 
   .print\:hidden {

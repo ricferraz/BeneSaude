@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { QRCodeDisplay } from './QRCodeDisplay';
 import { formatCPF } from '../utils/formatters';
 import { exportElementToPdf, triggerNativePrint } from '../utils/printPdf';
+import { PrintableModalPortal } from './PrintableModalPortal';
 import { X, Printer, ShieldCheck, Wifi, Download, Loader2 } from 'lucide-react';
 import { CompanySettings } from '../types';
 
@@ -76,8 +77,10 @@ export const CardPrintModal: React.FC<CardPrintModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/70 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white print:static">
-      <div className="bg-white rounded-2xl max-w-2xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 my-4 max-h-[95vh] flex flex-col print:border-none print:shadow-none print:max-h-none print:max-w-none print:p-0 print:my-0">
+    <PrintableModalPortal
+      overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 bg-slate-900/70 backdrop-blur-xs overflow-y-auto"
+      cardClassName="bg-white rounded-2xl max-w-2xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 my-4 max-h-[95vh] flex flex-col"
+    >
         {/* Header do Modal (oculto na impressão) */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-200 shrink-0 print:hidden mb-4 gap-3">
           <div className="flex items-center gap-2.5">
@@ -154,8 +157,9 @@ export const CardPrintModal: React.FC<CardPrintModalProps> = ({
         </div>
 
         {/* Lista de Carteirinhas para Impressão com ID para captura html2canvas */}
-        <div 
+        <div
           id="printable-cards-content"
+          data-print-content="true"
           className="flex-1 overflow-y-auto space-y-6 pr-1 pb-6 print:overflow-visible print:space-y-8 bg-white"
         >
           {cards.map((c, idx) => {
@@ -339,7 +343,6 @@ export const CardPrintModal: React.FC<CardPrintModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </PrintableModalPortal>
   );
 };
