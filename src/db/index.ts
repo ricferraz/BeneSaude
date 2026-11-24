@@ -3,7 +3,10 @@ import pg from 'pg';
 import * as schema from './schema';
 import dotenv from 'dotenv';
 
-dotenv.config({ path: ['.env', '.env.local', '.env.example'] });
+const isProductionEnv = process.env.NODE_ENV === 'production';
+dotenv.config({
+  path: isProductionEnv ? ['.env', '.env.local'] : ['.env', '.env.local', '.env.example'],
+});
 
 const { Pool } = pg;
 
@@ -20,7 +23,74 @@ export let isDatabaseConfigured = Boolean(databaseUrl && databaseUrl.trim().leng
 let pool: pg.Pool | null = null;
 let dbInstance: ReturnType<typeof drizzle<typeof schema>> | null = null;
 
-export function initializePool(url: string) {
+/**
+ * Normaliza parâmetros de conexão do PostgreSQL para evitar conflito do sslmode=require
+ * com cadeias de certificado autoassinadas em poolers gerenciados (ex.: Supabase/Neon).
+ */
+export function buildPgPoolConfig(
+  rawUrl: string,
+  explicitSsl?: boolean,
+  options?: { max?: number; idleTimeoutMillis?: number; connectionTimeoutMillis?: number }
+): pg.PoolConfig {
+  const trimmed = rawUrl.trim();
+  let cleanConnectionString = trimmed;
+  let sslModeParam = '';
+  let hostname = '';
+
+  try {
+    const parsed = new URL(trimmed);
+    hostname = (parsed.hostname || '').toLowerCase();
+    sslModeParam = (parsed.searchParams.get('sslmode') || '').toLowerCase();
+
+    const isLocalHost =
+      hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+    const explicitDisable = sslModeParam === 'disable' || explicitSsl === false;
+    const shouldUseSsl =
+      !explicitDisable &&
+      (explicitSsl === true ||
+        process.env.PGSSL === 'true' ||
+        sslModeParam === 'require' ||
+        sslModeParam === 'prefer' ||
+        sslModeParam === 'verify-ca' ||
+        sslModeParam === 'verify-full' ||
+        hostname.includes('supabase.co') ||
+        hostname.includes('supabase.com') ||
+        hostname.includes('neon.tech') ||
+        !isLocalHost);
+
+    if (shouldUseSsl && parsed.searchParams.has('sslmode')) {
+      parsed.searchParams.delete('sslmode');
+      cleanConnectionString = parsed.toString();
+    }
+
+    return {
+      connectionString: cleanConnectionString,
+      ssl: shouldUseSsl ? { rejectUnauthorized: false } : undefined,
+      max: options?.max ?? 10,
+      idleTimeoutMillis: options?.idleTimeoutMillis ?? 30000,
+      connectionTimeoutMillis: options?.connectionTimeoutMillis ?? 7000,
+    };
+  } catch {
+    const isRemote =
+      explicitSsl === true ||
+      process.env.PGSSL === 'true' ||
+      trimmed.includes('sslmode=require') ||
+      trimmed.includes('supabase.co') ||
+      trimmed.includes('supabase.com') ||
+      trimmed.includes('neon.tech') ||
+      (!trimmed.includes('localhost') && !trimmed.includes('127.0.0.1'));
+
+    return {
+      connectionString: trimmed,
+      ssl: isRemote && explicitSsl !== false ? { rejectUnauthorized: false } : undefined,
+      max: options?.max ?? 10,
+      idleTimeoutMillis: options?.idleTimeoutMillis ?? 30000,
+      connectionTimeoutMillis: options?.connectionTimeoutMillis ?? 7000,
+    };
+  }
+}
+
+export function initializePool(url: string, explicitSsl?: boolean) {
   if (pool) {
     try {
       pool.end();
@@ -36,21 +106,8 @@ export function initializePool(url: string) {
     return;
   }
 
-  const isRemote =
-    process.env.PGSSL === 'true' ||
-    databaseUrl.includes('sslmode=require') ||
-    databaseUrl.includes('supabase.co') ||
-    databaseUrl.includes('neon.tech') ||
-    (!databaseUrl.includes('localhost') && !databaseUrl.includes('127.0.0.1'));
-
   try {
-    pool = new Pool({
-      connectionString: databaseUrl,
-      ssl: isRemote ? { rejectUnauthorized: false } : undefined,
-      max: 10,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 7000,
-    });
+    pool = new Pool(buildPgPoolConfig(databaseUrl, explicitSsl));
 
     pool.on('error', (err) => {
       console.warn('Alerta no pool do PostgreSQL:', err.message);
@@ -62,7 +119,7 @@ export function initializePool(url: string) {
   }
 }
 
-// Inicialização inicial com o .env carregado
+// Inicialização inicial com as variáveis de ambiente carregadas
 if (isDatabaseConfigured) {
   initializePool(databaseUrl);
 }
@@ -71,14 +128,28 @@ export const getDb = () => dbInstance;
 export const getPool = () => pool;
 
 export function getCurrentDbConfig() {
+  let parsedUrl: URL | null = null;
+  if (databaseUrl) {
+    try {
+      parsedUrl = new URL(databaseUrl.replace(/^postgres(ql)?:\/\//i, 'http://'));
+    } catch {
+      parsedUrl = null;
+    }
+  }
+
   return {
-    host: process.env.PGHOST || (databaseUrl ? new URL(databaseUrl.replace(/^postgresql:\/\//, 'http://')).hostname : ''),
-    port: process.env.PGPORT || (databaseUrl ? new URL(databaseUrl.replace(/^postgresql:\/\//, 'http://')).port || '5432' : '5432'),
-    user: process.env.PGUSER || (databaseUrl ? new URL(databaseUrl.replace(/^postgresql:\/\//, 'http://')).username : 'postgres'),
-    database: process.env.PGDATABASE || (databaseUrl ? new URL(databaseUrl.replace(/^postgresql:\/\//, 'http://')).pathname.replace(/^\//, '') : 'benesaude'),
-    hasPassword: Boolean(process.env.PGPASSWORD || (databaseUrl && new URL(databaseUrl.replace(/^postgresql:\/\//, 'http://')).password)),
-    ssl: process.env.PGSSL === 'true' || Boolean(databaseUrl && databaseUrl.includes('sslmode=require')),
-    databaseUrlMasked: databaseUrl ? databaseUrl.replace(/:([^@]+)@/, ':*****@') : '',
+    host: process.env.PGHOST || parsedUrl?.hostname || '',
+    port: process.env.PGPORT || parsedUrl?.port || '5432',
+    user: process.env.PGUSER || decodeURIComponent(parsedUrl?.username || '') || 'postgres',
+    database: process.env.PGDATABASE || (parsedUrl?.pathname || '').replace(/^\//, '') || '',
+    hasPassword: Boolean(process.env.PGPASSWORD || parsedUrl?.password),
+    ssl:
+      process.env.PGSSL === 'true' ||
+      Boolean(databaseUrl && /sslmode=(require|prefer|verify)/i.test(databaseUrl)) ||
+      Boolean(parsedUrl && parsedUrl.hostname !== 'localhost' && parsedUrl.hostname !== '127.0.0.1'),
+    databaseUrlMasked: databaseUrl
+      ? databaseUrl.replace(/\/\/([^:@/]+):([^@]+)@/, '//$1:*****@')
+      : '',
   };
 }
 

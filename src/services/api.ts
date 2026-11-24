@@ -15,7 +15,8 @@ import { loadStoredData, persistAllData } from '../data/mockData';
 
 export interface DatabaseStatus {
   connected: boolean;
-  configured: boolean;
+  configured?: boolean;
+  status?: string;
   isStaticHosting?: boolean;
   serverTime?: string;
   version?: string;
@@ -116,7 +117,7 @@ async function safeParseJsonResponse<T = any>(res: Response): Promise<SafeJsonPa
 }
 
 /**
- * Consulta o status atual de conexão com o banco de dados PostgreSQL
+ * Consulta o status público mínimo de conexão com o banco de dados PostgreSQL
  */
 export async function fetchDatabaseStatus(): Promise<DatabaseStatus> {
   try {
@@ -126,6 +127,7 @@ export async function fetchDatabaseStatus(): Promise<DatabaseStatus> {
       return {
         connected: false,
         configured: false,
+        status: 'unavailable',
         isStaticHosting: parsed.isStaticHostingNoBackend,
         message: parsed.isStaticHostingNoBackend
           ? 'Backend Node.js/Express (server.ts) não encontrado neste domínio.'
@@ -136,13 +138,124 @@ export async function fetchDatabaseStatus(): Promise<DatabaseStatus> {
         hint: parsed.isStaticHostingNoBackend ? STATIC_HOSTING_HINT : undefined,
       };
     }
-    return parsed.data;
+    return {
+      ...parsed.data,
+      connected: Boolean(parsed.data.connected),
+      configured: parsed.data.configured ?? Boolean(parsed.data.connected),
+    };
   } catch (err: any) {
     return {
       connected: false,
       configured: false,
+      status: 'unavailable',
       message: 'Não foi possível se comunicar com o backend Express.',
       error: err.message || String(err),
+    };
+  }
+}
+
+/**
+ * Consulta o diagnóstico técnico completo do PostgreSQL (rota restrita a administrador autenticado)
+ */
+export async function fetchAdminDatabaseStatus(): Promise<DatabaseStatus> {
+  const token = getAuthToken();
+  if (!token) {
+    return fetchDatabaseStatus();
+  }
+  try {
+    const res = await fetch(buildApiUrl('/api/admin/db-status'), {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    });
+    const parsed = await safeParseJsonResponse<DatabaseStatus>(res);
+    if (res.status === 401 || res.status === 403) {
+      return fetchDatabaseStatus();
+    }
+    if (parsed.isStaticHostingNoBackend || !parsed.data || !parsed.ok) {
+      return fetchDatabaseStatus();
+    }
+    return parsed.data;
+  } catch {
+    return fetchDatabaseStatus();
+  }
+}
+
+export interface InitialSetupStatus {
+  needsSetup: boolean;
+  dbConnected: boolean;
+}
+
+export async function fetchInitialSetupStatus(): Promise<InitialSetupStatus> {
+  try {
+    const res = await fetch(buildApiUrl('/api/auth/setup-status'));
+    const parsed = await safeParseJsonResponse<InitialSetupStatus>(res);
+    if (parsed.ok && parsed.data) {
+      return {
+        needsSetup: Boolean(parsed.data.needsSetup),
+        dbConnected: Boolean(parsed.data.dbConnected),
+      };
+    }
+    return { needsSetup: false, dbConnected: false };
+  } catch {
+    return { needsSetup: false, dbConnected: false };
+  }
+}
+
+export interface SetupInitialAdminPayload {
+  name: string;
+  username: string;
+  password: string;
+  email?: string;
+  systemName?: string;
+  companyName?: string;
+}
+
+export interface SetupInitialAdminResponse {
+  success: boolean;
+  user?: User;
+  token?: string;
+  settings?: CompanySettings;
+  message?: string;
+  alreadyInitialized?: boolean;
+}
+
+export async function setupInitialAdminApi(
+  payload: SetupInitialAdminPayload
+): Promise<SetupInitialAdminResponse> {
+  try {
+    const res = await fetch(buildApiUrl('/api/auth/setup-admin'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const parsed = await safeParseJsonResponse<any>(res);
+    const data = parsed.data || {};
+    if (res.status === 409) {
+      return {
+        success: false,
+        alreadyInitialized: true,
+        message: data.message || 'O sistema já possui um administrador cadastrado.',
+      };
+    }
+    if (!res.ok || !data.success || !data.user) {
+      return {
+        success: false,
+        message: data.message || data.error || 'Não foi possível criar o administrador inicial.',
+      };
+    }
+    if (data.token) {
+      setAuthToken(data.token, true);
+    }
+    return {
+      success: true,
+      user: data.user,
+      token: data.token,
+      settings: data.settings,
+    };
+  } catch {
+    return {
+      success: false,
+      message: 'Falha de comunicação com o servidor ao configurar o administrador inicial.',
     };
   }
 }
@@ -801,7 +914,7 @@ export async function testDatabaseConnectionApi(params?: {
   try {
     const res = await fetch(buildApiUrl('/api/test-connection'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(params || {}),
     });
     const parsed = await safeParseJsonResponse(res);
@@ -874,12 +987,15 @@ export async function saveDatabaseConfigApi(params: {
 }
 
 export async function fetchRlsScriptApi(): Promise<string> {
-  const res = await fetch(buildApiUrl('/api/rls-script'));
+  const token = getAuthToken();
+  const res = await fetch(buildApiUrl('/api/rls-script'), {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
   const text = await res.text();
   const trimmed = text.trim();
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   if (!res.ok || contentType.includes('text/html') || trimmed.startsWith('<!') || trimmed.toLowerCase().startsWith('<html')) {
-    throw new Error('Backend Express indisponível para carregar /api/rls-script.');
+    throw new Error('Backend Express indisponível ou acesso não autorizado para /api/rls-script.');
   }
   return text;
 }
@@ -896,7 +1012,10 @@ export async function downloadDatabaseDumpApi(
   const filename = format === 'sql' ? `dump_benesaude_${filenameDate}.sql` : `backup_benesaude_${filenameDate}.json`;
 
   try {
-    const res = await fetch(buildApiUrl(`/api/db/dump-${format}`));
+    const token = getAuthToken();
+    const res = await fetch(buildApiUrl(`/api/db/dump-${format}`), {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (res.ok && !contentType.includes('text/html')) {
       const blob = await res.blob();

@@ -17,6 +17,7 @@ import {
   INITIAL_USERS,
   INITIAL_GUIDES,
   DEFAULT_COMPANY_SETTINGS,
+  EMPTY_PRODUCTION_COMPANY_SETTINGS,
   loadStoredData,
   persistAllData,
   resetStoredData,
@@ -105,6 +106,7 @@ import {
 import {
   loadInitialData,
   fetchDatabaseStatus,
+  fetchAdminDatabaseStatus,
   fetchCurrentSessionUserApi,
   saveClientApi,
   deleteClientApi,
@@ -119,6 +121,8 @@ import {
   setAuthToken,
   DatabaseStatus,
 } from "./services/api";
+
+const isProdBuild = Boolean(import.meta.env?.PROD);
 
 export default function App() {
   // Estado principal carregado do storage com persistência
@@ -141,12 +145,14 @@ export default function App() {
     };
   });
   const { clients, invoices, usages, plans, partners } = data;
-  const users = data.users || INITIAL_USERS;
-  const guides = data.guides || INITIAL_GUIDES;
+  const users = data.users || (isProdBuild ? [] : INITIAL_USERS);
+  const guides = data.guides || (isProdBuild ? [] : INITIAL_GUIDES);
 
   // Configurações do sistema e dados da empresa
   const [settings, setSettings] = useState<CompanySettings>(
-    () => data.settings || DEFAULT_COMPANY_SETTINGS,
+    () =>
+      data.settings ||
+      (isProdBuild ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS),
   );
 
   // Status da conexão com o banco de dados PostgreSQL
@@ -269,13 +275,13 @@ export default function App() {
       users:
         initData.users && initData.users.length > 0
           ? initData.users
-          : initData.isPostgres
+          : initData.isPostgres || isProdBuild
           ? []
           : INITIAL_USERS,
       guides:
         initData.guides && initData.guides.length > 0
           ? initData.guides
-          : initData.isPostgres
+          : initData.isPostgres || isProdBuild
           ? []
           : INITIAL_GUIDES,
     });
@@ -284,13 +290,21 @@ export default function App() {
     }
   };
 
+  const loadDbStatusForUser = async (user?: User | null) => {
+    if (user?.role === "developer") {
+      return fetchAdminDatabaseStatus();
+    }
+    return fetchDatabaseStatus();
+  };
+
   // Carregamento inicial via backend PostgreSQL com fallback
   useEffect(() => {
     let isMounted = true;
     (async () => {
       try {
+        const storedUser = getStoredCurrentUser();
         const [status, initData] = await Promise.all([
-          fetchDatabaseStatus(),
+          loadDbStatusForUser(storedUser),
           loadInitialData(),
         ]);
         if (isMounted) {
@@ -309,7 +323,7 @@ export default function App() {
   }, []);
 
   const handleRefreshDbStatus = async () => {
-    const s = await fetchDatabaseStatus();
+    const s = await loadDbStatusForUser(currentUser);
     setDbStatus(s);
   };
 
@@ -495,12 +509,16 @@ export default function App() {
     setIsSwitchUserModalOpen(false);
     setCurrentTab(getFirstPermittedTab(user) || "clients");
 
-    // Reidrata os dados autorizados com o Bearer Token da sessão recém-autenticada
+    // Reidrata os dados autorizados e o diagnóstico de banco (se developer) com o Bearer Token recém-autenticado
     try {
-      const initData = await loadInitialData();
+      const [initData, status] = await Promise.all([
+        loadInitialData(),
+        loadDbStatusForUser(user),
+      ]);
       if (initData) {
         applyBootstrapData(initData);
       }
+      setDbStatus(status);
     } catch (err) {
       console.warn("Aviso ao carregar dados após login:", err);
     }
@@ -1076,17 +1094,21 @@ export default function App() {
         "Deseja restaurar as configurações padrão da empresa e do sistema?",
       )
     ) {
-      setSettings(DEFAULT_COMPANY_SETTINGS);
+      const targetDefaults = isProdBuild
+        ? EMPTY_PRODUCTION_COMPANY_SETTINGS
+        : DEFAULT_COMPANY_SETTINGS;
+      setSettings(targetDefaults);
       setData((prev) => ({
         ...prev,
-        settings: DEFAULT_COMPANY_SETTINGS,
+        settings: targetDefaults,
       }));
-      saveSettingsApi(DEFAULT_COMPANY_SETTINGS);
+      saveSettingsApi(targetDefaults);
       showToast("Configurações padrão restauradas.");
     }
   };
 
   const handleResetData = () => {
+    if (isProdBuild) return;
     if (
       window.confirm(
         "Atenção: Isso irá restaurar a base de demonstração inicial no navegador. Continuar?",
@@ -1440,8 +1462,13 @@ export default function App() {
               <ShieldCheck className="w-4 h-4 text-sky-600" />
             )}
             <span>
-              {settings.systemName} · {settings.companyName} · CNPJ:{" "}
-              {settings.cnpj}
+              {[
+                settings.systemName || 'Sistema de Gestão',
+                settings.companyName,
+                settings.cnpj ? `CNPJ: ${settings.cnpj}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
           </div>
 
@@ -1457,17 +1484,25 @@ export default function App() {
                 : "Atendente"}
               )
             </span>
-            <span className="text-slate-300">|</span>
-            <button
-              onClick={handleResetData}
-              className="inline-flex items-center gap-1.5 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-              title="Restaurar base de testes inicial"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Restaurar Demonstração</span>
-            </button>
-            <span className="text-slate-300">|</span>
-            <span>Atendimento: {settings.whatsapp || settings.phone}</span>
+            {!isProdBuild && (
+              <>
+                <span className="text-slate-300">|</span>
+                <button
+                  onClick={handleResetData}
+                  className="inline-flex items-center gap-1.5 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                  title="Restaurar base de testes inicial"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Restaurar Demonstração</span>
+                </button>
+              </>
+            )}
+            {(settings.whatsapp || settings.phone) && (
+              <>
+                <span className="text-slate-300">|</span>
+                <span>Atendimento: {settings.whatsapp || settings.phone}</span>
+              </>
+            )}
           </div>
         </div>
       </footer>

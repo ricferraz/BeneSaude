@@ -53,6 +53,32 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
 };
 
 /**
+ * Configurações limpas e neutras para ambiente de produção (sem dados fictícios)
+ */
+export const EMPTY_PRODUCTION_COMPANY_SETTINGS: CompanySettings = {
+  systemName: 'Sistema de Gestão',
+  companyName: '',
+  tradeName: '',
+  cnpj: '',
+  phone: '',
+  whatsapp: '',
+  email: '',
+  pixKeyType: 'email',
+  pixKey: '',
+  address: {
+    street: '',
+    number: '',
+    complement: '',
+    neighborhood: '',
+    city: '',
+    state: '',
+    cep: '',
+  },
+  logoUrl: '',
+  whatsappBillingTemplate: DEFAULT_WHATSAPP_BILLING_TEMPLATE,
+};
+
+/**
  * Usuários Iniciais do Sistema com Perfis e Permissões Granulares (RBAC)
  */
 export const INITIAL_USERS: User[] = [
@@ -775,6 +801,20 @@ const STORAGE_KEYS = {
 };
 
 export const loadStoredData = () => {
+  const isProdBuild =
+    typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.PROD);
+
+  const emptyProductionState = () => ({
+    clients: [] as Client[],
+    invoices: [] as Invoice[],
+    usages: [] as BenefitUsage[],
+    plans: [] as Plan[],
+    partners: [] as Partner[],
+    settings: EMPTY_PRODUCTION_COMPANY_SETTINGS,
+    users: [] as User[],
+    guides: [] as MedicalGuide[],
+  });
+
   try {
     const rawClients = localStorage.getItem(STORAGE_KEYS.CLIENTS);
     const rawInvoices = localStorage.getItem(STORAGE_KEYS.INVOICES);
@@ -785,25 +825,40 @@ export const loadStoredData = () => {
     const rawUsers = localStorage.getItem(STORAGE_KEYS.USERS);
     const rawGuides = localStorage.getItem(STORAGE_KEYS.GUIDES);
 
-    const parsedClients: Client[] = rawClients ? JSON.parse(rawClients) : INITIAL_CLIENTS;
+    const parsedClients: Client[] = rawClients
+      ? JSON.parse(rawClients)
+      : isProdBuild
+      ? []
+      : INITIAL_CLIENTS;
     const clientsWithCodes = parsedClients.map((c, idx) => {
       if (c.clientCode && c.clientCode.trim()) return c;
       return { ...c, clientCode: (1001 + idx).toString() };
     });
 
-    const parsedSettings: CompanySettings = rawSettings ? JSON.parse(rawSettings) : DEFAULT_COMPANY_SETTINGS;
+    const parsedSettings: CompanySettings = rawSettings
+      ? JSON.parse(rawSettings)
+      : isProdBuild
+      ? EMPTY_PRODUCTION_COMPANY_SETTINGS
+      : DEFAULT_COMPANY_SETTINGS;
+
     if (!parsedSettings.pixKeyType) {
       parsedSettings.pixKeyType = parsedSettings.pixKey?.includes('@') ? 'email' : 'cnpj';
     }
-    if (!parsedSettings.pixKey || parsedSettings.pixKey === '12345678000190' || parsedSettings.pixKey === '48.912.345/0001-89') {
-      parsedSettings.pixKey = DEFAULT_COMPANY_SETTINGS.pixKey;
-      parsedSettings.pixKeyType = DEFAULT_COMPANY_SETTINGS.pixKeyType;
-    }
-    if (parsedSettings.cnpj === '48.912.345/0001-89') {
-      parsedSettings.cnpj = '48.912.345/0001-48';
+    if (!isProdBuild) {
+      if (!parsedSettings.pixKey || parsedSettings.pixKey === '12345678000190' || parsedSettings.pixKey === '48.912.345/0001-89') {
+        parsedSettings.pixKey = DEFAULT_COMPANY_SETTINGS.pixKey;
+        parsedSettings.pixKeyType = DEFAULT_COMPANY_SETTINGS.pixKeyType;
+      }
+      if (parsedSettings.cnpj === '48.912.345/0001-89') {
+        parsedSettings.cnpj = '48.912.345/0001-48';
+      }
     }
 
-    const parsedInvoices: Invoice[] = rawInvoices ? JSON.parse(rawInvoices) : INITIAL_INVOICES;
+    const parsedInvoices: Invoice[] = rawInvoices
+      ? JSON.parse(rawInvoices)
+      : isProdBuild
+      ? []
+      : INITIAL_INVOICES;
     const invoicesWithBoleto = parsedInvoices.map((inv, idx) => {
       const client = clientsWithCodes.find((c) => c.id === inv.clientId);
       const clientCode = client?.clientCode || getClientCode(inv.clientId || '1001');
@@ -817,43 +872,60 @@ export const loadStoredData = () => {
       };
     });
 
-    const parsedPartners: Partner[] = rawPartners ? JSON.parse(rawPartners) : INITIAL_PARTNERS;
-    // Assegura que todos os parceiros tenham a lista de especialidades
-    const partnersWithSpecialties = parsedPartners.map((p) => {
-      if (p.specialties && p.specialties.length > 0) return p;
-      const initialMatch = INITIAL_PARTNERS.find((ip) => ip.id === p.id);
-      if (initialMatch && initialMatch.specialties) {
-        return { ...p, specialties: initialMatch.specialties };
-      }
-      return {
-        ...p,
-        specialties: [
-          {
-            id: `spec_${p.id}_1`,
-            name: `${p.name} - Atendimento Geral`,
-            category: p.category,
-            costPrice: 50.00,
-            privatePrice: 180.00,
-            memberPrice: 70.00,
-          },
-        ],
-      };
-    });
+    const parsedPartners: Partner[] = rawPartners
+      ? JSON.parse(rawPartners)
+      : isProdBuild
+      ? []
+      : INITIAL_PARTNERS;
+    // Em desenvolvimento, assegura especialidades de demonstração; em produção preserva exatamente o cadastro real
+    const partnersWithSpecialties = isProdBuild
+      ? parsedPartners.map((p) => ({ ...p, specialties: Array.isArray(p.specialties) ? p.specialties : [] }))
+      : parsedPartners.map((p) => {
+          if (p.specialties && p.specialties.length > 0) return p;
+          const initialMatch = INITIAL_PARTNERS.find((ip) => ip.id === p.id);
+          if (initialMatch && initialMatch.specialties) {
+            return { ...p, specialties: initialMatch.specialties };
+          }
+          return {
+            ...p,
+            specialties: [
+              {
+                id: `spec_${p.id}_1`,
+                name: `${p.name} - Atendimento Geral`,
+                category: p.category,
+                costPrice: 50.00,
+                privatePrice: 180.00,
+                memberPrice: 70.00,
+              },
+            ],
+          };
+        });
 
-    const parsedUsers: User[] = rawUsers ? JSON.parse(rawUsers) : INITIAL_USERS;
-    const parsedGuides: MedicalGuide[] = rawGuides ? JSON.parse(rawGuides) : INITIAL_GUIDES;
+    const parsedUsers: User[] = rawUsers
+      ? JSON.parse(rawUsers)
+      : isProdBuild
+      ? []
+      : INITIAL_USERS;
+    const parsedGuides: MedicalGuide[] = rawGuides
+      ? JSON.parse(rawGuides)
+      : isProdBuild
+      ? []
+      : INITIAL_GUIDES;
 
     return {
       clients: clientsWithCodes,
       invoices: invoicesWithBoleto,
-      usages: rawUsages ? JSON.parse(rawUsages) : INITIAL_USAGES,
-      plans: rawPlans ? JSON.parse(rawPlans) : INITIAL_PLANS,
+      usages: rawUsages ? JSON.parse(rawUsages) : isProdBuild ? [] : INITIAL_USAGES,
+      plans: rawPlans ? JSON.parse(rawPlans) : isProdBuild ? [] : INITIAL_PLANS,
       partners: partnersWithSpecialties,
       settings: parsedSettings,
       users: parsedUsers,
       guides: parsedGuides,
     };
   } catch {
+    if (isProdBuild) {
+      return emptyProductionState();
+    }
     return {
       clients: INITIAL_CLIENTS,
       invoices: INITIAL_INVOICES,

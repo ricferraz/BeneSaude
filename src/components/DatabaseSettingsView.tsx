@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   DatabaseStatus,
   testDatabaseConnectionApi,
@@ -20,6 +20,8 @@ interface DatabaseSettingsViewProps {
   showToast: (msg: string) => void;
   fallbackData?: DatabaseDumpData;
 }
+
+const isProdBuild = Boolean(import.meta.env?.PROD);
 
 export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
   dbStatus,
@@ -48,6 +50,19 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
     ssl: dbStatus?.config?.ssl || false,
     connectionString: '',
   });
+
+  useEffect(() => {
+    if (!showDbEditor && dbStatus?.config) {
+      setDbForm((prev) => ({
+        ...prev,
+        host: dbStatus.config?.host || prev.host,
+        port: dbStatus.config?.port || prev.port,
+        user: dbStatus.config?.user || prev.user,
+        database: dbStatus.config?.database || prev.database,
+        ssl: Boolean(dbStatus.config?.ssl),
+      }));
+    }
+  }, [dbStatus?.config, showDbEditor]);
   const [isTestingDb, setIsTestingDb] = useState(false);
   const [dbTestResult, setDbTestResult] = useState<{
     success: boolean;
@@ -320,24 +335,26 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              disabled={isSeeding}
-              onClick={async () => {
-                if (window.confirm('Deseja reinicializar o PostgreSQL com os dados padrão do sistema (seed)?')) {
-                  setIsSeeding(true);
-                  setSeedResult(null);
-                  const res = await triggerDatabaseSeedApi();
-                  setIsSeeding(false);
-                  setSeedResult(res.message);
-                  if (onRefreshDbStatus) onRefreshDbStatus();
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSeeding ? 'animate-spin' : ''}`} />
-              <span>{isSeeding ? 'Executando Seed...' : 'Carregar Seed'}</span>
-            </button>
+            {!isProdBuild && (
+              <button
+                type="button"
+                disabled={isSeeding}
+                onClick={async () => {
+                  if (window.confirm('Deseja reinicializar o PostgreSQL com os dados padrão do sistema (seed)?')) {
+                    setIsSeeding(true);
+                    setSeedResult(null);
+                    const res = await triggerDatabaseSeedApi();
+                    setIsSeeding(false);
+                    setSeedResult(res.message);
+                    if (onRefreshDbStatus) onRefreshDbStatus();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSeeding ? 'animate-spin' : ''}`} />
+                <span>{isSeeding ? 'Executando Seed...' : 'Carregar Seed'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -652,7 +669,12 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
             <ul className="text-[10px] text-slate-400 font-sans space-y-1 pt-1">
               <li>• Ao rodar localmente (<code>npm run dev</code>), o <code>localhost:5432</code> conecta na sua máquina.</li>
               <li>• Clique em <strong>"Alterar / Testar Outro Host"</strong> para testar qualquer IP externo.</li>
-              <li>• O backend executa migração automática (DDL) e carga inicial (Seed) assim que conectar.</li>
+              <li>
+                •{' '}
+                {isProdBuild
+                  ? 'Em produção, o backend cria apenas as tabelas (DDL) mantendo a base limpa sem dados fictícios.'
+                  : 'O backend executa migração automática (DDL) e carga inicial (Seed) assim que conectar.'}
+              </li>
             </ul>
           </div>
         </div>

@@ -35,13 +35,21 @@ export interface SeedExecutionResult {
 }
 
 export async function seedInitialDatabase(): Promise<SeedExecutionResult> {
+  if (process.env.NODE_ENV === 'production') {
+    return {
+      success: false,
+      message: 'Carga de dados de demonstração desabilitada em modo de produção.',
+      hasMutations: false,
+    };
+  }
+
   const db = getDb();
   const pool = getPool();
 
   if (!db || !pool) {
     return {
       success: false,
-      message: 'Banco de dados PostgreSQL não configurado no arquivo .env.',
+      message: 'Banco de dados PostgreSQL não configurado nas variáveis de ambiente.',
     };
   }
 

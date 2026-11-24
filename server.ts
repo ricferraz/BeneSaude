@@ -12,6 +12,7 @@ import {
   databaseUrl,
   ensureDatabaseTables,
   initializePool,
+  buildPgPoolConfig,
   getCurrentDbConfig,
   checkRlsStatus,
 } from './src/db/index';
@@ -55,6 +56,8 @@ import {
 import { eq, inArray, desc, sql, lt } from 'drizzle-orm';
 import {
   DEFAULT_COMPANY_SETTINGS,
+  EMPTY_PRODUCTION_COMPANY_SETTINGS,
+  DEFAULT_WHATSAPP_BILLING_TEMPLATE,
   INITIAL_PLANS,
   INITIAL_PARTNERS,
   INITIAL_CLIENTS,
@@ -86,7 +89,9 @@ import {
   generateGuideNumber,
 } from './src/utils/formatters';
 
-dotenv.config({ path: ['.env', '.env.local', '.env.example'] });
+dotenv.config({
+  path: process.env.NODE_ENV === 'production' ? ['.env', '.env.local'] : ['.env', '.env.local', '.env.example'],
+});
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -294,8 +299,8 @@ async function authenticateToken(req: Request, res: Response, next: () => void) 
     return next();
   }
 
-  // Fallback controlado apenas quando operando sem banco PostgreSQL conectado
-  if (!db) {
+  // Fallback controlado apenas em desenvolvimento sem banco PostgreSQL conectado
+  if (!db && !isProduction) {
     const legacyRole = req.headers['x-user-role'] as string;
     if (legacyRole && (legacyRole === 'admin' || legacyRole === 'supervisor' || legacyRole === 'attendant' || legacyRole === 'developer')) {
       (req as any).user = {
@@ -349,6 +354,27 @@ function requireRole(...roles: string[]) {
       error: `Acesso negado: esta operação é restrita para o perfil ${roles.join(' ou ')}.`,
     });
   };
+}
+
+/**
+ * Middleware estrito para rotas técnicas de administração do banco de dados
+ */
+function requireDeveloperOnly(req: Request, res: Response, next: () => void) {
+  const user = (req as any).user as (SessionTokenPayload & { active?: boolean }) | undefined;
+  if (!user) {
+    return res.status(401).json({ success: false, error: 'Usuário não autenticado.' });
+  }
+  if (user.active === false) {
+    return res.status(403).json({ success: false, revoked: true, code: 'USER_INACTIVE', error: 'Usuário inativo.' });
+  }
+  if (user.role === 'developer') {
+    return next();
+  }
+  return res.status(403).json({
+    success: false,
+    code: 'PERMISSION_DENIED',
+    error: 'Acesso negado: operação restrita ao administrador técnico do sistema.',
+  });
 }
 
 /**
@@ -653,14 +679,22 @@ async function auditSeedOutcome(
       const ok = await ensureDatabaseTables();
       if (ok) {
         console.log('Tabelas verificadas/criadas no PostgreSQL.');
-        const seedResult = await seedInitialDatabase();
-        await auditSeedOutcome(getDb(), null, seedResult, 'startup');
+        if (!isProduction) {
+          const seedResult = await seedInitialDatabase();
+          await auditSeedOutcome(getDb(), null, seedResult, 'startup');
+        } else {
+          console.log('Modo produção ativo: banco inicializado limpo, sem carga automática de dados fictícios.');
+        }
       }
     } catch (err) {
       console.warn('Aviso ao inicializar PostgreSQL (servidor continuará ativo):', err);
     }
   } else {
-    console.log('Nenhuma string DATABASE_URL informada. Servidor operando em modo híbrido com fallback.');
+    console.log(
+      isProduction
+        ? 'Aviso: nenhuma string DATABASE_URL informada em produção.'
+        : 'Nenhuma string DATABASE_URL informada. Servidor operando em modo híbrido com fallback.'
+    );
   }
 })();
 
@@ -668,7 +702,38 @@ async function auditSeedOutcome(
 // Rotas de Diagnóstico e Bootstrap
 // ---------------------------------------------------------------------------
 
+// Healthcheck público mínimo: não expõe host, porta, credenciais, versão, estatísticas ou erros internos
 app.get('/api/status', async (_req: Request, res: Response) => {
+  const db = getDb();
+  const pool = getPool();
+
+  if (!db || !pool) {
+    return res.json({
+      connected: false,
+      status: 'unavailable',
+    });
+  }
+
+  try {
+    const client = await pool.connect();
+    await client.query('SELECT 1');
+    client.release();
+
+    return res.json({
+      connected: true,
+      status: 'ok',
+    });
+  } catch (err: any) {
+    console.warn('[Status Check] PostgreSQL indisponível:', err?.code || err?.message || 'connection_error');
+    return res.json({
+      connected: false,
+      status: 'unavailable',
+    });
+  }
+});
+
+// Diagnóstico técnico detalhado do PostgreSQL restrito ao administrador técnico autenticado
+app.get('/api/admin/db-status', authenticateToken, requireDeveloperOnly, async (_req: Request, res: Response) => {
   const db = getDb();
   const pool = getPool();
   const currentConfig = getCurrentDbConfig();
@@ -678,7 +743,7 @@ app.get('/api/status', async (_req: Request, res: Response) => {
       connected: false,
       configured: false,
       config: currentConfig,
-      message: 'PostgreSQL não configurado no .env.',
+      message: 'PostgreSQL não configurado nas variáveis de ambiente.',
     });
   }
 
@@ -687,13 +752,13 @@ app.get('/api/status', async (_req: Request, res: Response) => {
     const result = await client.query('SELECT NOW() as current_time, version() as pg_version');
     client.release();
 
-    const [clientsCount, invoicesCount, rls] = await Promise.all([
-      db.select().from(clientsTable),
-      db.select().from(invoicesTable),
+    const [clientsCountRes, invoicesCountRes, rls] = await Promise.all([
+      pool.query('SELECT COUNT(*)::int AS count FROM clients'),
+      pool.query('SELECT COUNT(*)::int AS count FROM invoices'),
       checkRlsStatus(),
     ]);
 
-    res.json({
+    return res.json({
       connected: true,
       configured: true,
       config: currentConfig,
@@ -706,29 +771,29 @@ app.get('/api/status', async (_req: Request, res: Response) => {
         status: rls.enabled ? 'Protegido (RLS Ativo e Isolado)' : 'Configurado com RLS',
       },
       stats: {
-        clients: clientsCount.length,
-        invoices: invoicesCount.length,
+        clients: Number(clientsCountRes.rows[0]?.count || 0),
+        invoices: Number(invoicesCountRes.rows[0]?.count || 0),
       },
     });
   } catch (err: any) {
     const isLocalhost = databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1');
     const hint = isLocalhost
-      ? "O host está definido como 'localhost' (127.0.0.1). Como este ambiente de desenvolvimento executa na nuvem (Google Cloud Run), 'localhost' aponta para o próprio container web na nuvem e não para o seu computador físico. Quando você executar este projeto diretamente na sua máquina (via 'npm run dev'), ele conectará imediatamente no seu PostgreSQL local. Para conectar a partir desta nuvem agora, você pode usar o IP público/DNS do seu servidor com a porta 5432 liberada, usar um túnel seguro (ngrok tcp 5432), ou apontar para um PostgreSQL na nuvem (Supabase, Neon, etc.)."
+      ? "O host está definido como 'localhost' (127.0.0.1). Para ambientes em nuvem, utilize o host externo/pooler do servidor PostgreSQL."
       : undefined;
 
-    res.json({
+    return res.json({
       connected: false,
       configured: true,
       config: currentConfig,
-      error: err.message || String(err),
+      error: err?.message || 'Falha ao conectar no PostgreSQL.',
       hint,
       message: 'Falha ao conectar no host do PostgreSQL especificado.',
     });
   }
 });
 
-// Testa conexão com parâmetros customizados ou atuais
-app.post('/api/test-connection', async (req: Request, res: Response) => {
+// Testa conexão com parâmetros customizados ou atuais (restrito ao administrador técnico)
+app.post('/api/test-connection', authenticateToken, requireDeveloperOnly, async (req: Request, res: Response) => {
   const { host, port, user, password, database, ssl, connectionString } = req.body || {};
 
   let targetUrl = connectionString?.trim();
@@ -745,12 +810,12 @@ app.post('/api/test-connection', async (req: Request, res: Response) => {
     });
   }
 
-  const testPool = new pg.Pool({
-    connectionString: targetUrl,
-    ssl: ssl === true || targetUrl.includes('sslmode=require') ? { rejectUnauthorized: false } : undefined,
-    connectionTimeoutMillis: 5000,
-    max: 1,
-  });
+  const testPool = new pg.Pool(
+    buildPgPoolConfig(targetUrl, typeof ssl === 'boolean' ? ssl : undefined, {
+      connectionTimeoutMillis: 5000,
+      max: 1,
+    })
+  );
 
   try {
     const client = await testPool.connect();
@@ -771,7 +836,7 @@ app.post('/api/test-connection', async (req: Request, res: Response) => {
     try { await testPool.end(); } catch (_) {}
     const isLocalhost = targetUrl.includes('localhost') || targetUrl.includes('127.0.0.1');
     const hint = isLocalhost
-      ? "O host 'localhost' refere-se ao container na nuvem. Em execução local no seu computador ('npm run dev') o PostgreSQL local funcionará. Para a nuvem, utilize o IP externo/DDNS do seu servidor."
+      ? "O host 'localhost' refere-se ao próprio servidor onde a aplicação executa. Para banco remoto, utilize o host/IP externo."
       : undefined;
 
     res.json({
@@ -783,8 +848,8 @@ app.post('/api/test-connection', async (req: Request, res: Response) => {
   }
 });
 
-// Salva e aplica uma nova configuração de banco de dados
-app.post('/api/save-db-config', async (req: Request, res: Response) => {
+// Salva e aplica uma nova configuração de banco de dados (restrito ao administrador técnico)
+app.post('/api/save-db-config', authenticateToken, requireDeveloperOnly, async (req: Request, res: Response) => {
   const { host, port, user, password, database, ssl, connectionString } = req.body || {};
 
   let targetUrl = connectionString?.trim();
@@ -800,18 +865,18 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
 
   try {
     // 1. Testa a conexão primeiro
-    const testPool = new pg.Pool({
-      connectionString: targetUrl,
-      ssl: ssl === true || targetUrl.includes('sslmode=require') ? { rejectUnauthorized: false } : undefined,
-      connectionTimeoutMillis: 5000,
-      max: 1,
-    });
+    const testPool = new pg.Pool(
+      buildPgPoolConfig(targetUrl, typeof ssl === 'boolean' ? ssl : undefined, {
+        connectionTimeoutMillis: 5000,
+        max: 1,
+      })
+    );
     const client = await testPool.connect();
     client.release();
     await testPool.end();
 
     // 2. Aplica in-memory
-    initializePool(targetUrl);
+    initializePool(targetUrl, typeof ssl === 'boolean' ? ssl : undefined);
 
     // 3. Persiste no arquivo .env quando o sistema de arquivos permitir escrita
     let envPersisted = false;
@@ -833,11 +898,13 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
       console.warn('Aviso: não foi possível gravar .env em disco (ambiente cloud/read-only):', fsErr?.message || fsErr);
     }
 
-    // 4. Cria tabelas e executa seed se estiver vazio
+    // 4. Cria tabelas e executa seed apenas fora de produção
     await ensureDatabaseTables();
     const newDb = getDb();
-    await attachOptionalSessionUser(req, newDb);
-    const seedResult = await seedInitialDatabase();
+    let seedResult: SeedExecutionResult | null = null;
+    if (!isProduction) {
+      seedResult = await seedInitialDatabase();
+    }
     const appliedConfig = getCurrentDbConfig();
 
     await recordAuditLog(newDb, req, {
@@ -862,7 +929,9 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
         envPersisted,
       },
     });
-    await auditSeedOutcome(newDb, req, seedResult, 'db_config');
+    if (seedResult) {
+      await auditSeedOutcome(newDb, req, seedResult, 'db_config');
+    }
 
     res.json({
       success: true,
@@ -881,9 +950,13 @@ app.post('/api/save-db-config', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/seed', async (req: Request, res: Response) => {
-  const db = getDb();
-  await attachOptionalSessionUser(req, db);
+app.post('/api/seed', authenticateToken, requireDeveloperOnly, async (req: Request, res: Response) => {
+  if (isProduction) {
+    return res.status(403).json({
+      success: false,
+      message: 'A carga de dados de demonstração está bloqueada em ambiente de produção.',
+    });
+  }
   const result = await seedInitialDatabase();
   await auditSeedOutcome(getDb(), req, result, 'manual_api');
   res.json(result);
@@ -893,7 +966,7 @@ app.post('/api/seed', async (req: Request, res: Response) => {
 // Dump e Backup Completo do Banco de Dados PostgreSQL (Nuvem -> PC Local)
 // ---------------------------------------------------------------------------
 
-app.get('/api/db/dump-sql', async (_req: Request, res: Response) => {
+app.get('/api/db/dump-sql', authenticateToken, requireDeveloperOnly, async (_req: Request, res: Response) => {
   try {
     const db = getDb();
     let dumpData: DatabaseDumpData;
@@ -913,7 +986,7 @@ app.get('/api/db/dump-sql', async (_req: Request, res: Response) => {
         ]);
 
       dumpData = {
-        settings: (rawSettings[0] as any) || DEFAULT_COMPANY_SETTINGS,
+        settings: (rawSettings[0] as any) || (isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS),
         plans: rawPlans as any,
         partners: rawPartners as any,
         clients: rawClients as any,
@@ -924,8 +997,13 @@ app.get('/api/db/dump-sql', async (_req: Request, res: Response) => {
         guides: rawGuides as any,
         generatedAt: new Date().toISOString(),
         sourceHost: getCurrentDbConfig().host || 'Cloud PostgreSQL',
-        databaseName: getCurrentDbConfig().database || 'benesaude',
+        databaseName: getCurrentDbConfig().database || 'postgres',
       };
+    } else if (isProduction) {
+      return res.status(503).json({
+        success: false,
+        message: 'Banco de dados PostgreSQL não conectado.',
+      });
     } else {
       dumpData = {
         settings: DEFAULT_COMPANY_SETTINGS,
@@ -950,16 +1028,11 @@ app.get('/api/db/dump-sql', async (_req: Request, res: Response) => {
     res.setHeader('Content-Disposition', `attachment; filename="dump_benesaude_${filenameDate}.sql"`);
     return res.send(sqlScript);
   } catch (err: any) {
-    console.error('[Dump SQL Error]:', err);
-    return res.status(500).json({
-      success: false,
-      message: 'Falha ao gerar dump do banco de dados.',
-      error: err.message,
-    });
+    return sendSafeError(res, 500, err, 'Falha ao gerar dump do banco de dados.');
   }
 });
 
-app.get('/api/db/dump-json', async (_req: Request, res: Response) => {
+app.get('/api/db/dump-json', authenticateToken, requireDeveloperOnly, async (_req: Request, res: Response) => {
   try {
     const db = getDb();
     let dumpData: DatabaseDumpData;
@@ -979,7 +1052,7 @@ app.get('/api/db/dump-json', async (_req: Request, res: Response) => {
         ]);
 
       dumpData = {
-        settings: (rawSettings[0] as any) || DEFAULT_COMPANY_SETTINGS,
+        settings: (rawSettings[0] as any) || (isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS),
         plans: rawPlans as any,
         partners: rawPartners as any,
         clients: rawClients as any,
@@ -990,8 +1063,13 @@ app.get('/api/db/dump-json', async (_req: Request, res: Response) => {
         guides: rawGuides as any,
         generatedAt: new Date().toISOString(),
         sourceHost: getCurrentDbConfig().host || 'Cloud PostgreSQL',
-        databaseName: getCurrentDbConfig().database || 'benesaude',
+        databaseName: getCurrentDbConfig().database || 'postgres',
       };
+    } else if (isProduction) {
+      return res.status(503).json({
+        success: false,
+        message: 'Banco de dados PostgreSQL não conectado.',
+      });
     } else {
       dumpData = {
         settings: DEFAULT_COMPANY_SETTINGS,
@@ -1016,12 +1094,7 @@ app.get('/api/db/dump-json', async (_req: Request, res: Response) => {
     res.setHeader('Content-Disposition', `attachment; filename="backup_benesaude_${filenameDate}.json"`);
     return res.send(jsonContent);
   } catch (err: any) {
-    console.error('[Dump JSON Error]:', err);
-    return res.status(500).json({
-      success: false,
-      message: 'Falha ao exportar backup JSON.',
-      error: err.message,
-    });
+    return sendSafeError(res, 500, err, 'Falha ao exportar backup JSON.');
   }
 });
 
@@ -1104,9 +1177,10 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
         hasUserPermission(sessionUser, 'cashClosingGeneralView'))
   );
 
+  const defaultSettings = isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS;
+
   if (!db) {
-    const syncedFallback = syncClientsAndInvoicesStatus(INITIAL_CLIENTS, INITIAL_INVOICES);
-    if (!sessionUser) {
+    if (isProduction || !sessionUser) {
       return res.json({
         isPostgres: false,
         clients: [],
@@ -1114,11 +1188,12 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
         usages: [],
         plans: [],
         partners: [],
-        settings: DEFAULT_COMPANY_SETTINGS,
+        settings: defaultSettings,
         users: [],
         guides: [],
       });
     }
+    const syncedFallback = syncClientsAndInvoicesStatus(INITIAL_CLIENTS, INITIAL_INVOICES);
     const sanitizedFallbackUsers = sanitizeUsers(INITIAL_USERS);
     return res.json({
       isPostgres: false,
@@ -1127,7 +1202,7 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
       usages: canReadClients ? INITIAL_USAGES : [],
       plans: canReadPlans ? INITIAL_PLANS : [],
       partners: canReadPartners ? INITIAL_PARTNERS : [],
-      settings: DEFAULT_COMPANY_SETTINGS,
+      settings: defaultSettings,
       users: canReadAllUsers
         ? sanitizedFallbackUsers
         : sanitizedFallbackUsers.filter((u) => u.id === sessionUser!.userId),
@@ -1147,7 +1222,7 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
         usages: [],
         plans: [],
         partners: [],
-        settings: rawSettings[0] || DEFAULT_COMPANY_SETTINGS,
+        settings: rawSettings[0] || defaultSettings,
         users: [],
         guides: [],
       });
@@ -1210,7 +1285,7 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
       usages: canReadClients ? rawUsages : [],
       plans: canReadPlans ? rawPlans : [],
       partners: canReadPartners ? rawPartners : [],
-      settings: rawSettings[0] || DEFAULT_COMPANY_SETTINGS,
+      settings: rawSettings[0] || defaultSettings,
       users: canReadAllUsers
         ? sanitizedDbUsers
         : sanitizedDbUsers.filter((u) => u.id === sessionUser!.userId),
@@ -1614,11 +1689,12 @@ app.put('/api/invoices/:id', authenticateToken, requirePermission('billingSettle
 
 app.get('/api/settings', async (_req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.json(DEFAULT_COMPANY_SETTINGS);
+  const defaultSettings = isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS;
+  if (!db) return res.json(defaultSettings);
 
   try {
     const list = await db.select().from(companySettingsTable).limit(1);
-    res.json(list[0] || DEFAULT_COMPANY_SETTINGS);
+    res.json(list[0] || defaultSettings);
   } catch (err) {
     return sendSafeError(res, 500, err, 'Falha ao consultar configurações.');
   }
@@ -1691,12 +1767,12 @@ app.post('/api/settings', authenticateToken, requirePermission('systemSettings')
 
 app.get('/api/plans', async (_req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.json(INITIAL_PLANS);
+  if (!db) return res.json(isProduction ? [] : INITIAL_PLANS);
   try {
     const list = await db.select().from(plansTable);
     res.json(list);
   } catch (err) {
-    res.status(500).json({ error: String(err) });
+    return sendSafeError(res, 500, err, 'Falha ao consultar planos.');
   }
 });
 
@@ -1815,23 +1891,23 @@ app.delete('/api/plans/:id', authenticateToken, requirePermission('plansManage')
 
 app.get('/api/partners', async (_req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.json(INITIAL_PARTNERS);
+  if (!db) return res.json(isProduction ? [] : INITIAL_PARTNERS);
   try {
     const list = await db.select().from(partnersTable);
     res.json(list);
   } catch (err) {
-    res.status(500).json({ error: String(err) });
+    return sendSafeError(res, 500, err, 'Falha ao consultar credenciados.');
   }
 });
 
 app.get('/api/usages', async (_req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.json(INITIAL_USAGES);
+  if (!db) return res.json(isProduction ? [] : INITIAL_USAGES);
   try {
     const list = await db.select().from(benefitUsagesTable);
     res.json(list);
   } catch (err) {
-    res.status(500).json({ error: String(err) });
+    return sendSafeError(res, 500, err, 'Falha ao consultar utilizações.');
   }
 });
 
@@ -1846,6 +1922,207 @@ interface LoginAttemptRecord {
 const loginAttemptsMap = new Map<string, LoginAttemptRecord>();
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_TIME_MS = 5 * 60 * 1000; // 5 minutos de bloqueio
+
+// Verifica se o banco está limpo (0 usuários) e precisa de cadastro do administrador inicial
+app.get('/api/auth/setup-status', async (_req: Request, res: Response) => {
+  const db = getDb();
+  const pool = getPool();
+  if (!db || !pool) {
+    return res.json({ needsSetup: false, dbConnected: false });
+  }
+
+  try {
+    const result = await pool.query('SELECT COUNT(*)::int AS count FROM users');
+    const userCount = Number(result.rows[0]?.count ?? 0);
+    return res.json({
+      needsSetup: userCount === 0,
+      dbConnected: true,
+    });
+  } catch (err) {
+    console.warn('[Setup Status] Erro ao verificar inicialização:', (err as any)?.message || err);
+    return res.json({ needsSetup: false, dbConnected: false });
+  }
+});
+
+// Cria o administrador inicial quando o banco de dados ainda não possui nenhum usuário
+app.post('/api/auth/setup-admin', async (req: Request, res: Response) => {
+  const db = getDb();
+  const pool = getPool();
+  if (!db || !pool) {
+    return res.status(503).json({
+      success: false,
+      message: 'Banco de dados PostgreSQL indisponível. Verifique a conexão antes de inicializar o sistema.',
+    });
+  }
+
+  const { name, username, password, email, systemName, companyName } = req.body || {};
+
+  const cleanName = typeof name === 'string' ? name.trim() : '';
+  const cleanUsername = typeof username === 'string' ? username.trim().toLowerCase() : '';
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const cleanSystemName = typeof systemName === 'string' ? systemName.trim() : '';
+  const cleanCompanyName = typeof companyName === 'string' ? companyName.trim() : '';
+  const rawPassword = typeof password === 'string' ? password : '';
+
+  if (cleanName.length < 2 || cleanName.length > 120) {
+    return res.status(400).json({
+      success: false,
+      message: 'Informe o nome completo do administrador (entre 2 e 120 caracteres).',
+    });
+  }
+
+  if (!/^[a-z0-9._-]{3,40}$/.test(cleanUsername)) {
+    return res.status(400).json({
+      success: false,
+      message: 'O login deve ter entre 3 e 40 caracteres (apenas letras, números, ponto, traço ou sublinhado).',
+    });
+  }
+
+  if (rawPassword.length < 6 || rawPassword.length > 128) {
+    return res.status(400).json({
+      success: false,
+      message: 'A senha inicial deve ter entre 6 e 128 caracteres.',
+    });
+  }
+
+  if (cleanEmail && (cleanEmail.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail))) {
+    return res.status(400).json({
+      success: false,
+      message: 'Informe um endereço de e-mail válido ou deixe o campo em branco.',
+    });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Bloqueio consultivo transacional para impedir criação concorrente de múltiplos administradores iniciais
+    await client.query('SELECT pg_advisory_xact_lock(948271635)');
+
+    const countRes = await client.query('SELECT COUNT(*)::int AS count FROM users');
+    const existingCount = Number(countRes.rows[0]?.count ?? 0);
+    if (existingCount > 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        success: false,
+        message: 'O sistema já foi inicializado com um administrador. Utilize a tela de login.',
+      });
+    }
+
+    const hashedPassword = await hashPassword(rawPassword);
+    const nowIso = new Date().toISOString();
+    const userId = `usr_admin_${Date.now()}`;
+
+    await client.query(
+      `INSERT INTO users (id, name, username, password, role, email, phone, active, avatar_url, permissions, last_login_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11)`,
+      [
+        userId,
+        cleanName,
+        cleanUsername,
+        hashedPassword,
+        'developer',
+        cleanEmail,
+        '',
+        true,
+        '',
+        JSON.stringify(DEFAULT_DEVELOPER_PERMISSIONS),
+        nowIso,
+      ]
+    );
+
+    const settingsCountRes = await client.query('SELECT COUNT(*)::int AS count FROM company_settings');
+    let appliedSettings = {
+      ...EMPTY_PRODUCTION_COMPANY_SETTINGS,
+      systemName: cleanSystemName || EMPTY_PRODUCTION_COMPANY_SETTINGS.systemName,
+      companyName: cleanCompanyName || cleanSystemName || '',
+      tradeName: cleanSystemName || '',
+      email: cleanEmail,
+      whatsappBillingTemplate: DEFAULT_WHATSAPP_BILLING_TEMPLATE,
+    };
+
+    if (Number(settingsCountRes.rows[0]?.count ?? 0) === 0) {
+      await client.query(
+        `INSERT INTO company_settings (id, system_name, company_name, trade_name, cnpj, phone, whatsapp, email, pix_key_type, pix_key, address, logo_url, whatsapp_billing_template)
+         VALUES ('default', $1, $2, $3, '', '', '', $4, 'email', '', $5::jsonb, '', $6)`,
+        [
+          appliedSettings.systemName,
+          appliedSettings.companyName,
+          appliedSettings.tradeName,
+          appliedSettings.email,
+          JSON.stringify(appliedSettings.address),
+          appliedSettings.whatsappBillingTemplate,
+        ]
+      );
+    } else {
+      const existingSettingsRes = await client.query('SELECT * FROM company_settings LIMIT 1');
+      if (existingSettingsRes.rows[0]) {
+        const row = existingSettingsRes.rows[0];
+        appliedSettings = {
+          systemName: row.system_name || appliedSettings.systemName,
+          companyName: row.company_name || '',
+          tradeName: row.trade_name || '',
+          cnpj: row.cnpj || '',
+          phone: row.phone || '',
+          whatsapp: row.whatsapp || '',
+          email: row.email || '',
+          pixKeyType: row.pix_key_type || 'email',
+          pixKey: row.pix_key || '',
+          address: row.address || EMPTY_PRODUCTION_COMPANY_SETTINGS.address,
+          logoUrl: row.logo_url || '',
+          whatsappBillingTemplate: row.whatsapp_billing_template || DEFAULT_WHATSAPP_BILLING_TEMPLATE,
+        };
+      }
+    }
+
+    await client.query('COMMIT');
+
+    const createdUser = {
+      id: userId,
+      name: cleanName,
+      username: cleanUsername,
+      role: 'developer' as const,
+      email: cleanEmail,
+      phone: '',
+      active: true,
+      avatarUrl: '',
+      permissions: DEFAULT_DEVELOPER_PERMISSIONS,
+      lastLoginAt: nowIso,
+      createdAt: nowIso,
+    };
+
+    await recordAuditLog(db, req, {
+      module: 'users',
+      action: 'create',
+      entityId: userId,
+      entityLabel: `${cleanName} (@${cleanUsername})`,
+      summary: `Configuração inicial concluída: administrador principal ${cleanName} (@${cleanUsername}) criado`,
+      beforeData: null,
+      afterData: sanitizeUser(createdUser),
+      actor: {
+        userId,
+        name: cleanName,
+        username: cleanUsername,
+        role: 'developer',
+      },
+    });
+
+    const token = createSessionToken(createdUser);
+
+    return res.status(201).json({
+      success: true,
+      user: sanitizeUser(createdUser),
+      token,
+      settings: appliedSettings,
+    });
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (_) {}
+    return sendSafeError(res, 500, err, 'Não foi possível concluir a configuração inicial do administrador.');
+  } finally {
+    client.release();
+  }
+});
 
 app.post('/api/auth/login', async (req: Request, res: Response) => {
   const db = getDb();
@@ -1923,6 +2200,11 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
         .from(usersTable)
         .where(sql`lower(${usersTable.username}) = ${loginKey}`);
       user = users[0];
+    } else if (isProduction) {
+      return res.status(503).json({
+        success: false,
+        message: 'Banco de dados indisponível no momento. Tente novamente em instantes.',
+      });
     } else {
       user = INITIAL_USERS.find((u) => u.username.toLowerCase() === loginKey);
     }
@@ -2133,10 +2415,10 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
       token,
     });
   } catch (err) {
+    console.error('[Auth Login Error]:', (err as any)?.message || err);
     res.status(500).json({
       success: false,
       message: 'Erro interno no servidor de autenticação.',
-      error: String(err),
     });
   }
 });
@@ -2161,9 +2443,11 @@ app.get('/api/auth/me', authenticateToken, async (req: Request, res: Response) =
       }
       return res.json({ success: true, user: sanitizeUser(rows[0]) });
     }
-    const mem = INITIAL_USERS.find((u) => u.id === authUser.userId);
-    if (mem) {
-      return res.json({ success: true, user: sanitizeUser(mem) });
+    if (!isProduction) {
+      const mem = INITIAL_USERS.find((u) => u.id === authUser.userId);
+      if (mem) {
+        return res.json({ success: true, user: sanitizeUser(mem) });
+      }
     }
     return res.json({
       success: true,
@@ -2200,6 +2484,11 @@ app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
         .from(usersTable)
         .where(sql`lower(${usersTable.username}) = ${supervisorKey}`);
       user = users[0];
+    } else if (isProduction) {
+      return res.status(503).json({
+        success: false,
+        message: 'Banco de dados indisponível para validar supervisor.',
+      });
     } else {
       user = INITIAL_USERS.find((u) => u.username.toLowerCase() === supervisorKey);
     }
@@ -2346,15 +2635,17 @@ app.get('/api/users', authenticateToken, async (req: Request, res: Response) => 
   );
 
   if (!db) {
+    if (isProduction) return res.json([]);
     const sanitized = sanitizeUsers(INITIAL_USERS);
     return res.json(canReadAll ? sanitized : sanitized.filter((u) => u.id === authUser?.userId));
   }
   try {
     const list = await db.select().from(usersTable);
-    const sanitized = sanitizeUsers((list.length > 0 ? list : INITIAL_USERS) as any[]);
+    const sourceList = list.length > 0 || isProduction ? list : INITIAL_USERS;
+    const sanitized = sanitizeUsers(sourceList as any[]);
     res.json(canReadAll ? sanitized : sanitized.filter((u) => u.id === authUser?.userId));
   } catch (err) {
-    res.status(500).json({ error: String(err) });
+    return sendSafeError(res, 500, err, 'Falha ao consultar usuários.');
   }
 });
 
@@ -2666,7 +2957,7 @@ app.get(
   ),
   async (_req: Request, res: Response) => {
     const db = getDb();
-    if (!db) return res.json(INITIAL_GUIDES);
+    if (!db) return res.json(isProduction ? [] : INITIAL_GUIDES);
     try {
       const list = await db.select().from(medicalGuidesTable).orderBy(desc(medicalGuidesTable.createdAt));
       res.json(list);
@@ -3690,6 +3981,12 @@ async function resolveEffectiveSessionUser(
       } catch {
         // Fallback para payload do token apenas em erro transitório de leitura
       }
+    } else if (isProduction) {
+      effective = {
+        ...effective,
+        active: false,
+        notFound: true,
+      };
     } else {
       const memUser = INITIAL_USERS.find((u) => u.id === authUser.userId);
       if (memUser) {
@@ -3930,7 +4227,7 @@ app.post('/api/cash-closings', authenticateToken, async (req: Request, res: Resp
 // Script RLS para Supabase SQL Editor
 // ---------------------------------------------------------------------------
 
-app.get('/api/rls-script', (_req: Request, res: Response) => {
+app.get('/api/rls-script', authenticateToken, requireDeveloperOnly, (_req: Request, res: Response) => {
   try {
     const scriptPath = path.resolve(process.cwd(), 'supabase-rls-hardening.sql');
     if (fs.existsSync(scriptPath)) {
@@ -3939,7 +4236,8 @@ app.get('/api/rls-script', (_req: Request, res: Response) => {
     }
     return res.status(404).send('-- Script não encontrado.');
   } catch (err: any) {
-    return res.status(500).send(`-- Erro ao carregar script: ${err.message}`);
+    console.error('[RLS Script Error]:', err?.message || err);
+    return res.status(500).send('-- Erro ao carregar script.');
   }
 });
 

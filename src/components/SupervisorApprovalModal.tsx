@@ -20,6 +20,8 @@ interface SupervisorApprovalModalProps {
   }) => void;
 }
 
+const isProdBuild = Boolean(import.meta.env?.PROD);
+
 export const SupervisorApprovalModal: React.FC<SupervisorApprovalModalProps> = ({
   currentUser,
   users,
@@ -31,11 +33,12 @@ export const SupervisorApprovalModal: React.FC<SupervisorApprovalModalProps> = (
 }) => {
   // Lista todos os usuários ativos com permissão de supervisor/admin ou guidesAuthorizeOverdue
   const eligibleSupervisors = useMemo(() => {
-    const sourceList = users && users.length > 0 ? users : INITIAL_USERS;
+    const sourceList = users && users.length > 0 ? users : isProdBuild ? [] : INITIAL_USERS;
     const filtered = sourceList.filter(
       (u) =>
         u.active !== false &&
-        (u.role === 'admin' ||
+        (u.role === 'developer' ||
+          u.role === 'admin' ||
           u.role === 'supervisor' ||
           u.permissions?.guidesAuthorizeOverdue === true)
     );
@@ -96,44 +99,49 @@ export const SupervisorApprovalModal: React.FC<SupervisorApprovalModalProps> = (
         return;
       }
 
-      // Fallback local caso o backend não responda ou em modo offline
-      const allUsersToCheck = users && users.length > 0 ? users : INITIAL_USERS;
-      const localMatch = allUsersToCheck.find(
-        (u) =>
-          u.username.toLowerCase() === targetUsername.toLowerCase() &&
-          u.password === password &&
-          (u.role === 'admin' || u.role === 'supervisor' || u.permissions?.guidesAuthorizeOverdue)
-      );
+      // Fallback local somente fora de produção
+      if (!isProdBuild) {
+        const allUsersToCheck = users && users.length > 0 ? users : INITIAL_USERS;
+        const localMatch = allUsersToCheck.find(
+          (u) =>
+            u.username.toLowerCase() === targetUsername.toLowerCase() &&
+            u.password === password &&
+            (u.role === 'developer' || u.role === 'admin' || u.role === 'supervisor' || u.permissions?.guidesAuthorizeOverdue)
+        );
 
-      if (localMatch) {
-        onApproved({
-          authorizedByUserId: localMatch.id,
-          authorizedByUserName: localMatch.name,
-          authorizedAt: getCurrentDateTimeBR(),
-          overrideJustification: justification.trim(),
-        });
-      } else {
-        setError(res.message || `Senha inválida para o supervisor ${selectedSupervisor.name}.`);
+        if (localMatch) {
+          onApproved({
+            authorizedByUserId: localMatch.id,
+            authorizedByUserName: localMatch.name,
+            authorizedAt: getCurrentDateTimeBR(),
+            overrideJustification: justification.trim(),
+          });
+          return;
+        }
       }
+
+      setError(res.message || `Senha inválida para o supervisor ${selectedSupervisor.name}.`);
     } catch {
-      const allUsersToCheck = users && users.length > 0 ? users : INITIAL_USERS;
-      const localMatch = allUsersToCheck.find(
-        (u) =>
-          u.username.toLowerCase() === targetUsername.toLowerCase() &&
-          u.password === password &&
-          (u.role === 'admin' || u.role === 'supervisor' || u.permissions?.guidesAuthorizeOverdue)
-      );
+      if (!isProdBuild) {
+        const allUsersToCheck = users && users.length > 0 ? users : INITIAL_USERS;
+        const localMatch = allUsersToCheck.find(
+          (u) =>
+            u.username.toLowerCase() === targetUsername.toLowerCase() &&
+            u.password === password &&
+            (u.role === 'developer' || u.role === 'admin' || u.role === 'supervisor' || u.permissions?.guidesAuthorizeOverdue)
+        );
 
-      if (localMatch) {
-        onApproved({
-          authorizedByUserId: localMatch.id,
-          authorizedByUserName: localMatch.name,
-          authorizedAt: getCurrentDateTimeBR(),
-          overrideJustification: justification.trim(),
-        });
-      } else {
-        setError(`Falha ao validar senha do supervisor ${selectedSupervisor.name}.`);
+        if (localMatch) {
+          onApproved({
+            authorizedByUserId: localMatch.id,
+            authorizedByUserName: localMatch.name,
+            authorizedAt: getCurrentDateTimeBR(),
+            overrideJustification: justification.trim(),
+          });
+          return;
+        }
       }
+      setError(`Falha ao validar senha do supervisor ${selectedSupervisor.name}.`);
     } finally {
       setIsLoading(false);
     }
