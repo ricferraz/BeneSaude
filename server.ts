@@ -1,6 +1,5 @@
 import express, { Request, Response } from 'express';
 import http from 'http';
-import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -3952,6 +3951,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
 
   if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
