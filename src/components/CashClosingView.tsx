@@ -23,6 +23,7 @@ import {
 import { fetchCashClosingsApi, createCashClosingApi } from '../services/api';
 import { triggerNativePrint } from '../utils/printPdf';
 import { PrintableModalPortal } from './PrintableModalPortal';
+import { PrintOrientationToggle, usePrintOrientation } from './PrintOrientationToggle';
 import {
   Wallet,
   Calendar,
@@ -118,6 +119,7 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
   const [isSubmittingClose, setIsSubmittingClose] = useState<boolean>(false);
 
   // Modal de relatório detalhado / impressão A4
+  const [reportOrientation, setReportOrientation] = usePrintOrientation('cash_closing');
   const [reportModal, setReportModal] = useState<ReportModalData | null>(null);
 
   // Garante isolamento quando trocar de usuário sem permissão geral
@@ -1362,18 +1364,26 @@ export const CashClosingView: React.FC<CashClosingViewProps> = ({
       {/* Modal de Relatório Detalhado e Impressão A4 */}
       {reportModal && (
         <PrintableModalPortal
+          orientation={reportOrientation}
           overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
-          cardClassName="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col"
+          cardClassName={`bg-white rounded-2xl w-full p-6 shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col transition-[max-width] duration-200 ${
+            reportOrientation === 'landscape' ? 'max-w-6xl' : 'max-w-4xl'
+          }`}
         >
             {/* Barra de ações (oculta na impressão) */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4 print:hidden shrink-0">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 mb-4 print:hidden shrink-0">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">{reportModal.title}</h3>
                 <p className="text-[11px] text-slate-500">
                   Período: {reportModal.periodLabel} · {reportModal.operatorLabel}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto justify-end">
+                <PrintOrientationToggle
+                  value={reportOrientation}
+                  onChange={setReportOrientation}
+                  compact
+                />
                 <button
                   type="button"
                   onClick={() =>

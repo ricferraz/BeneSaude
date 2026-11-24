@@ -3,6 +3,7 @@ import { CompanySettings } from '../types';
 import { formatCurrency, formatCPF, formatDateTimeBR } from '../utils/formatters';
 import { triggerNativePrint } from '../utils/printPdf';
 import { PrintableModalPortal } from './PrintableModalPortal';
+import { PrintOrientationToggle, usePrintOrientation } from './PrintOrientationToggle';
 import { Receipt, Printer, X, ShieldCheck, CheckCircle2, FileText } from 'lucide-react';
 
 export interface PaymentReceiptData {
@@ -30,7 +31,10 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
   onClose,
 }) => {
   const [printFormat, setPrintFormat] = useState<'a4' | 'thermal'>('thermal');
+  const [a4Orientation, setA4Orientation] = usePrintOrientation('receipt');
   const printAreaRef = useRef<HTMLDivElement>(null);
+
+  const effectiveOrientation = printFormat === 'a4' ? a4Orientation : 'portrait';
 
   const systemName = settings?.systemName || 'BeneSaúde Card';
   const companyName = settings?.companyName || 'BeneSaúde Benefícios & Saúde Suplementar';
@@ -46,8 +50,11 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
 
   return (
     <PrintableModalPortal
+      orientation={effectiveOrientation}
       overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
-      cardClassName="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200"
+      cardClassName={`bg-white rounded-2xl w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200 transition-[max-width] duration-200 ${
+        printFormat === 'a4' && a4Orientation === 'landscape' ? 'max-w-4xl' : 'max-w-2xl'
+      }`}
     >
         {/* Header do Modal */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4 print:hidden">
@@ -73,8 +80,8 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
         </div>
 
         {/* Seletor de Formato de Impressão */}
-        <div className="flex items-center justify-between mb-4 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs print:hidden">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs print:hidden">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-slate-700">Formato de Saída:</span>
             <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
               <button
@@ -102,11 +109,18 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
                 <span>Página Padrão A4</span>
               </button>
             </div>
+            {printFormat === 'a4' && (
+              <PrintOrientationToggle
+                value={a4Orientation}
+                onChange={setA4Orientation}
+                compact
+              />
+            )}
           </div>
           <button
             type="button"
             onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow-sm transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow-sm transition-all cursor-pointer whitespace-nowrap"
           >
             <Printer className="w-4 h-4" />
             <span>Imprimir Recibo</span>
@@ -190,7 +204,9 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({
               data-print-content="true"
               data-print-format="a4"
               ref={printAreaRef}
-              className="w-full max-w-xl bg-white p-8 shadow-md border border-slate-200 text-xs text-slate-800 space-y-5 print:max-w-none print:w-full print:shadow-none print:border-none print:p-0"
+              className={`w-full bg-white p-8 shadow-md border border-slate-200 text-xs text-slate-800 space-y-5 print:max-w-none print:w-full print:shadow-none print:border-none print:p-0 ${
+                a4Orientation === 'landscape' ? 'max-w-3xl' : 'max-w-xl'
+              }`}
             >
               <div className="flex justify-between items-start pb-4 border-b border-slate-200">
                 <div>

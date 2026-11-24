@@ -4,6 +4,7 @@ import { DigitalCardItem } from './DigitalCardItem';
 import { exportElementToPdf, triggerNativePrint } from '../utils/printPdf';
 import { getClientCode, canAccessBillingModule } from '../utils/formatters';
 import { PrintableModalPortal } from './PrintableModalPortal';
+import { PrintOrientationToggle, usePrintOrientation } from './PrintOrientationToggle';
 import { X, User, Users, Printer, CheckCircle, XCircle, Download, Loader2, ShieldAlert, Sparkles } from 'lucide-react';
 
 interface DigitalCardModalProps {
@@ -28,6 +29,7 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
   // 0: Titular, >0: dependente pelo índice
   const [selectedPersonIndex, setSelectedPersonIndex] = useState<number>(0);
   const [showScannerResult, setShowScannerResult] = useState<boolean>(false);
+  const [orientation, setOrientation] = usePrintOrientation('card_single');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
 
   const isTitular = selectedPersonIndex === 0;
@@ -56,7 +58,7 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
         const safeName = currentPatientName.toLowerCase().replace(/[^a-z0-9]/g, '_');
         await exportElementToPdf('single-digital-card-container', {
           filename: `identificacao_${safeName}_${Date.now()}`,
-          orientation: 'portrait',
+          orientation,
           scale: 2,
           marginMm: 8,
           autoPrint: true,
@@ -76,7 +78,7 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
       const safeName = currentPatientName.toLowerCase().replace(/[^a-z0-9]/g, '_');
       await exportElementToPdf('single-digital-card-container', {
         filename: `identificacao_${safeName}_${Date.now()}`,
-        orientation: 'portrait',
+        orientation,
         scale: 2,
         marginMm: 8,
       });
@@ -87,8 +89,11 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
 
   return (
     <PrintableModalPortal
+      orientation={orientation}
       overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
-      cardClassName="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200"
+      cardClassName={`bg-white rounded-2xl w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200 transition-[max-width] duration-200 ${
+        orientation === 'landscape' ? 'max-w-xl' : 'max-w-lg'
+      }`}
     >
         {/* Header do Modal */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5 print:hidden">
@@ -303,8 +308,13 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
           </div>
         )}
 
-        {/* Rodapé de Ações com Salvar PDF e Imprimir Funcionais */}
-        <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 print:hidden">
+        {/* Rodapé de Ações com Orientação, Salvar PDF e Imprimir Funcionais */}
+        <div className="mt-6 pt-4 border-t border-slate-100 space-y-3 print:hidden">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Orientação da Página:</span>
+            <PrintOrientationToggle value={orientation} onChange={setOrientation} compact />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -351,6 +361,7 @@ export const DigitalCardModal: React.FC<DigitalCardModalProps> = ({
           >
             Fechar
           </button>
+          </div>
         </div>
     </PrintableModalPortal>
   );

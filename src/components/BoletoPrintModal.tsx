@@ -4,6 +4,7 @@ import { QRCodeDisplay } from './QRCodeDisplay';
 import { formatCurrency, formatDateBR, generatePixCode, generateBoletoCode } from '../utils/formatters';
 import { exportElementToPdf, triggerNativePrint } from '../utils/printPdf';
 import { PrintableModalPortal } from './PrintableModalPortal';
+import { PrintOrientationToggle, usePrintOrientation } from './PrintOrientationToggle';
 import {
   X, Printer, ShieldCheck, Smartphone, Copy, Calendar,
   User, Users, Scissors, Layers, CheckCircle2, FileText,
@@ -27,6 +28,7 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
 }) => {
   // Formato de exibição: 'carnet' (Carnê compacto, múltiplos por folha) ou 'guide' (Guia completa individual)
   const [printFormat, setPrintFormat] = useState<'carnet' | 'guide'>('carnet');
+  const [orientation, setOrientation] = usePrintOrientation('boletos');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
@@ -47,7 +49,7 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
         const filename = `imprimir_boletos_${printFormat}_${invoices.length}faturas_${Date.now()}`;
         await exportElementToPdf('printable-boletos-content', {
           filename,
-          orientation: 'portrait',
+          orientation,
           scale: 2,
           marginMm: 6,
           autoPrint: true,
@@ -68,7 +70,7 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
       const filename = `boletos_${printFormat}_${invoices.length}faturas_${Date.now()}`;
       await exportElementToPdf('printable-boletos-content', {
         filename,
-        orientation: 'portrait',
+        orientation,
         scale: 2,
         marginMm: 6,
       });
@@ -87,8 +89,11 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
 
   return (
     <PrintableModalPortal
+      orientation={orientation}
       overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 bg-slate-900/70 backdrop-blur-xs overflow-y-auto"
-      cardClassName="bg-white rounded-2xl max-w-4xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 my-4 max-h-[95vh] flex flex-col"
+      cardClassName={`bg-white rounded-2xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 my-4 max-h-[95vh] flex flex-col transition-[max-width] duration-200 ${
+        orientation === 'landscape' ? 'max-w-5xl' : 'max-w-4xl'
+      }`}
     >
         {/* Header de Ações (oculto na impressão) */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-200 shrink-0 print:hidden gap-3 mb-4">
@@ -144,6 +149,9 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
                 <span>Guia Completa</span>
               </button>
             </div>
+
+            {/* Alternador de Orientação (Retrato / Paisagem) */}
+            <PrintOrientationToggle value={orientation} onChange={setOrientation} />
 
             {/* Botão de Salvar em PDF Real (.pdf) */}
             <button
@@ -518,6 +526,10 @@ export const BoletoPrintModal: React.FC<BoletoPrintModalProps> = ({
           <div className="text-xs text-slate-500">
             Total selecionado: <strong className="text-slate-900">{invoices.length} documento(s)</strong> no formato{' '}
             <span className="font-bold text-sky-700">{printFormat === 'carnet' ? 'Carnê Compacto' : 'Guia Individual'}</span>
+            {' · '}
+            <span className="font-semibold text-slate-700">
+              {orientation === 'landscape' ? 'Paisagem' : 'Retrato'}
+            </span>
           </div>
 
           <div className="flex items-center gap-2 self-end sm:self-auto">

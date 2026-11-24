@@ -3,6 +3,7 @@ import { QRCodeDisplay } from './QRCodeDisplay';
 import { formatCPF } from '../utils/formatters';
 import { exportElementToPdf, triggerNativePrint } from '../utils/printPdf';
 import { PrintableModalPortal } from './PrintableModalPortal';
+import { PrintOrientationToggle, usePrintOrientation } from './PrintOrientationToggle';
 import { X, Printer, ShieldCheck, Wifi, Download, Loader2 } from 'lucide-react';
 import { CompanySettings } from '../types';
 
@@ -29,6 +30,7 @@ export const CardPrintModal: React.FC<CardPrintModalProps> = ({
   settings,
   onClose,
 }) => {
+  const [orientation, setOrientation] = usePrintOrientation('cards_batch');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const systemName = settings?.systemName || 'BeneSaúde Card';
@@ -45,7 +47,7 @@ export const CardPrintModal: React.FC<CardPrintModalProps> = ({
         const filename = `imprimir_carteirinhas_${cards.length}beneficiarios_${Date.now()}`;
         await exportElementToPdf('printable-cards-content', {
           filename,
-          orientation: 'portrait',
+          orientation,
           scale: 2,
           marginMm: 8,
           autoPrint: true,
@@ -65,7 +67,7 @@ export const CardPrintModal: React.FC<CardPrintModalProps> = ({
       const filename = `carteirinhas_${cards.length}beneficiarios_${Date.now()}`;
       await exportElementToPdf('printable-cards-content', {
         filename,
-        orientation: 'portrait',
+        orientation,
         scale: 2,
         marginMm: 8,
       });
@@ -78,8 +80,11 @@ export const CardPrintModal: React.FC<CardPrintModalProps> = ({
 
   return (
     <PrintableModalPortal
+      orientation={orientation}
       overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 bg-slate-900/70 backdrop-blur-xs overflow-y-auto"
-      cardClassName="bg-white rounded-2xl max-w-2xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 my-4 max-h-[95vh] flex flex-col"
+      cardClassName={`bg-white rounded-2xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 my-4 max-h-[95vh] flex flex-col transition-[max-width] duration-200 ${
+        orientation === 'landscape' ? 'max-w-5xl' : 'max-w-2xl'
+      }`}
     >
         {/* Header do Modal (oculto na impressão) */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-200 shrink-0 print:hidden mb-4 gap-3">
@@ -105,7 +110,8 @@ export const CardPrintModal: React.FC<CardPrintModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto justify-end">
+            <PrintOrientationToggle value={orientation} onChange={setOrientation} compact />
             {/* Botão de Salvar em PDF Real (.pdf) */}
             <button
               type="button"
@@ -160,15 +166,26 @@ export const CardPrintModal: React.FC<CardPrintModalProps> = ({
         <div
           id="printable-cards-content"
           data-print-content="true"
-          className="flex-1 overflow-y-auto space-y-6 pr-1 pb-6 print:overflow-visible print:space-y-8 bg-white"
+          className="flex-1 overflow-y-auto pr-1 pb-6 print:overflow-visible bg-white"
         >
+          <div
+            className={
+              orientation === 'landscape'
+                ? 'grid grid-cols-1 md:grid-cols-2 gap-6 print:grid-cols-2 print:gap-6'
+                : 'space-y-6 print:space-y-8'
+            }
+          >
           {cards.map((c, idx) => {
             const isBlocked = c.status === 'overdue' || c.status === 'blocked';
 
             return (
               <div
                 key={c.cardNumber || idx}
-                className="max-w-md mx-auto print:max-w-none print:mx-0 print:break-inside-avoid print:py-4"
+                className={
+                  orientation === 'landscape'
+                    ? 'w-full print:break-inside-avoid print:py-2'
+                    : 'max-w-md mx-auto print:max-w-none print:mx-0 print:break-inside-avoid print:py-4'
+                }
               >
                 {/* Cartão Estilizado Frente com altura mínima garantida */}
                 <div
@@ -288,12 +305,17 @@ export const CardPrintModal: React.FC<CardPrintModalProps> = ({
               </div>
             );
           })}
+          </div>
         </div>
 
         {/* Rodapé de Ações (oculto na impressão) */}
         <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between shrink-0 print:hidden mt-4 gap-3">
           <div className="text-xs text-slate-500">
             Total a imprimir: <strong className="text-slate-900">{cards.length} carteirinha(s)</strong>
+            {' · '}
+            <span className="font-semibold text-slate-700">
+              {orientation === 'landscape' ? 'Paisagem' : 'Retrato'}
+            </span>
           </div>
 
           <div className="flex items-center gap-2 self-end sm:self-auto">

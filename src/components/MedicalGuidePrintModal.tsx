@@ -10,6 +10,7 @@ import { exportElementToPdf, triggerNativePrint } from '../utils/printPdf';
 import { Printer, X, ShieldCheck, CheckCircle2, Download, Loader2 } from 'lucide-react';
 import { QRCodeDisplay } from './QRCodeDisplay';
 import { PrintableModalPortal } from './PrintableModalPortal';
+import { PrintOrientationToggle, usePrintOrientation } from './PrintOrientationToggle';
 
 interface MedicalGuidePrintModalProps {
   guide: MedicalGuide;
@@ -23,6 +24,7 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
   onClose,
 }) => {
   const printAreaRef = useRef<HTMLDivElement>(null);
+  const [orientation, setOrientation] = usePrintOrientation('medical_guide');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const systemName = settings?.systemName || 'BeneSaúde Card';
@@ -43,7 +45,7 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
       if (!printed) {
         await exportElementToPdf('printable-guide-content', {
           filename: `guia_${safeGuideFileCode}`,
-          orientation: 'portrait',
+          orientation,
           scale: 2,
           marginMm: 8,
           autoPrint: true,
@@ -62,7 +64,7 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
     try {
       await exportElementToPdf('printable-guide-content', {
         filename: `guia_${safeGuideFileCode}`,
-        orientation: 'portrait',
+        orientation,
         scale: 2,
         marginMm: 8,
       });
@@ -80,8 +82,11 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
 
   return (
     <PrintableModalPortal
+      orientation={orientation}
       overlayClassName="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
-      cardClassName="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200 max-h-[95vh] flex flex-col"
+      cardClassName={`bg-white rounded-2xl w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200 max-h-[95vh] flex flex-col transition-[max-width] duration-200 ${
+        orientation === 'landscape' ? 'max-w-5xl' : 'max-w-4xl'
+      }`}
     >
         {/* Header Modal com Botões Salvar PDF e Imprimir */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200 mb-4 shrink-0 print:hidden">
@@ -99,7 +104,8 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 self-end sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto justify-end">
+            <PrintOrientationToggle value={orientation} onChange={setOrientation} />
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -152,7 +158,9 @@ export const MedicalGuidePrintModal: React.FC<MedicalGuidePrintModalProps> = ({
             id="printable-guide-content"
             data-print-content="true"
             ref={printAreaRef}
-            className="w-full max-w-3xl bg-white p-8 sm:p-12 shadow-md border border-slate-300 text-slate-900 font-sans text-xs leading-relaxed print:shadow-none print:border-none print:p-0 print:max-w-none print:w-full"
+            className={`w-full bg-white p-8 sm:p-12 shadow-md border border-slate-300 text-slate-900 font-sans text-xs leading-relaxed print:shadow-none print:border-none print:p-0 print:max-w-none print:w-full ${
+              orientation === 'landscape' ? 'max-w-4xl' : 'max-w-3xl'
+            }`}
           >
             {/* Topo Oficial Timbrado */}
             <div className="flex items-start justify-between pb-6 border-b-2 border-slate-900">
