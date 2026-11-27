@@ -164,6 +164,7 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       CREATE TABLE IF NOT EXISTS company_settings (
         id VARCHAR(64) PRIMARY KEY DEFAULT 'default',
         system_name TEXT NOT NULL DEFAULT 'BeneSaúde Card',
+        app_short_name VARCHAR(40) DEFAULT '',
         company_name TEXT NOT NULL,
         trade_name TEXT,
         cnpj VARCHAR(25) NOT NULL,
@@ -174,6 +175,8 @@ export async function ensureDatabaseTables(): Promise<boolean> {
         pix_key TEXT NOT NULL,
         address JSONB NOT NULL,
         logo_url TEXT DEFAULT '',
+        app_icon_url TEXT DEFAULT '',
+        app_icons JSONB,
         whatsapp_billing_template TEXT,
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
@@ -401,6 +404,9 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       ALTER TABLE dependents ADD COLUMN IF NOT EXISTS promoted_to_client_id VARCHAR(64);
       ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS ip_address VARCHAR(64);
       ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS user_agent TEXT;
+      ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS app_short_name VARCHAR(40) DEFAULT '';
+      ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS app_icon_url TEXT DEFAULT '';
+      ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS app_icons JSONB;
 
       -- Ampliação automática e idempotente de colunas VARCHAR legadas (previne erro "value too long for type character varying(15)")
       DO $$

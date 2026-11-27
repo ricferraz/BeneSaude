@@ -1321,8 +1321,11 @@ const AUDIT_FIELD_LABELS_PT: Record<string, string> = {
   city: 'Cidade',
   specialties: 'Especialidades/Preços',
   systemName: 'Nome do Sistema',
+  appShortName: 'Nome Curto do App',
   companyName: 'Razão Social',
   tradeName: 'Nome Fantasia',
+  appIconUrl: 'Ícone do Aplicativo',
+  appIcons: 'Ícones PWA Gerados',
   cnpj: 'CNPJ',
   pixKeyType: 'Tipo Chave Pix',
   pixKey: 'Chave Pix',
@@ -1370,6 +1373,16 @@ export const sanitizeAuditSnapshot = (data: any): Record<string, any> | null => 
     if (SENSITIVE_AUDIT_KEYS.has(key)) continue;
     if (key === 'logoUrl') {
       sanitized[key] = val ? '[Logotipo Configurado]' : '';
+      continue;
+    }
+    if (key === 'appIconUrl') {
+      sanitized[key] = val ? '[Ícone do App Configurado]' : '';
+      continue;
+    }
+    if (key === 'appIcons') {
+      sanitized[key] = val && typeof val === 'object' && (val as any).version
+        ? `[Ícones PWA v${(val as any).version}]`
+        : '';
       continue;
     }
     if (key === 'dependents' && Array.isArray(val)) {

@@ -8,7 +8,7 @@ import {
   timestamp,
   jsonb,
 } from 'drizzle-orm/pg-core';
-import { Address, PartnerSpecialtyPrice, UserPermissions, MedicalGuideItem, CashReceiptItem } from '../types';
+import { Address, AppBrandIcons, PartnerSpecialtyPrice, UserPermissions, MedicalGuideItem, CashReceiptItem } from '../types';
 
 /**
  * Usuários e Permissões de Acesso (RBAC)
@@ -34,6 +34,7 @@ export const usersTable = pgTable('users', {
 export const companySettingsTable = pgTable('company_settings', {
   id: varchar('id', { length: 64 }).primaryKey().default('default'),
   systemName: text('system_name').notNull().default('BeneSaúde Card'),
+  appShortName: varchar('app_short_name', { length: 40 }).default(''),
   companyName: text('company_name').notNull(),
   tradeName: text('trade_name'),
   cnpj: varchar('cnpj', { length: 25 }).notNull(),
@@ -44,6 +45,8 @@ export const companySettingsTable = pgTable('company_settings', {
   pixKey: text('pix_key').notNull(),
   address: jsonb('address').$type<Address>().notNull(),
   logoUrl: text('logo_url').default(''),
+  appIconUrl: text('app_icon_url').default(''),
+  appIcons: jsonb('app_icons').$type<AppBrandIcons | null>(),
   whatsappBillingTemplate: text('whatsapp_billing_template'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
 });

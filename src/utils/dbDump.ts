@@ -91,6 +91,7 @@ export function generateSqlDump(data: DatabaseDumpData): string {
   lines.push(`CREATE TABLE IF NOT EXISTS company_settings (
   id VARCHAR(64) PRIMARY KEY DEFAULT 'default',
   system_name TEXT NOT NULL DEFAULT 'BeneSaúde Card',
+  app_short_name VARCHAR(40) DEFAULT '',
   company_name TEXT NOT NULL,
   trade_name TEXT,
   cnpj VARCHAR(25) NOT NULL,
@@ -101,6 +102,8 @@ export function generateSqlDump(data: DatabaseDumpData): string {
   pix_key TEXT NOT NULL,
   address JSONB NOT NULL,
   logo_url TEXT DEFAULT '',
+  app_icon_url TEXT DEFAULT '',
+  app_icons JSONB,
   whatsapp_billing_template TEXT,
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );`);
@@ -295,10 +298,11 @@ export function generateSqlDump(data: DatabaseDumpData): string {
   if (data.settings) {
     const s = data.settings;
     lines.push('-- Tabela: company_settings');
-    lines.push(`INSERT INTO company_settings (id, system_name, company_name, trade_name, cnpj, phone, whatsapp, email, pix_key_type, pix_key, address, logo_url, whatsapp_billing_template)
-VALUES ('default', ${sqlVal(s.systemName)}, ${sqlVal(s.companyName)}, ${sqlVal(s.tradeName || s.systemName)}, ${sqlVal(s.cnpj)}, ${sqlVal(s.phone)}, ${sqlVal(s.whatsapp)}, ${sqlVal(s.email)}, ${sqlVal(s.pixKeyType || 'email')}, ${sqlVal(s.pixKey)}, ${sqlVal(s.address)}, ${sqlVal(s.logoUrl || '')}, ${sqlVal(s.whatsappBillingTemplate || '')})
+    lines.push(`INSERT INTO company_settings (id, system_name, app_short_name, company_name, trade_name, cnpj, phone, whatsapp, email, pix_key_type, pix_key, address, logo_url, app_icon_url, app_icons, whatsapp_billing_template)
+VALUES ('default', ${sqlVal(s.systemName)}, ${sqlVal(s.appShortName || '')}, ${sqlVal(s.companyName)}, ${sqlVal(s.tradeName || s.systemName)}, ${sqlVal(s.cnpj)}, ${sqlVal(s.phone)}, ${sqlVal(s.whatsapp)}, ${sqlVal(s.email)}, ${sqlVal(s.pixKeyType || 'email')}, ${sqlVal(s.pixKey)}, ${sqlVal(s.address)}, ${sqlVal(s.logoUrl || '')}, ${sqlVal(s.appIconUrl || '')}, ${sqlVal(s.appIcons || null)}, ${sqlVal(s.whatsappBillingTemplate || '')})
 ON CONFLICT (id) DO UPDATE SET
   system_name = EXCLUDED.system_name,
+  app_short_name = EXCLUDED.app_short_name,
   company_name = EXCLUDED.company_name,
   trade_name = EXCLUDED.trade_name,
   cnpj = EXCLUDED.cnpj,
@@ -309,6 +313,8 @@ ON CONFLICT (id) DO UPDATE SET
   pix_key = EXCLUDED.pix_key,
   address = EXCLUDED.address,
   logo_url = EXCLUDED.logo_url,
+  app_icon_url = EXCLUDED.app_icon_url,
+  app_icons = EXCLUDED.app_icons,
   whatsapp_billing_template = EXCLUDED.whatsapp_billing_template,
   updated_at = NOW();`);
     lines.push('');

@@ -31,6 +31,7 @@ Equipe *{cartao}*`;
 
 export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   systemName: 'BeneSaúde Card',
+  appShortName: '',
   companyName: 'BeneSaúde Benefícios & Saúde Suplementar Ltda',
   tradeName: 'BeneSaúde Card',
   cnpj: '48.912.345/0001-48',
@@ -49,6 +50,8 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
     cep: '01310-100',
   },
   logoUrl: '',
+  appIconUrl: '',
+  appIcons: null,
   whatsappBillingTemplate: DEFAULT_WHATSAPP_BILLING_TEMPLATE,
 };
 
@@ -57,6 +60,7 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
  */
 export const EMPTY_PRODUCTION_COMPANY_SETTINGS: CompanySettings = {
   systemName: 'Sistema de Gestão',
+  appShortName: '',
   companyName: '',
   tradeName: '',
   cnpj: '',
@@ -75,6 +79,8 @@ export const EMPTY_PRODUCTION_COMPANY_SETTINGS: CompanySettings = {
     cep: '',
   },
   logoUrl: '',
+  appIconUrl: '',
+  appIcons: null,
   whatsappBillingTemplate: DEFAULT_WHATSAPP_BILLING_TEMPLATE,
 };
 

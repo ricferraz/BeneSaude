@@ -1,13 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { CompanySettings, PixKeyType } from '../types';
 import { formatCPF, formatPhone, formatWhatsAppBillingMessage } from '../utils/formatters';
 import { buildOfficialPixPayload } from '../utils/pixOfficial';
+import { deriveAppShortName, generateBrandIconsFromSource } from '../utils/branding';
 import { DEFAULT_WHATSAPP_BILLING_TEMPLATE } from '../data/mockData';
 import {
   Building2, Image as ImageIcon, Upload, Link as LinkIcon,
   Save, RefreshCw, CheckCircle2, Phone, Mail, MapPin,
   FileText, ShieldCheck, Smartphone, QrCode, Trash2,
-  MessageSquare, Sparkles, RotateCcw, AlertTriangle, KeyRound
+  MessageSquare, Sparkles, RotateCcw, AlertTriangle, KeyRound,
+  AppWindow, Globe
 } from 'lucide-react';
 
 interface CompanySettingsViewProps {
@@ -23,13 +25,32 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
 }) => {
   const [formData, setFormData] = useState<CompanySettings>({
     ...settings,
+    appShortName: settings.appShortName || '',
+    appIconUrl: settings.appIconUrl || '',
+    appIcons: settings.appIcons || null,
     pixKeyType: settings.pixKeyType || 'cnpj',
     whatsappBillingTemplate: settings.whatsappBillingTemplate || DEFAULT_WHATSAPP_BILLING_TEMPLATE,
   });
   const [logoInputType, setLogoInputType] = useState<'upload' | 'url'>('upload');
   const [urlInput, setUrlInput] = useState<string>(settings.logoUrl || '');
+  const [appIconInputType, setAppIconInputType] = useState<'upload' | 'url'>('upload');
+  const [appIconUrlInput, setAppIconUrlInput] = useState<string>(settings.appIconUrl || '');
+  const [isGeneratingIcons, setIsGeneratingIcons] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [inlineMessage, setInlineMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
+
+  useEffect(() => {
+    setFormData({
+      ...settings,
+      appShortName: settings.appShortName || '',
+      appIconUrl: settings.appIconUrl || '',
+      appIcons: settings.appIcons || null,
+      pixKeyType: settings.pixKeyType || 'cnpj',
+      whatsappBillingTemplate: settings.whatsappBillingTemplate || DEFAULT_WHATSAPP_BILLING_TEMPLATE,
+    });
+    setUrlInput(settings.logoUrl || '');
+    setAppIconUrlInput(settings.appIconUrl || '');
+  }, [settings]);
 
 
   const handleInsertVariable = (variable: string) => {
@@ -85,11 +106,60 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
     }
   };
 
+  // Manipulador de upload do ícone dedicado do aplicativo (Favicon / PWA)
+  const handleAppIconUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setInlineMessage({
+        text: 'Por favor, selecione uma imagem válida para o ícone (PNG, JPG, SVG ou WEBP).',
+        type: 'error',
+      });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const result = event.target?.result as string;
+      if (result) {
+        setFormData((prev) => ({
+          ...prev,
+          appIconUrl: result,
+          appIcons: null,
+        }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Aplicar URL manual do ícone dedicado do aplicativo
+  const handleApplyAppIconUrl = () => {
+    if (appIconUrlInput.trim()) {
+      setFormData((prev) => ({
+        ...prev,
+        appIconUrl: appIconUrlInput.trim(),
+        appIcons: null,
+      }));
+    }
+  };
+
+  // Remover ícone dedicado (volta a herdar o logotipo da empresa automaticamente)
+  const handleRemoveAppIcon = () => {
+    setFormData((prev) => ({
+      ...prev,
+      appIconUrl: '',
+      appIcons: null,
+    }));
+    setAppIconUrlInput('');
+  };
+
   // Remover logo
   const handleRemoveLogo = () => {
     setFormData((prev) => ({
       ...prev,
       logoUrl: '',
+      appIcons: prev.appIconUrl ? prev.appIcons : null,
     }));
     setUrlInput('');
   };
@@ -104,11 +174,46 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
     return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12, 14)}`;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const effectiveAppIconSource = (formData.appIconUrl || '').trim() || (formData.logoUrl || '').trim();
+  const autoShortName = deriveAppShortName(formData.systemName);
+  const effectiveShortName = deriveAppShortName(formData.systemName, formData.appShortName);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveSettings(formData);
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 3500);
+    setIsGeneratingIcons(true);
+    try {
+      const iconSource = (formData.appIconUrl || '').trim() || (formData.logoUrl || '').trim();
+      const previousIconSource = (settings.appIconUrl || '').trim() || (settings.logoUrl || '').trim();
+      let computedAppIcons = formData.appIcons || null;
+
+      if (!iconSource) {
+        computedAppIcons = null;
+      } else if (!computedAppIcons || iconSource !== previousIconSource) {
+        computedAppIcons = await generateBrandIconsFromSource(iconSource);
+        if (!computedAppIcons && /^https?:\/\//i.test(iconSource)) {
+          setInlineMessage({
+            text: 'Configurações salvas. Observação: o endereço externo da imagem bloqueou a conversão automática para PNG — para melhor compatibilidade na instalação em celulares, prefira fazer upload do arquivo.',
+            type: 'info',
+          });
+        }
+      }
+
+      const payload: CompanySettings = {
+        ...formData,
+        systemName: formData.systemName.trim(),
+        appShortName: (formData.appShortName || '').trim(),
+        logoUrl: (formData.logoUrl || '').trim(),
+        appIconUrl: (formData.appIconUrl || '').trim(),
+        appIcons: computedAppIcons,
+      };
+
+      setFormData(payload);
+      onSaveSettings(payload);
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 3500);
+    } finally {
+      setIsGeneratingIcons(false);
+    }
   };
 
   return (
@@ -172,17 +277,23 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
 
           <button
             type="submit"
-            className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-xl transition-all cursor-pointer"
+            disabled={isGeneratingIcons}
+            className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-60 rounded-xl transition-all cursor-pointer"
           >
-            <Save className="w-4 h-4" />
-            <span>Salvar Configurações</span>
+            {isGeneratingIcons ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4" />
+            )}
+            <span>{isGeneratingIcons ? 'Processando ícones...' : 'Salvar Configurações'}</span>
           </button>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* COLUNA 1: LOGOTIPO & IDENTIDADE VISUAL */}
-        <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
+        {/* COLUNA 1: LOGOTIPO & ÍCONE DO APLICATIVO */}
+        <div className="space-y-6">
+          <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
           <div className="border-b border-slate-100 pb-3">
             <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
               <ImageIcon className="w-4 h-4 text-sky-600" />
@@ -293,6 +404,165 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
               </div>
             )}
           </div>
+          </div>
+
+          {/* Card: Ícone do Navegador e Aplicativo Instalado (PWA) */}
+          <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
+            <div className="border-b border-slate-100 pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                  <AppWindow className="w-4 h-4 text-sky-600" />
+                  <span>Ícone do Navegador & App</span>
+                </h4>
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                  {formData.appIconUrl
+                    ? 'Ícone separado'
+                    : formData.logoUrl
+                    ? 'Usando logotipo'
+                    : 'Padrão'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Opcional. Se não enviar um ícone separado, o sistema usa automaticamente o logotipo acima na aba do navegador e no aplicativo instalado.
+              </p>
+            </div>
+
+            {/* Pré-visualização ao vivo: Aba do Navegador + Ícone Instalado */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+              <div>
+                <span className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                  Prévia na aba do navegador
+                </span>
+                <div className="flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-t-lg rounded-b-sm shadow-2xs max-w-full">
+                  <div className="w-4 h-4 rounded-xs overflow-hidden flex items-center justify-center shrink-0 bg-slate-100">
+                    {effectiveAppIconSource ? (
+                      <img
+                        src={effectiveAppIconSource}
+                        alt="Favicon"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <Globe className="w-3 h-3 text-sky-600" />
+                    )}
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-800 truncate">
+                    {formData.systemName || 'Sistema de Gestão'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 pt-1 border-t border-slate-200/70">
+                <div className="flex flex-col items-center gap-1 shrink-0">
+                  <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 shadow-xs flex items-center justify-center p-1.5 overflow-hidden">
+                    {effectiveAppIconSource ? (
+                      <img
+                        src={effectiveAppIconSource}
+                        alt="Ícone do App"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <ShieldCheck className="w-7 h-7 text-sky-600" />
+                    )}
+                  </div>
+                  <span className="text-[10px] font-semibold text-slate-700 max-w-[72px] truncate text-center">
+                    {effectiveShortName}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 leading-relaxed">
+                  <p className="font-semibold text-slate-700">Aplicativo instalado (PWA)</p>
+                  <p>
+                    Variantes quadradas em PNG (180px, 192px e 512px) são geradas automaticamente ao salvar.
+                  </p>
+                  {formData.appIconUrl && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveAppIcon}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-700 cursor-pointer mt-1"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Remover ícone separado (usar logotipo)</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Alternador de envio do ícone separado */}
+            <div className="space-y-2">
+              <label className="block text-[11px] font-semibold text-slate-700">
+                Enviar ícone quadrado separado (opcional):
+              </label>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setAppIconInputType('upload')}
+                  className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer ${
+                    appIconInputType === 'upload'
+                      ? 'bg-white text-sky-700 shadow-2xs font-bold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAppIconInputType('url')}
+                  className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer ${
+                    appIconInputType === 'url'
+                      ? 'bg-white text-sky-700 shadow-2xs font-bold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LinkIcon className="w-3.5 h-3.5" />
+                  <span>URL</span>
+                </button>
+              </div>
+
+              {appIconInputType === 'upload' ? (
+                <div className="pt-1">
+                  <label className="block w-full cursor-pointer">
+                    <span className="sr-only">Escolher ícone do aplicativo</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAppIconUpload}
+                      className="block w-full text-xs text-slate-500
+                        file:mr-3 file:py-1.5 file:px-3
+                        file:rounded-lg file:border-0
+                        file:text-xs file:font-semibold
+                        file:bg-sky-50 file:text-sky-700
+                        hover:file:bg-sky-100 cursor-pointer"
+                    />
+                  </label>
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Ideal: imagem quadrada (ex.: 512×512 PNG) com o símbolo da marca.
+                  </p>
+                </div>
+              ) : (
+                <div className="pt-1 space-y-2">
+                  <input
+                    type="url"
+                    placeholder="https://exemplo.com/icone-512.png"
+                    value={appIconUrlInput}
+                    onChange={(e) => setAppIconUrlInput(e.target.value)}
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyAppIconUrl}
+                    className="w-full py-1.5 text-xs font-bold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors cursor-pointer"
+                  >
+                    Aplicar URL do Ícone
+                  </button>
+                </div>
+              )}
+
+              <p className="text-[10px] text-slate-400 leading-snug pt-1">
+                Dica: em aplicativos já instalados anteriormente no iPhone/iPad, remova o atalho antigo e adicione novamente à Tela de Início para atualizar o ícone.
+              </p>
+            </div>
+          </div>
         </div>
 
         {/* COLUNA 2 & 3: DADOS CADASTRAIS DA EMPRESA */}
@@ -305,23 +575,40 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
                 <span>Identificação Jurídica & Nome do Sistema</span>
               </h4>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Esses dados são impressos nas guias de pagamento e no topo das telas.
+                Define o título da aba do navegador, o nome do aplicativo instalado e os dados impressos nos documentos.
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Nome do Sistema *
+                  Nome do Sistema (Aba e App) *
                 </label>
                 <input
                   type="text"
                   required
                   value={formData.systemName}
                   onChange={(e) => setFormData({ ...formData, systemName: e.target.value })}
-                  placeholder="Ex: BeneSaúde Card"
+                  placeholder="Ex: Clínica Vida Card"
                   className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500 font-bold text-slate-900"
                 />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Nome Curto do App <span className="font-normal text-slate-400">(opcional)</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={formData.appShortName || ''}
+                  onChange={(e) => setFormData({ ...formData, appShortName: e.target.value })}
+                  placeholder={`Automático: ${autoShortName}`}
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500 text-slate-900"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Exibido abaixo do ícone na tela inicial (recomendado até 12 caracteres).
+                </p>
               </div>
 
               <div>

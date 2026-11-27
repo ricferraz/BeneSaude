@@ -24,6 +24,7 @@ import {
   getStoredCurrentUser,
   setStoredCurrentUser,
 } from "./data/mockData";
+import { applyDocumentBranding } from "./utils/branding";
 import {
   generatePixCode,
   calculateDependentsBilling,
@@ -154,6 +155,14 @@ export default function App() {
       data.settings ||
       (isProdBuild ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS),
   );
+
+  // Sincroniza título da aba, favicon, ícone iOS e link do manifest PWA com as configurações
+  useEffect(() => {
+    applyDocumentBranding(
+      settings,
+      isProdBuild ? "Sistema de Gestão" : "BeneSaúde Card",
+    );
+  }, [settings]);
 
   // Status da conexão com o banco de dados PostgreSQL
   const [dbStatus, setDbStatus] = useState<DatabaseStatus | null>(null);
@@ -1074,7 +1083,12 @@ export default function App() {
       settings: updatedSettings,
       invoices: updatedInvoices,
     }));
-    saveSettingsApi(updatedSettings);
+    Promise.resolve(saveSettingsApi(updatedSettings)).finally(() => {
+      applyDocumentBranding(
+        updatedSettings,
+        isProdBuild ? "Sistema de Gestão" : "BeneSaúde Card",
+      );
+    });
     persistAllData(
       clients,
       updatedInvoices,
@@ -1085,7 +1099,7 @@ export default function App() {
       users,
       guides,
     );
-    showToast("Configurações da empresa e chaves Pix salvas com sucesso!");
+    showToast("Configurações da empresa, identidade visual e chaves Pix salvas com sucesso!");
   };
 
   const handleResetSettings = () => {

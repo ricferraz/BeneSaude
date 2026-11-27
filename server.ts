@@ -1,4 +1,5 @@
 import express, { Request, Response } from 'express';
+import crypto from 'crypto';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -52,7 +53,9 @@ import {
   AuditAction,
   CashClosing,
   CashReceiptItem,
+  AppBrandIcons,
 } from './src/types';
+import { deriveAppShortName, isSafeImageSource } from './src/utils/branding';
 import { eq, inArray, desc, sql, lt } from 'drizzle-orm';
 import {
   DEFAULT_COMPANY_SETTINGS,
@@ -958,6 +961,7 @@ app.post('/api/seed', authenticateToken, requireDeveloperOnly, async (req: Reque
     });
   }
   const result = await seedInitialDatabase();
+  invalidateBrandingCache();
   await auditSeedOutcome(getDb(), req, result, 'manual_api');
   res.json(result);
 });
@@ -1684,6 +1688,337 @@ app.put('/api/invoices/:id', authenticateToken, requirePermission('billingSettle
 });
 
 // ---------------------------------------------------------------------------
+// Identidade Visual Dinâmica (HTML, Manifest PWA e Ícones HTTP)
+// ---------------------------------------------------------------------------
+
+interface ResolvedBranding {
+  systemName: string;
+  shortName: string;
+  description: string;
+  version: string;
+  hasCustomIcon: boolean;
+  rawIconSource: string;
+  appIcons: AppBrandIcons | null;
+}
+
+const BRANDING_CACHE_TTL_MS = 60 * 1000;
+let cachedBranding: { data: ResolvedBranding; fetchedAt: number } | null = null;
+
+function invalidateBrandingCache() {
+  cachedBranding = null;
+}
+
+function sanitizeBrandIconsPayload(raw: unknown): AppBrandIcons | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const isSafePngDataUri = (val: unknown): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    if (!trimmed || trimmed.length > 2_500_000) return undefined;
+    return /^data:image\/png;base64,[a-z0-9+/=\s]+$/i.test(trimmed) ? trimmed : undefined;
+  };
+
+  const faviconPng = isSafePngDataUri(obj.faviconPng);
+  const appleTouchPng = isSafePngDataUri(obj.appleTouchPng);
+  const icon192Png = isSafePngDataUri(obj.icon192Png);
+  const icon512Png = isSafePngDataUri(obj.icon512Png);
+  const maskable512Png = isSafePngDataUri(obj.maskable512Png);
+
+  if (!faviconPng && !appleTouchPng && !icon192Png && !icon512Png && !maskable512Png) {
+    return null;
+  }
+
+  const rawVersion = typeof obj.version === 'string' ? obj.version.trim() : '';
+  const safeVersion = /^[a-z0-9_-]{1,32}$/i.test(rawVersion)
+    ? rawVersion
+    : crypto
+        .createHash('sha256')
+        .update((icon192Png || faviconPng || '').slice(0, 4096))
+        .digest('hex')
+        .slice(0, 12);
+
+  return {
+    version: safeVersion,
+    faviconPng,
+    appleTouchPng,
+    icon192Png,
+    icon512Png,
+    maskable512Png,
+  };
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function resolveStaticAssetPath(filename: string): string | null {
+  const candidates = isProduction
+    ? [path.resolve(__dirname, 'dist', filename), path.resolve(__dirname, 'public', filename)]
+    : [path.resolve(__dirname, 'public', filename), path.resolve(__dirname, 'dist', filename)];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+async function getResolvedBranding(): Promise<ResolvedBranding> {
+  if (cachedBranding && Date.now() - cachedBranding.fetchedAt < BRANDING_CACHE_TTL_MS) {
+    return cachedBranding.data;
+  }
+
+  const fallbackDefaults = isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS;
+  let row: any = null;
+  const db = getDb();
+  if (db) {
+    try {
+      const list = await db.select().from(companySettingsTable).limit(1);
+      row = list[0] || null;
+    } catch {
+      row = null;
+    }
+  }
+
+  const systemName =
+    (typeof row?.systemName === 'string' && row.systemName.trim()) ||
+    fallbackDefaults.systemName ||
+    'Sistema de Gestão';
+  const shortName = deriveAppShortName(systemName, row?.appShortName);
+  const description = `Sistema de gestão ${systemName}`;
+  const rawAppIcon = typeof row?.appIconUrl === 'string' ? row.appIconUrl.trim() : '';
+  const rawLogo = typeof row?.logoUrl === 'string' ? row.logoUrl.trim() : '';
+  const rawIconSource =
+    (isSafeImageSource(rawAppIcon) ? rawAppIcon : '') ||
+    (isSafeImageSource(rawLogo) ? rawLogo : '');
+  const appIcons = sanitizeBrandIconsPayload(row?.appIcons);
+  const hasCustomIcon = Boolean(appIcons?.icon192Png || appIcons?.faviconPng || rawIconSource);
+
+  const hashSeed = `${systemName}|${shortName}|${appIcons?.version || ''}|${rawIconSource.slice(0, 2048)}`;
+  const version = crypto.createHash('sha256').update(hashSeed).digest('hex').slice(0, 12);
+
+  const resolved: ResolvedBranding = {
+    systemName,
+    shortName,
+    description,
+    version,
+    hasCustomIcon,
+    rawIconSource,
+    appIcons,
+  };
+
+  cachedBranding = { data: resolved, fetchedAt: Date.now() };
+  return resolved;
+}
+
+function decodeImageDataUri(
+  dataUri: string,
+  allowSvg: boolean
+): { mime: string; buffer: Buffer } | null {
+  const match = dataUri
+    .trim()
+    .match(/^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,([a-z0-9+/=\s]+)$/i);
+  if (!match) return null;
+  const subtype = match[1].toLowerCase();
+  if (subtype === 'svg+xml' && !allowSvg) return null;
+  const mime = subtype === 'jpg' ? 'image/jpeg' : `image/${subtype}`;
+  try {
+    const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) return null;
+    return { mime, buffer };
+  } catch {
+    return null;
+  }
+}
+
+function injectBrandingIntoHtml(html: string, branding: ResolvedBranding): string {
+  const safeTitle = escapeHtmlAttr(branding.systemName);
+  const safeShortName = escapeHtmlAttr(branding.shortName);
+  const safeDescription = escapeHtmlAttr(branding.description);
+  const v = encodeURIComponent(branding.version);
+
+  const faviconHref = branding.hasCustomIcon ? `/api/brand/icon/favicon.png?v=${v}` : '/icon.svg';
+  const faviconType = branding.hasCustomIcon ? 'image/png' : 'image/svg+xml';
+  const appleTouchHref = branding.hasCustomIcon
+    ? `/api/brand/icon/apple-touch-icon.png?v=${v}`
+    : '/apple-touch-icon.png';
+
+  let out = html;
+  out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
+  out = out.replace(
+    /<meta\s+name="apple-mobile-web-app-title"\s+content="[^"]*"\s*\/?>/i,
+    `<meta name="apple-mobile-web-app-title" content="${safeShortName}" />`
+  );
+  out = out.replace(
+    /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+    `<meta property="og:title" content="${safeTitle}" />`
+  );
+  out = out.replace(
+    /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+    `<meta name="description" content="${safeDescription}" />`
+  );
+  out = out.replace(
+    /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+    `<meta property="og:description" content="${safeDescription}" />`
+  );
+  out = out.replace(
+    /<link\s+rel="apple-touch-icon"[^>]*\/?>/i,
+    `<link rel="apple-touch-icon" sizes="180x180" href="${appleTouchHref}" />`
+  );
+  out = out.replace(
+    /<link\s+rel="icon"[^>]*\/?>/i,
+    `<link rel="icon" type="${faviconType}" href="${faviconHref}" />`
+  );
+  if (/<link\s+rel="manifest"[^>]*\/?>/i.test(out)) {
+    out = out.replace(
+      /<link\s+rel="manifest"[^>]*\/?>/i,
+      `<link rel="manifest" href="/manifest.json?v=${v}" />`
+    );
+  } else {
+    out = out.replace(
+      /<\/head>/i,
+      `    <link rel="manifest" href="/manifest.json?v=${v}" />\n  </head>`
+    );
+  }
+
+  return out;
+}
+
+const serveDynamicManifest = async (_req: Request, res: Response) => {
+  try {
+    const branding = await getResolvedBranding();
+    const v = encodeURIComponent(branding.version);
+
+    const manifest = {
+      id: '/',
+      name: branding.systemName,
+      short_name: branding.shortName,
+      description: branding.description,
+      theme_color: '#1f5fa3',
+      background_color: '#f8fafc',
+      display: 'standalone',
+      start_url: '/',
+      scope: '/',
+      lang: 'pt-BR',
+      icons: [
+        {
+          src: `/api/brand/icon/icon-192.png?v=${v}`,
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: `/api/brand/icon/icon-512.png?v=${v}`,
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: `/api/brand/icon/icon-maskable-512.png?v=${v}`,
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'maskable',
+        },
+      ],
+    };
+
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.status(200).send(JSON.stringify(manifest));
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Falha ao gerar manifesto do aplicativo.');
+  }
+};
+
+app.get('/manifest.json', serveDynamicManifest);
+app.get('/manifest.webmanifest', serveDynamicManifest);
+
+app.get('/api/brand/icon/:variant', async (req: Request, res: Response) => {
+  const variant = String(req.params.variant || '');
+  const variantFallbacks: Record<string, string> = {
+    'favicon.png': 'pwa-192x192.png',
+    'apple-touch-icon.png': 'apple-touch-icon.png',
+    'icon-192.png': 'pwa-192x192.png',
+    'icon-512.png': 'pwa-512x512.png',
+    'icon-maskable-512.png': 'pwa-maskable-512x512.png',
+  };
+
+  const fallbackFilename = variantFallbacks[variant];
+  if (!fallbackFilename) {
+    return res.status(404).json({ error: 'Ícone não encontrado.' });
+  }
+
+  try {
+    const branding = await getResolvedBranding();
+    const versionMatches = typeof req.query.v === 'string' && req.query.v === branding.version;
+    const cacheHeader = versionMatches
+      ? 'public, max-age=31536000, immutable'
+      : 'no-cache, no-store, must-revalidate';
+
+    res.setHeader('Cache-Control', cacheHeader);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const icons = branding.appIcons;
+    const preferredDataUri =
+      variant === 'favicon.png'
+        ? icons?.faviconPng || icons?.icon192Png
+        : variant === 'apple-touch-icon.png'
+        ? icons?.appleTouchPng || icons?.icon192Png
+        : variant === 'icon-192.png'
+        ? icons?.icon192Png || icons?.icon512Png
+        : variant === 'icon-512.png'
+        ? icons?.icon512Png || icons?.icon192Png
+        : icons?.maskable512Png || icons?.icon512Png || icons?.icon192Png;
+
+    if (preferredDataUri) {
+      const decoded = decodeImageDataUri(preferredDataUri, false);
+      if (decoded) {
+        res.setHeader('Content-Type', decoded.mime);
+        return res.status(200).send(decoded.buffer);
+      }
+    }
+
+    // Retrocompatibilidade: aproveita appIconUrl/logoUrl salvo antes da geração das variantes PNG
+    if (branding.rawIconSource) {
+      if (branding.rawIconSource.startsWith('data:image/')) {
+        const allowSvg = variant === 'favicon.png';
+        const decoded = decodeImageDataUri(branding.rawIconSource, allowSvg);
+        if (decoded) {
+          res.setHeader('Content-Type', decoded.mime);
+          if (decoded.mime === 'image/svg+xml') {
+            res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+          }
+          return res.status(200).send(decoded.buffer);
+        }
+      } else if (/^https?:\/\//i.test(branding.rawIconSource)) {
+        try {
+          const parsed = new URL(branding.rawIconSource);
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            return res.redirect(302, parsed.toString());
+          }
+        } catch {
+          // Ignora URL inválida e usa fallback estático
+        }
+      }
+    }
+
+    const staticPath = resolveStaticAssetPath(fallbackFilename);
+    if (staticPath) {
+      res.setHeader('Content-Type', 'image/png');
+      return res.sendFile(staticPath);
+    }
+
+    return res.status(404).end();
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Falha ao carregar ícone do sistema.');
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Rotas de Configurações da Empresa
 // ---------------------------------------------------------------------------
 
@@ -1704,16 +2039,39 @@ app.post('/api/settings', authenticateToken, requirePermission('systemSettings')
   const db = getDb();
   if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
 
-  const s = req.body;
+  const s = req.body || {};
+  const cleanSystemName = typeof s.systemName === 'string' ? s.systemName.trim() : '';
+  const cleanAppShortName = typeof s.appShortName === 'string' ? s.appShortName.trim().slice(0, 40) : '';
+  const rawLogoUrl = typeof s.logoUrl === 'string' ? s.logoUrl.trim() : '';
+  const rawAppIconUrl = typeof s.appIconUrl === 'string' ? s.appIconUrl.trim() : '';
+
+  if (rawLogoUrl && !isSafeImageSource(rawLogoUrl)) {
+    return res.status(400).json({ error: 'Formato de logotipo inválido ou não suportado.' });
+  }
+  if (rawAppIconUrl && !isSafeImageSource(rawAppIconUrl)) {
+    return res.status(400).json({ error: 'Formato de ícone do aplicativo inválido ou não suportado.' });
+  }
+
+  const sanitizedAppIcons = sanitizeBrandIconsPayload(s.appIcons);
+  const normalizedPayload = {
+    ...s,
+    systemName: cleanSystemName || s.systemName,
+    appShortName: cleanAppShortName,
+    logoUrl: rawLogoUrl,
+    appIconUrl: rawAppIconUrl,
+    appIcons: sanitizedAppIcons,
+  };
+
   try {
     const existing = await db.select().from(companySettingsTable).limit(1);
     const beforeSettings = existing[0] || null;
     if (existing.length === 0) {
       await db.insert(companySettingsTable).values({
         id: 'default',
-        systemName: s.systemName,
+        systemName: normalizedPayload.systemName,
+        appShortName: cleanAppShortName,
         companyName: s.companyName,
-        tradeName: s.tradeName || s.systemName,
+        tradeName: s.tradeName || normalizedPayload.systemName,
         cnpj: s.cnpj,
         phone: s.phone,
         whatsapp: s.whatsapp,
@@ -1721,14 +2079,17 @@ app.post('/api/settings', authenticateToken, requirePermission('systemSettings')
         pixKeyType: s.pixKeyType || 'email',
         pixKey: s.pixKey,
         address: s.address,
-        logoUrl: s.logoUrl || '',
+        logoUrl: rawLogoUrl,
+        appIconUrl: rawAppIconUrl,
+        appIcons: sanitizedAppIcons,
         whatsappBillingTemplate: s.whatsappBillingTemplate,
       });
     } else {
       await db
         .update(companySettingsTable)
         .set({
-          systemName: s.systemName,
+          systemName: normalizedPayload.systemName,
+          appShortName: cleanAppShortName,
           companyName: s.companyName,
           tradeName: s.tradeName,
           cnpj: s.cnpj,
@@ -1738,24 +2099,28 @@ app.post('/api/settings', authenticateToken, requirePermission('systemSettings')
           pixKeyType: s.pixKeyType,
           pixKey: s.pixKey,
           address: s.address,
-          logoUrl: s.logoUrl,
+          logoUrl: rawLogoUrl,
+          appIconUrl: rawAppIconUrl,
+          appIcons: sanitizedAppIcons,
           whatsappBillingTemplate: s.whatsappBillingTemplate,
           updatedAt: new Date(),
         })
         .where(eq(companySettingsTable.id, 'default'));
     }
 
+    invalidateBrandingCache();
+
     await recordAuditLog(db, req, {
       module: 'settings',
       action: existing.length === 0 ? 'create' : 'update',
       entityId: 'default',
-      entityLabel: s.systemName || s.companyName || 'Configurações da Empresa',
-      summary: `Atualizou configurações da empresa e dados Pix (${s.systemName || 'Sistema'})`,
+      entityLabel: normalizedPayload.systemName || s.companyName || 'Configurações da Empresa',
+      summary: `Atualizou configurações da empresa e identidade visual (${normalizedPayload.systemName || 'Sistema'})`,
       beforeData: beforeSettings,
-      afterData: s,
+      afterData: normalizedPayload,
     });
 
-    res.json({ success: true, settings: s });
+    res.json({ success: true, settings: normalizedPayload });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Não foi possível salvar as configurações do sistema.');
   }
@@ -2059,6 +2424,7 @@ app.post('/api/auth/setup-admin', async (req: Request, res: Response) => {
         const row = existingSettingsRes.rows[0];
         appliedSettings = {
           systemName: row.system_name || appliedSettings.systemName,
+          appShortName: row.app_short_name || '',
           companyName: row.company_name || '',
           tradeName: row.trade_name || '',
           cnpj: row.cnpj || '',
@@ -2069,12 +2435,15 @@ app.post('/api/auth/setup-admin', async (req: Request, res: Response) => {
           pixKey: row.pix_key || '',
           address: row.address || EMPTY_PRODUCTION_COMPANY_SETTINGS.address,
           logoUrl: row.logo_url || '',
+          appIconUrl: row.app_icon_url || '',
+          appIcons: row.app_icons || null,
           whatsappBillingTemplate: row.whatsapp_billing_template || DEFAULT_WHATSAPP_BILLING_TEMPLATE,
         };
       }
     }
 
     await client.query('COMMIT');
+    invalidateBrandingCache();
 
     const createdUser = {
       id: userId,
@@ -4256,19 +4625,62 @@ async function startServer() {
         hmr: { server: httpServer },
         ...(process.env.DISABLE_HMR === 'true' ? { watch: null } : {}),
       },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+    app.get('*', async (req: Request, res: Response, next) => {
+      if (req.path.startsWith('/api/')) {
+        return res.status(404).json({ error: 'Rota não encontrada.' });
+      }
+      if (req.path !== '/' && req.path !== '/index.html' && req.path.includes('.')) {
+        return next();
+      }
+      try {
+        const indexPath = path.resolve(__dirname, 'index.html');
+        const rawHtml = fs.readFileSync(indexPath, 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const branding = await getResolvedBranding();
+        const brandedHtml = injectBrandingIntoHtml(transformed, branding);
+        res
+          .status(200)
+          .set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
+          .end(brandedHtml);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.resolve(distPath, 'index.html'));
+    const distIndexPath = path.resolve(distPath, 'index.html');
+    let cachedDistHtml: string | null = null;
+
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', async (req: Request, res: Response) => {
+      if (req.path.startsWith('/api/')) {
+        return res.status(404).json({ error: 'Rota não encontrada.' });
+      }
+      try {
+        if (!cachedDistHtml && fs.existsSync(distIndexPath)) {
+          cachedDistHtml = fs.readFileSync(distIndexPath, 'utf-8');
+        }
+        if (!cachedDistHtml) {
+          return res.status(404).send('Aplicação não compilada.');
+        }
+        const branding = await getResolvedBranding();
+        const brandedHtml = injectBrandingIntoHtml(cachedDistHtml, branding);
+        res
+          .status(200)
+          .set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
+          .send(brandedHtml);
+      } catch (err) {
+        return sendSafeError(res, 500, err, 'Falha ao carregar interface.');
+      }
     });
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`🚀 Servidor BeneSaúde ativo em http://localhost:${PORT}`);
+    console.log(`🚀 Servidor ativo em http://localhost:${PORT}`);
   });
 }
 

@@ -313,8 +313,18 @@ export interface MedicalGuide {
   notes?: string;
 }
 
+export interface AppBrandIcons {
+  version: string;          // Hash curto para cache-busting (?v=...)
+  faviconPng?: string;      // PNG 64x64 para aba do navegador
+  appleTouchPng?: string;   // PNG 180x180 para Tela de Início iOS
+  icon192Png?: string;      // PNG 192x192 para manifest PWA (any)
+  icon512Png?: string;      // PNG 512x512 para manifest PWA (any)
+  maskable512Png?: string;  // PNG 512x512 com margem de segurança (maskable)
+}
+
 export interface CompanySettings {
   systemName: string;
+  appShortName?: string;    // Nome curto opcional para tela inicial / atalho do app instalado
   companyName: string;
   tradeName?: string;
   cnpj: string;
@@ -333,6 +343,8 @@ export interface CompanySettings {
     cep: string;
   };
   logoUrl?: string;
+  appIconUrl?: string;      // Ícone específico opcional para aba e app instalado (fallback para logoUrl)
+  appIcons?: AppBrandIcons | null; // Variantes PNG quadradas geradas automaticamente
   whatsappBillingTemplate?: string;
 }
 
