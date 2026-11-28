@@ -4616,8 +4616,12 @@ app.get('/api/rls-script', authenticateToken, requireDeveloperOnly, (_req: Reque
 
 async function startServer() {
   const httpServer = http.createServer(app);
+  const distPath = path.resolve(__dirname, 'dist');
+  const distIndexPath = path.resolve(distPath, 'index.html');
+  const isCompiledServer = path.basename(__filename) === 'server.js';
+  const shouldServeCompiledDist = isProduction || (isCompiledServer && fs.existsSync(distIndexPath));
 
-  if (!isProduction) {
+  if (!shouldServeCompiledDist) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -4651,8 +4655,6 @@ async function startServer() {
       }
     });
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    const distIndexPath = path.resolve(distPath, 'index.html');
     let cachedDistHtml: string | null = null;
 
     app.use(express.static(distPath, { index: false }));
