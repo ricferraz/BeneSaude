@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Partner, BenefitCategory } from '../types';
 import {
   Search, Plus, Building2, Edit2, Trash2, MapPin, Phone, Mail,
-  CheckCircle, XCircle, Stethoscope, Activity, Pill, Sparkles, Percent
+  Stethoscope, Activity, Pill, Sparkles, Percent, KeyRound, ExternalLink
 } from 'lucide-react';
 
 interface PartnersViewProps {
@@ -66,13 +66,22 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={onOpenNewPartner}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Cadastrar Parceiro</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/consulta"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors"
+          >
+            <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+            <span>Portal de Consulta (/consulta)</span>
+          </a>
+          <button
+            onClick={onOpenNewPartner}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Cadastrar Parceiro</span>
+          </button>
+        </div>
       </div>
 
       {/* KPI Cards Rápidos */}
@@ -234,6 +243,14 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                       <div className="flex items-center gap-1.5">
                         <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <span className="truncate">{partner.email}</span>
+                      </div>
+                    )}
+                    {partner.portalAccessEnabled && partner.portalUsername && (
+                      <div className="flex items-center gap-1.5 text-sky-700 pt-0.5">
+                        <KeyRound className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                        <span className="truncate font-medium">
+                          Portal: <span className="font-mono">{partner.portalUsername}</span>
+                        </span>
                       </div>
                     )}
                   </div>

@@ -82,6 +82,9 @@ export const partnersTable = pgTable('partners', {
   notes: text('notes'),
   active: boolean('active').default(true),
   specialties: jsonb('specialties').$type<PartnerSpecialtyPrice[]>().default([]),
+  portalAccessEnabled: boolean('portal_access_enabled').default(false),
+  portalUsername: varchar('portal_username', { length: 64 }),
+  portalPasswordHash: text('portal_password_hash'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
 });
 

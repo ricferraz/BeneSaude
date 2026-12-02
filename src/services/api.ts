@@ -713,9 +713,12 @@ export async function settleInvoiceApi(
 }
 
 /**
- * Cria ou atualiza um parceiro credenciado com tabela de especialidades
+ * Cria ou atualiza um parceiro credenciado com tabela de especialidades e credenciais do portal externo
  */
-export async function savePartnerApi(partner: Partner, isNew: boolean): Promise<boolean> {
+export async function savePartnerApi(
+  partner: Partner,
+  isNew: boolean
+): Promise<{ ok: boolean; partner?: Partner; error?: string }> {
   try {
     const url = buildApiUrl(isNew ? '/api/partners' : `/api/partners/${partner.id}`);
     const method = isNew ? 'POST' : 'PUT';
@@ -724,10 +727,24 @@ export async function savePartnerApi(partner: Partner, isNew: boolean): Promise<
       headers: getAuthHeaders(),
       body: JSON.stringify(partner),
     });
-    return res.ok;
-  } catch (err) {
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data.error || data.message || `Não foi possível salvar o parceiro (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      ok: true,
+      partner: data.partner || partner,
+    };
+  } catch (err: any) {
     console.warn('Falha ao salvar parceiro no PostgreSQL:', err);
-    return false;
+    return {
+      ok: false,
+      error: err?.message || 'Falha de comunicação ao salvar o parceiro.',
+    };
   }
 }
 
@@ -1218,6 +1235,23 @@ export async function createCashClosingApi(payload: {
       success: false,
       error: err.message || 'Falha de comunicação ao registrar fechamento de caixa.',
     };
+  }
+}
+
+/**
+ * Busca o script SQL de criação da role de mínimo privilégio para o Portal Externo de Parceiros
+ */
+export async function fetchPartnerLookupScriptApi(): Promise<string> {
+  try {
+    const res = await fetch(buildApiUrl('/api/partner-lookup-script'), {
+      headers: getAuthHeaders(),
+    });
+    if (res.ok) {
+      return await res.text();
+    }
+    return '-- Não foi possível carregar o script SQL de consulta externa.';
+  } catch {
+    return '-- Erro de conexão ao buscar script SQL de consulta externa.';
   }
 }
 

@@ -1320,6 +1320,8 @@ const AUDIT_FIELD_LABELS_PT: Record<string, string> = {
   category: 'Categoria',
   city: 'Cidade',
   specialties: 'Especialidades/Preços',
+  portalAccessEnabled: 'Acesso ao Portal Externo',
+  portalUsername: 'Login do Portal Externo',
   systemName: 'Nome do Sistema',
   appShortName: 'Nome Curto do App',
   companyName: 'Razão Social',
@@ -1358,6 +1360,8 @@ const AUDIT_FIELD_LABELS_PT: Record<string, string> = {
 
 const SENSITIVE_AUDIT_KEYS = new Set([
   'password',
+  'portalPassword',
+  'portalPasswordHash',
   'token',
   'pixCode',
   'avatarUrl',

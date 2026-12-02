@@ -119,13 +119,51 @@ export function initializePool(url: string, explicitSsl?: boolean) {
   }
 }
 
+// Pool dedicado somente leitura para o Portal Externo de Parceiros (opcional via PARTNER_LOOKUP_DATABASE_URL)
+const partnerLookupDatabaseUrl = (process.env.PARTNER_LOOKUP_DATABASE_URL || '').trim();
+export const isPartnerLookupPoolDedicated = Boolean(partnerLookupDatabaseUrl);
+let partnerLookupPool: pg.Pool | null = null;
+
+export function initializePartnerLookupPool(url: string) {
+  if (partnerLookupPool) {
+    try {
+      partnerLookupPool.end();
+    } catch (_) {}
+  }
+
+  const trimmed = (url || '').trim();
+  if (!trimmed) {
+    partnerLookupPool = null;
+    return;
+  }
+
+  try {
+    partnerLookupPool = new Pool(
+      buildPgPoolConfig(trimmed, undefined, {
+        max: 6,
+        idleTimeoutMillis: 20000,
+        connectionTimeoutMillis: 7000,
+      })
+    );
+    partnerLookupPool.on('error', (err) => {
+      console.warn('Alerta no pool dedicado do portal de parceiros:', err.message);
+    });
+  } catch (err) {
+    console.warn('Falha ao inicializar pool dedicado do portal de parceiros:', err);
+  }
+}
+
 // Inicialização inicial com as variáveis de ambiente carregadas
 if (isDatabaseConfigured) {
   initializePool(databaseUrl);
 }
+if (partnerLookupDatabaseUrl) {
+  initializePartnerLookupPool(partnerLookupDatabaseUrl);
+}
 
 export const getDb = () => dbInstance;
 export const getPool = () => pool;
+export const getPartnerLookupPool = () => partnerLookupPool || pool;
 
 export function getCurrentDbConfig() {
   let parsedUrl: URL | null = null;
@@ -220,6 +258,9 @@ export async function ensureDatabaseTables(): Promise<boolean> {
         notes TEXT,
         active BOOLEAN DEFAULT TRUE,
         specialties JSONB DEFAULT '[]',
+        portal_access_enabled BOOLEAN DEFAULT FALSE,
+        portal_username VARCHAR(64),
+        portal_password_hash TEXT,
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
 
@@ -407,6 +448,12 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS app_short_name VARCHAR(40) DEFAULT '';
       ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS app_icon_url TEXT DEFAULT '';
       ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS app_icons JSONB;
+      ALTER TABLE partners ADD COLUMN IF NOT EXISTS portal_access_enabled BOOLEAN DEFAULT FALSE;
+      ALTER TABLE partners ADD COLUMN IF NOT EXISTS portal_username VARCHAR(64);
+      ALTER TABLE partners ADD COLUMN IF NOT EXISTS portal_password_hash TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_partners_portal_username
+        ON partners (LOWER(portal_username))
+        WHERE portal_username IS NOT NULL AND portal_username <> '';
 
       -- Ampliação automática e idempotente de colunas VARCHAR legadas (previne erro "value too long for type character varying(15)")
       DO $$
@@ -655,6 +702,267 @@ export async function ensureDatabaseTables(): Promise<boolean> {
         FOR ALL TO public
         USING (current_user IN ('postgres', 'service_role'))
         WITH CHECK (current_user IN ('postgres', 'service_role'));
+
+      -- =====================================================================
+      -- Portal Externo de Parceiros (Objetos Somente Leitura / Menor Privilégio)
+      -- =====================================================================
+      CREATE OR REPLACE VIEW public.portal_consulta_identidade AS
+      SELECT
+        system_name,
+        app_short_name,
+        logo_url,
+        app_icon_url,
+        app_icons
+      FROM public.company_settings
+      LIMIT 1;
+
+      CREATE OR REPLACE FUNCTION public.autenticar_parceiro_portal(p_username TEXT)
+      RETURNS TABLE (
+        partner_id VARCHAR(64),
+        partner_name TEXT,
+        portal_username VARCHAR(64),
+        portal_password_hash TEXT,
+        active BOOLEAN,
+        portal_access_enabled BOOLEAN
+      )
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = public, pg_temp
+      AS $$
+      DECLARE
+        v_user TEXT;
+      BEGIN
+        v_user := LOWER(TRIM(COALESCE(p_username, '')));
+        IF length(v_user) < 3 OR length(v_user) > 64 THEN
+          RETURN;
+        END IF;
+
+        RETURN QUERY
+        SELECT
+          p.id,
+          p.name,
+          p.portal_username,
+          p.portal_password_hash,
+          COALESCE(p.active, TRUE),
+          COALESCE(p.portal_access_enabled, FALSE)
+        FROM public.partners p
+        WHERE LOWER(TRIM(COALESCE(p.portal_username, ''))) = v_user
+        LIMIT 1;
+      END;
+      $$;
+
+      CREATE OR REPLACE FUNCTION public.consultar_status_beneficiario(p_termo TEXT)
+      RETURNS TABLE (
+        beneficiary_name TEXT,
+        beneficiary_type TEXT,
+        external_status TEXT
+      )
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = public, pg_temp
+      AS $$
+      DECLARE
+        v_raw TEXT;
+        v_digits TEXT;
+        v_is_cpf BOOLEAN;
+        v_card TEXT;
+        v_norm_name TEXT;
+        v_has_full_name BOOLEAN;
+        v_today_br TEXT;
+        v_client_id VARCHAR(64);
+        v_client_status VARCHAR(32);
+        v_client_type VARCHAR(32);
+        v_found_name TEXT;
+        v_found_type TEXT;
+        v_has_overdue BOOLEAN;
+        v_external_status TEXT;
+      BEGIN
+        v_raw := TRIM(COALESCE(p_termo, ''));
+        IF length(v_raw) < 3 OR length(v_raw) > 120 THEN
+          RETURN;
+        END IF;
+
+        v_digits := regexp_replace(v_raw, '\D', '', 'g');
+        v_is_cpf := (length(v_digits) = 11 AND v_raw ~ '^[0-9.\-\s]+$');
+        v_card := UPPER(regexp_replace(v_raw, '\s+', '', 'g'));
+        v_norm_name := LOWER(
+          TRIM(
+            regexp_replace(
+              translate(
+                v_raw,
+                'ÁÀÂÃÄÅáàâãäåÉÈÊËéèêëÍÌÎÏíìîïÓÒÔÕÖóòôõöÚÙÛÜúùûüÇçÑñ',
+                'AAAAAAaaaaaaEEEEeeeeIIIIiiiiOOOOOoooooUUUUuuuuCcNn'
+              ),
+              '\s+',
+              ' ',
+              'g'
+            )
+          )
+        );
+        v_has_full_name := (v_norm_name LIKE '% %' AND length(v_norm_name) >= 5 AND NOT v_is_cpf);
+        v_today_br := to_char(timezone('America/Sao_Paulo', NOW()), 'YYYY-MM-DD');
+
+        SELECT
+          c.id,
+          c.name,
+          COALESCE(c.status, 'active'),
+          COALESCE(c.client_type, 'conveniado')
+        INTO
+          v_client_id,
+          v_found_name,
+          v_client_status,
+          v_client_type
+        FROM public.clients c
+        WHERE
+          (v_is_cpf AND regexp_replace(COALESCE(c.cpf, ''), '\D', '', 'g') = v_digits)
+          OR (
+            length(v_card) >= 4
+            AND UPPER(regexp_replace(COALESCE(c.card_number, ''), '\s+', '', 'g')) = v_card
+          )
+          OR (
+            v_has_full_name
+            AND LOWER(
+              TRIM(
+                regexp_replace(
+                  translate(
+                    COALESCE(c.name, ''),
+                    'ÁÀÂÃÄÅáàâãäåÉÈÊËéèêëÍÌÎÏíìîïÓÒÔÕÖóòôõöÚÙÛÜúùûüÇçÑñ',
+                    'AAAAAAaaaaaaEEEEeeeeIIIIiiiiOOOOOoooooUUUUuuuuCcNn'
+                  ),
+                  '\s+',
+                  ' ',
+                  'g'
+                )
+              )
+            ) = v_norm_name
+          )
+        ORDER BY
+          CASE
+            WHEN COALESCE(c.status, '') = 'active' THEN 0
+            WHEN COALESCE(c.status, '') = 'overdue' THEN 1
+            ELSE 2
+          END
+        LIMIT 1;
+
+        IF v_client_id IS NOT NULL THEN
+          v_found_type := 'Titular';
+        ELSE
+          SELECT
+            c.id,
+            d.name,
+            COALESCE(c.status, 'active'),
+            COALESCE(c.client_type, 'conveniado')
+          INTO
+            v_client_id,
+            v_found_name,
+            v_client_status,
+            v_client_type
+          FROM public.dependents d
+          INNER JOIN public.clients c ON c.id = d.client_id
+          WHERE
+            COALESCE(d.promoted_to_client_id, '') = ''
+            AND (
+              (v_is_cpf AND regexp_replace(COALESCE(d.cpf, ''), '\D', '', 'g') = v_digits)
+              OR (
+                length(v_card) >= 4
+                AND UPPER(regexp_replace(COALESCE(d.card_number, ''), '\s+', '', 'g')) = v_card
+              )
+              OR (
+                v_has_full_name
+                AND LOWER(
+                  TRIM(
+                    regexp_replace(
+                      translate(
+                        COALESCE(d.name, ''),
+                        'ÁÀÂÃÄÅáàâãäåÉÈÊËéèêëÍÌÎÏíìîïÓÒÔÕÖóòôõöÚÙÛÜúùûüÇçÑñ',
+                        'AAAAAAaaaaaaEEEEeeeeIIIIiiiiOOOOOoooooUUUUuuuuCcNn'
+                      ),
+                      '\s+',
+                      ' ',
+                      'g'
+                    )
+                  )
+                ) = v_norm_name
+              )
+            )
+          ORDER BY
+            CASE
+              WHEN COALESCE(c.status, '') = 'active' THEN 0
+              WHEN COALESCE(c.status, '') = 'overdue' THEN 1
+              ELSE 2
+            END
+          LIMIT 1;
+
+          IF v_client_id IS NOT NULL THEN
+            v_found_type := 'Dependente';
+          END IF;
+        END IF;
+
+        IF v_client_id IS NULL THEN
+          RETURN;
+        END IF;
+
+        SELECT EXISTS (
+          SELECT 1
+          FROM public.invoices i
+          WHERE i.client_id = v_client_id
+            AND COALESCE(i.status, '') NOT IN ('paid', 'cancelled')
+            AND (
+              CASE
+                WHEN i.due_date ~ '^\d{4}-\d{2}-\d{2}' THEN left(i.due_date, 10)
+                WHEN i.due_date ~ '^\d{2}/\d{2}/\d{4}' THEN
+                  substring(i.due_date from 7 for 4) || '-' ||
+                  substring(i.due_date from 4 for 2) || '-' ||
+                  substring(i.due_date from 1 for 2)
+                ELSE NULL
+              END
+            ) < v_today_br
+        )
+        INTO v_has_overdue;
+
+        IF v_client_status = 'cancelled' OR v_client_type = 'particular' THEN
+          v_external_status := 'suspended_cancelled';
+        ELSIF v_has_overdue OR v_client_status = 'overdue' THEN
+          v_external_status := 'blocked';
+        ELSIF v_client_status = 'active' THEN
+          v_external_status := 'active';
+        ELSE
+          v_external_status := 'suspended_cancelled';
+        END IF;
+
+        RETURN QUERY SELECT v_found_name, v_found_type, v_external_status;
+      END;
+      $$;
+
+      REVOKE ALL ON TABLE public.portal_consulta_identidade FROM PUBLIC;
+      REVOKE ALL ON FUNCTION public.autenticar_parceiro_portal(TEXT) FROM PUBLIC;
+      REVOKE ALL ON FUNCTION public.consultar_status_beneficiario(TEXT) FROM PUBLIC;
+
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+          REVOKE ALL ON TABLE public.portal_consulta_identidade FROM anon;
+          REVOKE ALL ON FUNCTION public.autenticar_parceiro_portal(TEXT) FROM anon;
+          REVOKE ALL ON FUNCTION public.consultar_status_beneficiario(TEXT) FROM anon;
+        END IF;
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+          REVOKE ALL ON TABLE public.portal_consulta_identidade FROM authenticated;
+          REVOKE ALL ON FUNCTION public.autenticar_parceiro_portal(TEXT) FROM authenticated;
+          REVOKE ALL ON FUNCTION public.consultar_status_beneficiario(TEXT) FROM authenticated;
+        END IF;
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+          GRANT SELECT ON TABLE public.portal_consulta_identidade TO service_role;
+          GRANT EXECUTE ON FUNCTION public.autenticar_parceiro_portal(TEXT) TO service_role;
+          GRANT EXECUTE ON FUNCTION public.consultar_status_beneficiario(TEXT) TO service_role;
+        END IF;
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'consulta_parceiro') THEN
+          GRANT USAGE ON SCHEMA public TO consulta_parceiro;
+          GRANT SELECT ON TABLE public.portal_consulta_identidade TO consulta_parceiro;
+          GRANT EXECUTE ON FUNCTION public.autenticar_parceiro_portal(TEXT) TO consulta_parceiro;
+          GRANT EXECUTE ON FUNCTION public.consultar_status_beneficiario(TEXT) TO consulta_parceiro;
+        END IF;
+      END
+      $$;
     `);
     return true;
   } catch (err) {

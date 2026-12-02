@@ -9,6 +9,8 @@ import pg from 'pg';
 import {
   getDb,
   getPool,
+  getPartnerLookupPool,
+  isPartnerLookupPoolDedicated,
   isDatabaseConfigured,
   databaseUrl,
   ensureDatabaseTables,
@@ -37,10 +39,15 @@ import {
   isHashedPassword,
   sanitizeUser,
   sanitizeUsers,
+  sanitizePartner,
+  sanitizePartners,
   createSessionToken,
   verifySessionToken,
+  createPartnerSessionToken,
+  verifyPartnerSessionToken,
   sanitizeInput,
   SessionTokenPayload,
+  PartnerSessionTokenPayload,
 } from './src/utils/security';
 import {
   DEFAULT_ADMIN_PERMISSIONS,
@@ -103,6 +110,32 @@ const app = express();
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const isProduction = process.env.NODE_ENV === 'production';
 
+// Configuração de isolamento para o Portal Externo de Consulta de Parceiros
+const isPartnerLookupOnlyMode = process.env.PORTAL_MODE === 'partner_lookup';
+const configuredPartnerPortalHosts = (process.env.PARTNER_PORTAL_HOSTS || '')
+  .split(',')
+  .map((host) => host.trim().toLowerCase().replace(/:\d+$/, ''))
+  .filter(Boolean);
+
+function extractRequestHostname(req: Request): string {
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return rawHost.replace(/:\d+$/, '');
+}
+
+function isPartnerPortalHostRequest(req: Request): boolean {
+  if (isPartnerLookupOnlyMode) return true;
+  if (configuredPartnerPortalHosts.length === 0) return false;
+  const hostname = extractRequestHostname(req);
+  return Boolean(hostname && configuredPartnerPortalHosts.includes(hostname));
+}
+
+function isPartnerPortalPathRequest(req: Request): boolean {
+  return req.path === '/consulta' || req.path.startsWith('/consulta/');
+}
+
 // Confia em cabeçalhos de proxy reverso (Cloudflare, Nginx, Render) para leitura correta de req.ip
 app.set('trust proxy', true);
 
@@ -156,10 +189,31 @@ app.use(express.json({ limit: '10mb' }));
 app.use((req: Request, _res: Response, next) => {
   if (req.body && (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH')) {
     const rawPassword = req.body.password;
+    const rawPortalPassword = req.body.portalPassword;
     req.body = sanitizeInput(req.body);
-    // Preserva a senha sem alteração de caracteres antes do hashing criptográfico
+    // Preserva senhas sem alteração de caracteres antes do hashing criptográfico
     if (rawPassword !== undefined) {
       req.body.password = rawPassword;
+    }
+    if (rawPortalPassword !== undefined) {
+      req.body.portalPassword = rawPortalPassword;
+    }
+  }
+  next();
+});
+
+// Gate de Isolamento: em subdomínio dedicado ou PORTAL_MODE=partner_lookup, bloqueia todas as APIs administrativas
+app.use((req: Request, res: Response, next) => {
+  if (!isPartnerPortalHostRequest(req)) {
+    return next();
+  }
+  if (req.path.startsWith('/api/')) {
+    const isAllowedPartnerPortalApi =
+      req.path === '/api/status' ||
+      req.path.startsWith('/api/partner-portal/') ||
+      req.path.startsWith('/api/brand/icon/');
+    if (!isAllowedPartnerPortalApi) {
+      return res.status(404).json({ error: 'Recurso não disponível neste portal.' });
     }
   }
   next();
@@ -676,6 +730,15 @@ async function auditSeedOutcome(
 
 // Tentativa de inicialização do PostgreSQL na inicialização do servidor
 (async () => {
+  if (isPartnerLookupOnlyMode && !isDatabaseConfigured) {
+    console.log(
+      isPartnerLookupPoolDedicated
+        ? 'Modo PORTAL_MODE=partner_lookup ativo com conexão dedicada somente leitura (sem DDL).'
+        : 'Aviso: PORTAL_MODE=partner_lookup ativo sem PARTNER_LOOKUP_DATABASE_URL configurada.'
+    );
+    return;
+  }
+
   if (isDatabaseConfigured) {
     try {
       console.log('Verificando conexão com banco PostgreSQL...');
@@ -707,10 +770,9 @@ async function auditSeedOutcome(
 
 // Healthcheck público mínimo: não expõe host, porta, credenciais, versão, estatísticas ou erros internos
 app.get('/api/status', async (_req: Request, res: Response) => {
-  const db = getDb();
-  const pool = getPool();
+  const pool = getPool() || getPartnerLookupPool();
 
-  if (!db || !pool) {
+  if (!pool) {
     return res.json({
       connected: false,
       status: 'unavailable',
@@ -1288,7 +1350,7 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
       invoices: canReadInvoices ? syncedData.invoices : [],
       usages: canReadClients ? rawUsages : [],
       plans: canReadPlans ? rawPlans : [],
-      partners: canReadPartners ? rawPartners : [],
+      partners: canReadPartners ? sanitizePartners(rawPartners as any[]) : [],
       settings: rawSettings[0] || defaultSettings,
       users: canReadAllUsers
         ? sanitizedDbUsers
@@ -1774,12 +1836,35 @@ async function getResolvedBranding(): Promise<ResolvedBranding> {
   const fallbackDefaults = isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS;
   let row: any = null;
   const db = getDb();
-  if (db) {
+  if (db && !isPartnerLookupOnlyMode) {
     try {
       const list = await db.select().from(companySettingsTable).limit(1);
       row = list[0] || null;
     } catch {
       row = null;
+    }
+  }
+
+  if (!row) {
+    const lookupPool = getPartnerLookupPool();
+    if (lookupPool) {
+      try {
+        const result = await lookupPool.query(
+          'SELECT system_name, app_short_name, logo_url, app_icon_url, app_icons FROM public.portal_consulta_identidade LIMIT 1'
+        );
+        const viewRow = result.rows[0];
+        if (viewRow) {
+          row = {
+            systemName: viewRow.system_name,
+            appShortName: viewRow.app_short_name,
+            logoUrl: viewRow.logo_url,
+            appIconUrl: viewRow.app_icon_url,
+            appIcons: viewRow.app_icons,
+          };
+        }
+      } catch {
+        row = null;
+      }
     }
   }
 
@@ -1834,10 +1919,20 @@ function decodeImageDataUri(
   }
 }
 
-function injectBrandingIntoHtml(html: string, branding: ResolvedBranding): string {
-  const safeTitle = escapeHtmlAttr(branding.systemName);
-  const safeShortName = escapeHtmlAttr(branding.shortName);
-  const safeDescription = escapeHtmlAttr(branding.description);
+function injectBrandingIntoHtml(
+  html: string,
+  branding: ResolvedBranding,
+  isPartnerPortal = false
+): string {
+  const effectiveTitle = isPartnerPortal ? `Portal do Parceiro · ${branding.systemName}` : branding.systemName;
+  const effectiveShortName = isPartnerPortal ? 'Portal Parceiro' : branding.shortName;
+  const effectiveDescription = isPartnerPortal
+    ? `Consulta de situação do benefício para parceiros credenciados — ${branding.systemName}`
+    : branding.description;
+
+  const safeTitle = escapeHtmlAttr(effectiveTitle);
+  const safeShortName = escapeHtmlAttr(effectiveShortName);
+  const safeDescription = escapeHtmlAttr(effectiveDescription);
   const v = encodeURIComponent(branding.version);
 
   const faviconHref = branding.hasCustomIcon ? `/api/brand/icon/favicon.png?v=${v}` : '/icon.svg';
@@ -1884,19 +1979,29 @@ function injectBrandingIntoHtml(html: string, branding: ResolvedBranding): strin
     );
   }
 
+  if (isPartnerPortal && !/<meta\s+name="x-portal-mode"/i.test(out)) {
+    out = out.replace(
+      /<\/head>/i,
+      `    <meta name="x-portal-mode" content="partner_lookup" />\n  </head>`
+    );
+  }
+
   return out;
 }
 
-const serveDynamicManifest = async (_req: Request, res: Response) => {
+const serveDynamicManifest = async (req: Request, res: Response) => {
   try {
     const branding = await getResolvedBranding();
     const v = encodeURIComponent(branding.version);
+    const partnerMode = isPartnerPortalHostRequest(req);
 
     const manifest = {
       id: '/',
-      name: branding.systemName,
-      short_name: branding.shortName,
-      description: branding.description,
+      name: partnerMode ? `Portal do Parceiro · ${branding.systemName}` : branding.systemName,
+      short_name: partnerMode ? 'Portal Parceiro' : branding.shortName,
+      description: partnerMode
+        ? `Consulta de situação do benefício para parceiros credenciados — ${branding.systemName}`
+        : branding.description,
       theme_color: '#1f5fa3',
       background_color: '#f8fafc',
       display: 'standalone',
@@ -2256,10 +2361,10 @@ app.delete('/api/plans/:id', authenticateToken, requirePermission('plansManage')
 
 app.get('/api/partners', async (_req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.json(isProduction ? [] : INITIAL_PARTNERS);
+  if (!db) return res.json(isProduction ? [] : sanitizePartners(INITIAL_PARTNERS as any[]));
   try {
     const list = await db.select().from(partnersTable);
-    res.json(list);
+    res.json(sanitizePartners(list as any[]));
   } catch (err) {
     return sendSafeError(res, 500, err, 'Falha ao consultar credenciados.');
   }
@@ -3211,13 +3316,61 @@ app.delete('/api/users/:id', authenticateToken, requirePermission('usersManage')
 });
 
 // ---------------------------------------------------------------------------
-// Rotas de Parceiros Credenciados (com Especialidades e Tabela Tríplice)
+// Rotas de Parceiros Credenciados (com Especialidades, Tabela Tríplice e Portal Externo)
 // ---------------------------------------------------------------------------
+
+const PARTNER_PORTAL_USERNAME_REGEX = /^[a-z0-9._-]{3,40}$/;
+
+function normalizePartnerPortalUsername(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+}
 
 app.post('/api/partners', authenticateToken, requirePermission('partnersManage'), async (req: Request, res: Response) => {
   const db = getDb();
   const pt = req.body;
   try {
+    const portalAccessEnabled = pt.portalAccessEnabled === true;
+    const portalUsername = normalizePartnerPortalUsername(pt.portalUsername);
+    const rawPortalPassword = typeof pt.portalPassword === 'string' ? pt.portalPassword : '';
+
+    if (portalUsername && !PARTNER_PORTAL_USERNAME_REGEX.test(portalUsername)) {
+      return res.status(400).json({
+        error: 'O login do portal deve ter entre 3 e 40 caracteres (letras minúsculas, números, ponto, hífen ou sublinhado).',
+      });
+    }
+    if (rawPortalPassword && rawPortalPassword.length < 6) {
+      return res.status(400).json({
+        error: 'A senha do portal deve ter no mínimo 6 caracteres.',
+      });
+    }
+    if (portalAccessEnabled) {
+      if (!portalUsername) {
+        return res.status(400).json({
+          error: 'Informe o login do parceiro para ativar o acesso ao portal de consulta.',
+        });
+      }
+      if (!rawPortalPassword) {
+        return res.status(400).json({
+          error: 'Defina uma senha com pelo menos 6 caracteres para ativar o acesso ao portal.',
+        });
+      }
+    }
+
+    if (db && portalUsername) {
+      const existingUsername = await db
+        .select({ id: partnersTable.id })
+        .from(partnersTable)
+        .where(sql`LOWER(${partnersTable.portalUsername}) = ${portalUsername}`)
+        .limit(1);
+      if (existingUsername.length > 0) {
+        return res.status(409).json({
+          error: 'Este login do portal já está em uso por outro parceiro credenciado.',
+        });
+      }
+    }
+
+    const portalPasswordHash = rawPortalPassword ? await hashPassword(rawPortalPassword) : '';
+
     if (db) {
       await db.insert(partnersTable).values({
         id: pt.id,
@@ -3231,8 +3384,21 @@ app.post('/api/partners', authenticateToken, requirePermission('partnersManage')
         notes: pt.notes || '',
         active: pt.active !== false,
         specialties: pt.specialties || [],
+        portalAccessEnabled,
+        portalUsername,
+        portalPasswordHash,
       });
     }
+
+    const sanitizedPartner = sanitizePartner({
+      ...pt,
+      active: pt.active !== false,
+      specialties: pt.specialties || [],
+      portalAccessEnabled,
+      portalUsername,
+      portalPasswordHash,
+    });
+
     await recordAuditLog(db, req, {
       module: 'partners',
       action: 'create',
@@ -3240,10 +3406,15 @@ app.post('/api/partners', authenticateToken, requirePermission('partnersManage')
       entityLabel: pt.name,
       summary: `Cadastrou parceiro credenciado "${pt.name}" (${pt.city || ''})`,
       beforeData: null,
-      afterData: pt,
+      afterData: sanitizedPartner,
     });
-    res.status(201).json({ success: true, partner: pt });
-  } catch (err) {
+    res.status(201).json({ success: true, partner: sanitizedPartner });
+  } catch (err: any) {
+    if (err?.code === '23505' || err?.cause?.code === '23505') {
+      return res.status(409).json({
+        error: 'Este login do portal já está em uso por outro parceiro credenciado.',
+      });
+    }
     return sendSafeError(res, 500, err, 'Não foi possível cadastrar o parceiro.');
   }
 });
@@ -3257,6 +3428,54 @@ app.put('/api/partners/:id', authenticateToken, requirePermission('partnersManag
     if (db) {
       const existing = await db.select().from(partnersTable).where(eq(partnersTable.id, id));
       beforePartner = existing[0] || null;
+    }
+
+    const portalAccessEnabled = pt.portalAccessEnabled === true;
+    const portalUsername = normalizePartnerPortalUsername(pt.portalUsername);
+    const rawPortalPassword = typeof pt.portalPassword === 'string' ? pt.portalPassword : '';
+    const existingPasswordHash = String(beforePartner?.portalPasswordHash || '');
+
+    if (portalUsername && !PARTNER_PORTAL_USERNAME_REGEX.test(portalUsername)) {
+      return res.status(400).json({
+        error: 'O login do portal deve ter entre 3 e 40 caracteres (letras minúsculas, números, ponto, hífen ou sublinhado).',
+      });
+    }
+    if (rawPortalPassword && rawPortalPassword.length < 6) {
+      return res.status(400).json({
+        error: 'A senha do portal deve ter no mínimo 6 caracteres.',
+      });
+    }
+    if (portalAccessEnabled) {
+      if (!portalUsername) {
+        return res.status(400).json({
+          error: 'Informe o login do parceiro para manter o acesso ao portal ativo.',
+        });
+      }
+      if (!rawPortalPassword && !existingPasswordHash) {
+        return res.status(400).json({
+          error: 'Defina uma senha com pelo menos 6 caracteres para ativar o acesso ao portal.',
+        });
+      }
+    }
+
+    if (db && portalUsername) {
+      const conflictRows = await db
+        .select({ id: partnersTable.id })
+        .from(partnersTable)
+        .where(sql`LOWER(${partnersTable.portalUsername}) = ${portalUsername} AND ${partnersTable.id} <> ${id}`)
+        .limit(1);
+      if (conflictRows.length > 0) {
+        return res.status(409).json({
+          error: 'Este login do portal já está em uso por outro parceiro credenciado.',
+        });
+      }
+    }
+
+    const nextPortalPasswordHash = rawPortalPassword
+      ? await hashPassword(rawPortalPassword)
+      : existingPasswordHash;
+
+    if (db) {
       await db
         .update(partnersTable)
         .set({
@@ -3270,20 +3489,39 @@ app.put('/api/partners/:id', authenticateToken, requirePermission('partnersManag
           notes: pt.notes,
           active: pt.active,
           specialties: pt.specialties || [],
+          portalAccessEnabled,
+          portalUsername,
+          portalPasswordHash: nextPortalPasswordHash,
         })
         .where(eq(partnersTable.id, id));
     }
+
+    const sanitizedBefore = beforePartner ? sanitizePartner(beforePartner) : null;
+    const sanitizedAfter = sanitizePartner({
+      ...pt,
+      id,
+      specialties: pt.specialties || [],
+      portalAccessEnabled,
+      portalUsername,
+      portalPasswordHash: nextPortalPasswordHash,
+    });
+
     await recordAuditLog(db, req, {
       module: 'partners',
       action: 'update',
       entityId: id,
       entityLabel: pt.name,
       summary: `Atualizou parceiro credenciado "${pt.name}"`,
-      beforeData: beforePartner,
-      afterData: pt,
+      beforeData: sanitizedBefore,
+      afterData: sanitizedAfter,
     });
-    res.json({ success: true, partner: pt });
-  } catch (err) {
+    res.json({ success: true, partner: sanitizedAfter });
+  } catch (err: any) {
+    if (err?.code === '23505' || err?.cause?.code === '23505') {
+      return res.status(409).json({
+        error: 'Este login do portal já está em uso por outro parceiro credenciado.',
+      });
+    }
     return sendSafeError(res, 500, err, 'Não foi possível atualizar o parceiro.');
   }
 });
@@ -4593,7 +4831,298 @@ app.post('/api/cash-closings', authenticateToken, async (req: Request, res: Resp
 });
 
 // ---------------------------------------------------------------------------
-// Script RLS para Supabase SQL Editor
+// Portal Externo de Consulta para Parceiros (Mínimo Privilégio / LGPD)
+// ---------------------------------------------------------------------------
+
+const PARTNER_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const PARTNER_LOGIN_MAX_FAILS = 5;
+const PARTNER_LOOKUP_WINDOW_MS = 60 * 1000;
+const PARTNER_LOOKUP_MAX_REQUESTS = 20;
+
+const partnerLoginAttempts = new Map<string, { count: number; firstAttempt: number; lockUntil?: number }>();
+const partnerLookupRateTracker = new Map<string, { count: number; windowStart: number }>();
+
+function getPartnerClientIp(req: Request): string {
+  return String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 64);
+}
+
+function validateExactPartnerLookupTerm(rawTerm: unknown): { ok: true; term: string } | { ok: false; error: string } {
+  if (typeof rawTerm !== 'string') {
+    return { ok: false, error: 'Informe o nome completo, CPF completo ou número da carteirinha.' };
+  }
+  const term = rawTerm.trim().replace(/\s+/g, ' ');
+  if (!term) {
+    return { ok: false, error: 'Informe o nome completo, CPF completo ou número da carteirinha.' };
+  }
+  if (term.length > 140) {
+    return { ok: false, error: 'O termo informado excede o limite permitido.' };
+  }
+
+  const hasLetters = /[a-zA-ZÀ-ÿ]/.test(term);
+  const hasDigits = /\d/.test(term);
+  const digitsOnly = term.replace(/\D/g, '');
+  const alnumOnly = term.replace(/[^A-Za-z0-9]/g, '');
+
+  if (hasLetters && !hasDigits) {
+    const words = term.split(/\s+/).filter(Boolean);
+    if (words.length < 2 || term.length < 5) {
+      return {
+        ok: false,
+        error: 'Para consulta por nome, informe o nome completo do beneficiário (nome e sobrenome).',
+      };
+    }
+    return { ok: true, term };
+  }
+
+  if (!hasLetters && hasDigits) {
+    if (digitsOnly.length === 11) {
+      return { ok: true, term };
+    }
+    if (digitsOnly.length >= 12) {
+      return { ok: true, term };
+    }
+    return {
+      ok: false,
+      error: 'Informe o CPF completo (11 dígitos) ou o número completo da carteirinha.',
+    };
+  }
+
+  if (hasLetters && hasDigits) {
+    if (alnumOnly.length < 4) {
+      return {
+        ok: false,
+        error: 'Informe o número completo da carteirinha para realizar a consulta.',
+      };
+    }
+    return { ok: true, term };
+  }
+
+  return { ok: false, error: 'Informe um nome completo, CPF completo ou número de carteirinha válido.' };
+}
+
+async function resolveAuthenticatedPartnerSession(
+  req: Request
+): Promise<
+  | { ok: true; session: PartnerSessionTokenPayload; partnerName: string; partnerUsername: string }
+  | { ok: false; status: number; error: string }
+> {
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    return { ok: false, status: 401, error: 'Sessão de parceiro não autenticada.' };
+  }
+  const verification = verifyPartnerSessionToken(token);
+  if (!verification.valid || !verification.payload) {
+    return {
+      ok: false,
+      status: 401,
+      error: verification.error || 'Sessão expirada ou inválida. Faça login novamente.',
+    };
+  }
+  const payload = verification.payload;
+
+  const lookupPool = getPartnerLookupPool();
+  if (!lookupPool) {
+    return { ok: false, status: 503, error: 'Serviço de consulta indisponível no momento.' };
+  }
+
+  const authCheck = await lookupPool.query(
+    'SELECT partner_id, partner_name, portal_username, active, portal_access_enabled FROM public.autenticar_parceiro_portal($1)',
+    [payload.username]
+  );
+  const row = authCheck.rows[0];
+  if (!row || row.partner_id !== payload.partnerId || row.active !== true || row.portal_access_enabled !== true) {
+    return { ok: false, status: 401, error: 'Acesso do parceiro revogado ou inativo. Faça login novamente.' };
+  }
+
+  return {
+    ok: true,
+    session: payload,
+    partnerName: String(row.partner_name || payload.partnerName),
+    partnerUsername: String(row.portal_username || payload.username),
+  };
+}
+
+app.get('/api/partner-portal/config', async (_req: Request, res: Response) => {
+  try {
+    const branding = await getResolvedBranding();
+    return res.json({
+      systemName: branding.systemName,
+      shortName: branding.shortName,
+      hasCustomIcon: branding.hasCustomIcon,
+      iconUrl: branding.hasCustomIcon ? `/api/brand/icon/icon-192.png?v=${encodeURIComponent(branding.version)}` : '/icon.svg',
+      version: branding.version,
+    });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível carregar as informações do portal.');
+  }
+});
+
+app.post('/api/partner-portal/login', async (req: Request, res: Response) => {
+  try {
+    const rawUsername = normalizePartnerPortalUsername(req.body?.username);
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!rawUsername || !rawPassword) {
+      return res.status(400).json({ error: 'Informe o login do parceiro e a senha.' });
+    }
+
+    const clientIp = getPartnerClientIp(req);
+    const attemptKey = `${clientIp}:${rawUsername}`;
+    const now = Date.now();
+    const record = partnerLoginAttempts.get(attemptKey);
+
+    if (record?.lockUntil && record.lockUntil > now) {
+      const retryAfterSeconds = Math.ceil((record.lockUntil - now) / 1000);
+      return res.status(429).json({
+        error: 'Muitas tentativas de acesso incorretas. Aguarde antes de tentar novamente.',
+        retryAfterSeconds,
+      });
+    }
+
+    const lookupPool = getPartnerLookupPool();
+    if (!lookupPool) {
+      return res.status(503).json({
+        error: 'Serviço de consulta indisponível no momento. Tente novamente em instantes.',
+      });
+    }
+
+    const result = await lookupPool.query(
+      'SELECT partner_id, partner_name, portal_username, portal_password_hash, active, portal_access_enabled FROM public.autenticar_parceiro_portal($1)',
+      [rawUsername]
+    );
+    const partnerRow = result.rows[0];
+    const hasValidAccount =
+      Boolean(partnerRow) &&
+      partnerRow.active === true &&
+      partnerRow.portal_access_enabled === true &&
+      typeof partnerRow.portal_password_hash === 'string' &&
+      partnerRow.portal_password_hash.length > 0;
+    const passwordMatches = hasValidAccount
+      ? await verifyPassword(rawPassword, partnerRow.portal_password_hash)
+      : false;
+
+    if (!passwordMatches) {
+      const current =
+        record && now - record.firstAttempt < PARTNER_LOGIN_WINDOW_MS
+          ? { ...record, count: record.count + 1 }
+          : { count: 1, firstAttempt: now };
+      if (current.count >= PARTNER_LOGIN_MAX_FAILS) {
+        current.lockUntil = now + PARTNER_LOGIN_WINDOW_MS;
+      }
+      partnerLoginAttempts.set(attemptKey, current);
+      if (partnerLoginAttempts.size > 2000) {
+        partnerLoginAttempts.clear();
+      }
+      return res.status(401).json({ error: 'Login ou senha inválidos.' });
+    }
+
+    partnerLoginAttempts.delete(attemptKey);
+
+    const partnerInfo = {
+      id: String(partnerRow.partner_id),
+      name: String(partnerRow.partner_name),
+      username: String(partnerRow.portal_username),
+    };
+
+    const token = createPartnerSessionToken(partnerInfo);
+
+    return res.json({
+      token,
+      partner: partnerInfo,
+    });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível validar o acesso do parceiro.');
+  }
+});
+
+app.get('/api/partner-portal/me', async (req: Request, res: Response) => {
+  try {
+    const auth = await resolveAuthenticatedPartnerSession(req);
+    if (!auth.ok) {
+      return res.status(auth.status).json({ error: auth.error });
+    }
+    return res.json({
+      id: auth.session.partnerId,
+      name: auth.partnerName,
+      username: auth.partnerUsername,
+    });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível verificar a sessão do parceiro.');
+  }
+});
+
+app.post('/api/partner-portal/lookup', async (req: Request, res: Response) => {
+  try {
+    const auth = await resolveAuthenticatedPartnerSession(req);
+    if (!auth.ok) {
+      return res.status(auth.status).json({ error: auth.error });
+    }
+
+    const clientIp = getPartnerClientIp(req);
+    const rateKey = `${auth.session.partnerId}:${clientIp}`;
+    const now = Date.now();
+    const rateEntry = partnerLookupRateTracker.get(rateKey);
+    if (rateEntry && now - rateEntry.windowStart < PARTNER_LOOKUP_WINDOW_MS) {
+      if (rateEntry.count >= PARTNER_LOOKUP_MAX_REQUESTS) {
+        const retryAfterSeconds = Math.max(1, Math.ceil((PARTNER_LOOKUP_WINDOW_MS - (now - rateEntry.windowStart)) / 1000));
+        return res.status(429).json({
+          error: 'Limite de consultas por minuto atingido. Aguarde alguns segundos e tente novamente.',
+          retryAfterSeconds,
+        });
+      }
+      rateEntry.count += 1;
+      partnerLookupRateTracker.set(rateKey, rateEntry);
+    } else {
+      partnerLookupRateTracker.set(rateKey, { count: 1, windowStart: now });
+      if (partnerLookupRateTracker.size > 2000) {
+        partnerLookupRateTracker.clear();
+      }
+    }
+
+    const validation = validateExactPartnerLookupTerm(req.body?.term);
+    if (!validation.ok) {
+      return res.status(400).json({ error: validation.error });
+    }
+
+    const lookupPool = getPartnerLookupPool();
+    if (!lookupPool) {
+      return res.status(503).json({ error: 'Serviço de consulta indisponível no momento.' });
+    }
+
+    const result = await lookupPool.query(
+      'SELECT beneficiary_name, beneficiary_type, benefit_status FROM public.consultar_status_beneficiario($1)',
+      [validation.term]
+    );
+    const checkedAt = getCurrentDateTimeBR();
+    const row = result.rows[0];
+
+    if (!row) {
+      return res.json({
+        found: false,
+        checkedAt,
+      });
+    }
+
+    const benefitStatus =
+      row.benefit_status === 'active' || row.benefit_status === 'blocked'
+        ? row.benefit_status
+        : 'suspended_cancelled';
+
+    return res.json({
+      found: true,
+      beneficiaryName: String(row.beneficiary_name || ''),
+      beneficiaryType: row.beneficiary_type === 'Dependente' ? 'Dependente' : 'Titular',
+      status: benefitStatus,
+      checkedAt,
+    });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível concluir a consulta no momento.');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Scripts SQL para Supabase SQL Editor (RLS e Role Somente Leitura de Parceiros)
 // ---------------------------------------------------------------------------
 
 app.get('/api/rls-script', authenticateToken, requireDeveloperOnly, (_req: Request, res: Response) => {
@@ -4606,6 +5135,20 @@ app.get('/api/rls-script', authenticateToken, requireDeveloperOnly, (_req: Reque
     return res.status(404).send('-- Script não encontrado.');
   } catch (err: any) {
     console.error('[RLS Script Error]:', err?.message || err);
+    return res.status(500).send('-- Erro ao carregar script.');
+  }
+});
+
+app.get('/api/partner-lookup-script', authenticateToken, requireDeveloperOnly, (_req: Request, res: Response) => {
+  try {
+    const scriptPath = path.resolve(process.cwd(), 'supabase-partner-lookup-role.sql');
+    if (fs.existsSync(scriptPath)) {
+      const content = fs.readFileSync(scriptPath, 'utf-8');
+      return res.type('text/plain').send(content);
+    }
+    return res.status(404).send('-- Script de consulta externa não encontrado.');
+  } catch (err: any) {
+    console.error('[Partner Lookup Script Error]:', err?.message || err);
     return res.status(500).send('-- Erro ao carregar script.');
   }
 });
@@ -4644,7 +5187,8 @@ async function startServer() {
         const rawHtml = fs.readFileSync(indexPath, 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
         const branding = await getResolvedBranding();
-        const brandedHtml = injectBrandingIntoHtml(transformed, branding);
+        const isPartnerPortal = isPartnerPortalHostRequest(req) || isPartnerPortalPathRequest(req);
+        const brandedHtml = injectBrandingIntoHtml(transformed, branding, isPartnerPortal);
         res
           .status(200)
           .set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
@@ -4670,7 +5214,8 @@ async function startServer() {
           return res.status(404).send('Aplicação não compilada.');
         }
         const branding = await getResolvedBranding();
-        const brandedHtml = injectBrandingIntoHtml(cachedDistHtml, branding);
+        const isPartnerPortal = isPartnerPortalHostRequest(req) || isPartnerPortalPathRequest(req);
+        const brandedHtml = injectBrandingIntoHtml(cachedDistHtml, branding, isPartnerPortal);
         res
           .status(200)
           .set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })

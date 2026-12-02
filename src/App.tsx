@@ -971,25 +971,45 @@ export default function App() {
   };
 
   // Gestão de Parceiros Credenciados
-  const handleSavePartner = (partnerToSave: Partner) => {
+  const handleSavePartner = async (
+    partnerToSave: Partner,
+  ): Promise<{ ok: boolean; error?: string }> => {
     const exists = partners.some((p: Partner) => p.id === partnerToSave.id);
-    let updatedPartners: Partner[];
+    const result = await savePartnerApi(partnerToSave, !exists);
 
+    if (!result.ok) {
+      return {
+        ok: false,
+        error: result.error || "Não foi possível salvar o parceiro.",
+      };
+    }
+
+    const sanitizedSaved: Partner = result.partner
+      ? result.partner
+      : {
+          ...partnerToSave,
+          portalPassword: undefined,
+          hasPortalPassword:
+            Boolean(partnerToSave.portalPassword) || Boolean(partnerToSave.hasPortalPassword),
+        };
+
+    let updatedPartners: Partner[];
     if (exists) {
       updatedPartners = partners.map((p: Partner) =>
-        p.id === partnerToSave.id ? partnerToSave : p,
+        p.id === sanitizedSaved.id ? sanitizedSaved : p,
       );
-      showToast(`Parceiro ${partnerToSave.name} atualizado com sucesso!`);
+      showToast(`Parceiro ${sanitizedSaved.name} atualizado com sucesso!`);
     } else {
-      updatedPartners = [partnerToSave, ...partners];
-      showToast(`Novo credenciado ${partnerToSave.name} adicionado à rede!`);
+      updatedPartners = [sanitizedSaved, ...partners];
+      showToast(`Novo credenciado ${sanitizedSaved.name} adicionado à rede!`);
     }
 
     setData((prev) => ({
       ...prev,
       partners: updatedPartners,
     }));
-    savePartnerApi(partnerToSave, !exists);
+
+    return { ok: true };
   };
 
   const handleDeletePartner = (partnerId: string) => {

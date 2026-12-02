@@ -260,6 +260,29 @@ export interface Partner {
   notes?: string;
   active?: boolean;
   specialties?: PartnerSpecialtyPrice[]; // Lista de especialidades com tabela de preços
+  portalAccessEnabled?: boolean; // Habilita acesso individual ao portal externo de consulta
+  portalUsername?: string;       // Login único do parceiro no portal externo
+  portalPassword?: string;       // Apenas para envio na criação/edição (nunca retornado pela API)
+  hasPortalPassword?: boolean;   // Indica se o parceiro já possui senha cadastrada
+}
+
+export type ExternalBenefitStatus = 'active' | 'blocked' | 'suspended_cancelled';
+
+export interface PartnerPortalSession {
+  token: string;
+  partner: {
+    id: string;
+    name: string;
+    username: string;
+  };
+}
+
+export interface PartnerLookupResponse {
+  found: boolean;
+  beneficiaryName?: string;
+  beneficiaryType?: 'Titular' | 'Dependente';
+  status?: ExternalBenefitStatus;
+  checkedAt: string;
 }
 
 export interface MedicalGuideItem {

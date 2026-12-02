@@ -15,14 +15,28 @@ const SALT_LENGTH = 16; // Tamanho do salt único por usuário (bytes)
 
 // Chave secreta de assinatura de tokens de sessão (persiste em memória durante execução ou via env)
 const SESSION_SECRET = process.env.APP_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+// Chave secreta exclusiva e isolada para sessões do Portal Externo de Parceiros
+const PARTNER_PORTAL_SESSION_SECRET =
+  process.env.PARTNER_PORTAL_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const DEFAULT_TOKEN_LIFETIME_MS = 24 * 60 * 60 * 1000; // 24 horas
+const DEFAULT_PARTNER_TOKEN_LIFETIME_MS = 12 * 60 * 60 * 1000; // 12 horas
 
 export interface SessionTokenPayload {
+  tokenType?: 'admin_app';
   userId: string;
   name: string;
   username: string;
   role: UserRole;
   permissions: UserPermissions;
+  issuedAt: number;
+  expiresAt: number;
+}
+
+export interface PartnerSessionTokenPayload {
+  tokenType: 'partner_portal';
+  partnerId: string;
+  partnerName: string;
+  username: string;
   issuedAt: number;
   expiresAt: number;
 }
@@ -92,6 +106,10 @@ export function verifySessionToken(token: string): {
       Buffer.from(payloadB64, 'base64url').toString('utf-8')
     );
 
+    if ((payload as any).tokenType === 'partner_portal') {
+      return { valid: false, error: 'Token de parceiro não autorizado nesta área.' };
+    }
+
     if (!payload.expiresAt || Date.now() > payload.expiresAt) {
       return { valid: false, error: 'Sessão expirada. Faça login novamente.' };
     }
@@ -99,6 +117,81 @@ export function verifySessionToken(token: string): {
     return { valid: true, payload };
   } catch (err: any) {
     return { valid: false, error: 'Falha ao decodificar token de sessão.' };
+  }
+}
+
+/**
+ * Cria token assinado exclusivamente para sessões do Portal Externo de Parceiros.
+ */
+export function createPartnerSessionToken(
+  partner: { id: string; name: string; username: string },
+  expiresInMs: number = DEFAULT_PARTNER_TOKEN_LIFETIME_MS
+): string {
+  const now = Date.now();
+  const payload: PartnerSessionTokenPayload = {
+    tokenType: 'partner_portal',
+    partnerId: partner.id,
+    partnerName: partner.name,
+    username: partner.username,
+    issuedAt: now,
+    expiresAt: now + expiresInMs,
+  };
+
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', PARTNER_PORTAL_SESSION_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+
+  return `${payloadB64}.${signature}`;
+}
+
+/**
+ * Valida a assinatura e expiração de um token exclusivo do Portal Externo de Parceiros.
+ */
+export function verifyPartnerSessionToken(token: string): {
+  valid: boolean;
+  payload?: PartnerSessionTokenPayload;
+  error?: string;
+} {
+  if (!token || typeof token !== 'string') {
+    return { valid: false, error: 'Sessão de parceiro ausente.' };
+  }
+
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) {
+    return { valid: false, error: 'Token de parceiro malformado.' };
+  }
+
+  const [payloadB64, signature] = parts;
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', PARTNER_PORTAL_SESSION_SECRET)
+      .update(payloadB64)
+      .digest('base64url');
+
+    const sigBuf = Buffer.from(signature);
+    const expBuf = Buffer.from(expectedSig);
+
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return { valid: false, error: 'Assinatura do token de parceiro inválida.' };
+    }
+
+    const payload: PartnerSessionTokenPayload = JSON.parse(
+      Buffer.from(payloadB64, 'base64url').toString('utf-8')
+    );
+
+    if (payload.tokenType !== 'partner_portal' || !payload.partnerId || !payload.username) {
+      return { valid: false, error: 'Escopo de token inválido para o portal de parceiros.' };
+    }
+
+    if (!payload.expiresAt || Date.now() > payload.expiresAt) {
+      return { valid: false, error: 'Sessão expirada. Faça login novamente.' };
+    }
+
+    return { valid: true, payload };
+  } catch {
+    return { valid: false, error: 'Falha ao validar sessão do parceiro.' };
   }
 }
 
@@ -253,4 +346,30 @@ export function sanitizeUser<T extends Record<string, any>>(user: T): Omit<T, 'p
 export function sanitizeUsers<T extends Record<string, any>>(users: T[]): Omit<T, 'password'>[] {
   if (!Array.isArray(users)) return [];
   return users.map((u) => sanitizeUser(u));
+}
+
+/**
+ * Remove hash/senha do portal de parceiros antes de responder à API,
+ * preservando apenas o indicador booleano hasPortalPassword.
+ */
+export function sanitizePartner<T extends Record<string, any>>(
+  partner: T
+): Omit<T, 'portalPasswordHash' | 'portalPassword'> & { hasPortalPassword: boolean } {
+  if (!partner || typeof partner !== 'object') {
+    return partner as any;
+  }
+  const { portalPasswordHash, portalPassword, ...rest } = partner;
+  return {
+    ...rest,
+    portalAccessEnabled: Boolean(rest.portalAccessEnabled),
+    portalUsername: typeof rest.portalUsername === 'string' ? rest.portalUsername : '',
+    hasPortalPassword: Boolean(portalPasswordHash || rest.hasPortalPassword),
+  } as Omit<T, 'portalPasswordHash' | 'portalPassword'> & { hasPortalPassword: boolean };
+}
+
+export function sanitizePartners<T extends Record<string, any>>(
+  partners: T[]
+): Array<Omit<T, 'portalPasswordHash' | 'portalPassword'> & { hasPortalPassword: boolean }> {
+  if (!Array.isArray(partners)) return [];
+  return partners.map((p) => sanitizePartner(p));
 }

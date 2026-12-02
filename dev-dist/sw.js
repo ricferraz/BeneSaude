@@ -73,7 +73,7 @@ define(['./workbox-82644093'], (function (workbox) { 'use strict';
 	workbox.clientsClaim();
 	workbox.registerRoute(({
 	  url
-	}) => url.pathname.startsWith("/api/"), new workbox.NetworkOnly(), 'GET');
+	}) => url.pathname.startsWith("/api/") || url.pathname === "/manifest.json" || url.pathname === "/manifest.webmanifest", new workbox.NetworkOnly(), 'GET');
 	workbox.registerRoute(({
 	  url,
 	  request

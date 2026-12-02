@@ -150,6 +150,9 @@ export function generateSqlDump(data: DatabaseDumpData): string {
   notes TEXT,
   active BOOLEAN DEFAULT TRUE,
   specialties JSONB DEFAULT '[]',
+  portal_access_enabled BOOLEAN DEFAULT FALSE,
+  portal_username VARCHAR(64),
+  portal_password_hash TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );`);
   lines.push('');
@@ -361,9 +364,9 @@ ON CONFLICT (id) DO UPDATE SET
   // Partners
   if (data.partners && data.partners.length > 0) {
     lines.push(`-- Tabela: partners (${data.partners.length} registros)`);
-    data.partners.forEach((p) => {
-      lines.push(`INSERT INTO partners (id, name, category, discount_percentage, phone, email, address, city, notes, active, specialties)
-VALUES (${sqlVal(p.id)}, ${sqlVal(p.name)}, ${sqlVal(p.category)}, ${sqlVal(p.discountPercentage)}, ${sqlVal(p.phone || '')}, ${sqlVal(p.email || '')}, ${sqlVal(p.address)}, ${sqlVal(p.city)}, ${sqlVal(p.notes || '')}, ${sqlVal(p.active ?? true)}, ${sqlVal(p.specialties || [])})
+    data.partners.forEach((p: any) => {
+      lines.push(`INSERT INTO partners (id, name, category, discount_percentage, phone, email, address, city, notes, active, specialties, portal_access_enabled, portal_username, portal_password_hash)
+VALUES (${sqlVal(p.id)}, ${sqlVal(p.name)}, ${sqlVal(p.category)}, ${sqlVal(p.discountPercentage)}, ${sqlVal(p.phone || '')}, ${sqlVal(p.email || '')}, ${sqlVal(p.address)}, ${sqlVal(p.city)}, ${sqlVal(p.notes || '')}, ${sqlVal(p.active ?? true)}, ${sqlVal(p.specialties || [])}, ${sqlVal(p.portalAccessEnabled ?? false)}, ${sqlVal(p.portalUsername || null)}, ${sqlVal(p.portalPasswordHash || null)})
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   category = EXCLUDED.category,
@@ -374,7 +377,10 @@ ON CONFLICT (id) DO UPDATE SET
   city = EXCLUDED.city,
   notes = EXCLUDED.notes,
   active = EXCLUDED.active,
-  specialties = EXCLUDED.specialties;`);
+  specialties = EXCLUDED.specialties,
+  portal_access_enabled = EXCLUDED.portal_access_enabled,
+  portal_username = EXCLUDED.portal_username,
+  portal_password_hash = COALESCE(EXCLUDED.portal_password_hash, partners.portal_password_hash);`);
     });
     lines.push('');
   }

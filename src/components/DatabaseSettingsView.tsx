@@ -6,12 +6,13 @@ import {
   triggerDatabaseSeedApi,
   downloadDatabaseDumpApi,
   fetchRlsScriptApi,
+  fetchPartnerLookupScriptApi,
 } from '../services/api';
 import { DatabaseDumpData } from '../utils/dbDump';
 import {
   Database, Server, RefreshCw, KeyRound, Save, Download, FileCode2,
   CheckCircle2, AlertTriangle, Check, ShieldCheck, Lock, Code2,
-  X, Copy, FileJson, HardDrive, Terminal, Info, Clock, AlertCircle, ShieldAlert
+  X, Copy, FileJson, HardDrive, Terminal, Info, Clock, AlertCircle, ShieldAlert, Globe
 } from 'lucide-react';
 
 interface DatabaseSettingsViewProps {
@@ -82,6 +83,43 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
   const [loadingRlsScript, setLoadingRlsScript] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
   const [activeRlsTab, setActiveRlsTab] = useState<'script' | 'instructions' | 'verify'>('script');
+
+  // Estados do Modal Portal Externo de Parceiros (Role Mínimo Privilégio)
+  const [partnerScriptModalOpen, setPartnerScriptModalOpen] = useState(false);
+  const [partnerScriptText, setPartnerScriptText] = useState<string>('');
+  const [loadingPartnerScript, setLoadingPartnerScript] = useState(false);
+  const [copiedPartnerScript, setCopiedPartnerScript] = useState(false);
+  const [activePartnerScriptTab, setActivePartnerScriptTab] = useState<'script' | 'env'>('script');
+
+  const handleOpenPartnerLookupScript = async (tab: 'script' | 'env' = 'script') => {
+    setActivePartnerScriptTab(tab);
+    setPartnerScriptModalOpen(true);
+    if (!partnerScriptText) {
+      setLoadingPartnerScript(true);
+      try {
+        const script = await fetchPartnerLookupScriptApi();
+        setPartnerScriptText(script);
+      } finally {
+        setLoadingPartnerScript(false);
+      }
+    }
+  };
+
+  const handleCopyPartnerLookupScript = async () => {
+    let textToCopy = partnerScriptText;
+    if (!textToCopy) {
+      textToCopy = await fetchPartnerLookupScriptApi();
+      setPartnerScriptText(textToCopy);
+    }
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      setCopiedPartnerScript(true);
+      showToast('Script SQL da role consulta_parceiro copiado!');
+      setTimeout(() => setCopiedPartnerScript(false), 3000);
+    } catch {
+      showToast('Não foi possível copiar automaticamente. Selecione e copie o texto manualmente.');
+    }
+  };
 
   // Manipulador de Download de Dump (.sql)
   const handleDownloadDumpSql = async () => {
@@ -853,6 +891,65 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
         </div>
       </div>
 
+      {/* SEÇÃO: PORTAL EXTERNO DE CONSULTA PARA PARCEIROS (MÍNIMO PRIVILÉGIO & SUBDOMÍNIO) */}
+      <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 shrink-0">
+              <Globe className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Portal Externo de Consulta para Parceiros (Mínimo Privilégio)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                Gera uma role dedicada no PostgreSQL (<code>consulta_parceiro</code>) sem permissão direta de leitura ou gravação nas tabelas, autorizada apenas a executar a consulta de situação do plano e a autenticação individual dos parceiros.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleOpenPartnerLookupScript('script')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+            >
+              <Code2 className="w-4 h-4" />
+              <span>Ver Script SQL & Subdomínio</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyPartnerLookupScript}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-xl transition-colors cursor-pointer"
+            >
+              {copiedPartnerScript ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              <span>{copiedPartnerScript ? 'Copiado!' : 'Copiar Script da Role'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <p className="font-bold text-slate-800">1. Banco com Mínimo Privilégio</p>
+            <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+              Execute <code>supabase-partner-lookup-role.sql</code> no SQL Editor, defina a senha da role <code>consulta_parceiro</code> e use essa credencial em <code>PARTNER_LOOKUP_DATABASE_URL</code>.
+            </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <p className="font-bold text-slate-800">2. Isolamento por Subdomínio</p>
+            <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+              Configure <code>PARTNER_PORTAL_HOSTS=beneficios.seudominio.com.br</code> (ou <code>PORTAL_MODE=partner_lookup</code> em instância separada) para bloquear todas as rotas administrativas.
+            </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <p className="font-bold text-slate-800">3. Login Individual por Parceiro</p>
+            <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+              Ative o login e a senha de cada clínica ou farmácia diretamente em <strong>Cadastros → Parceiros</strong>. O teste rápido no domínio principal está disponível em <code>/consulta</code>.
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* MODAL DE VISUALIZAÇÃO E CÓPIA DO SCRIPT RLS (SUPABASE) */}
       {rlsModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
@@ -1030,6 +1127,144 @@ WHERE p.proname = 'rls_auto_enable'
                     <>
                       <Check className="w-4 h-4" />
                       <span>Script Copiado com Sucesso!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" />
+                      <span>Copiar Script SQL</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DO SCRIPT SQL E CONFIGURAÇÃO DO PORTAL EXTERNO DE PARCEIROS */}
+      {partnerScriptModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col border border-slate-200 overflow-hidden">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 bg-sky-100 text-sky-700 rounded-lg">
+                  <Globe className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Portal Externo de Consulta para Parceiros — Role & Subdomínio
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Script PostgreSQL de mínimo privilégio (<code>consulta_parceiro</code>) e variáveis para hospedagem em subdomínio.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPartnerScriptModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 px-4 pt-2 border-b border-slate-200 bg-slate-100/60 text-xs">
+              <button
+                type="button"
+                onClick={() => setActivePartnerScriptTab('script')}
+                className={`px-3 py-2 font-semibold border-b-2 transition-colors cursor-pointer ${
+                  activePartnerScriptTab === 'script'
+                    ? 'border-sky-600 text-sky-800 bg-white rounded-t-lg'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                1. Script SQL (consulta_parceiro)
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivePartnerScriptTab('env')}
+                className={`px-3 py-2 font-semibold border-b-2 transition-colors cursor-pointer ${
+                  activePartnerScriptTab === 'env'
+                    ? 'border-sky-600 text-sky-800 bg-white rounded-t-lg'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                2. Variáveis de Ambiente (Hostinger / Subdomínio)
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1">
+              {activePartnerScriptTab === 'script' && (
+                <div className="p-4 bg-slate-950 font-mono text-[11px] text-sky-300 leading-relaxed min-h-[340px]">
+                  {loadingPartnerScript ? (
+                    <div className="flex items-center justify-center py-16 text-slate-400">
+                      <RefreshCw className="w-5 h-5 animate-spin mr-2" />
+                      <span>Carregando script SQL da role consulta_parceiro...</span>
+                    </div>
+                  ) : (
+                    <pre className="whitespace-pre-wrap select-all font-mono">
+                      {partnerScriptText}
+                    </pre>
+                  )}
+                </div>
+              )}
+
+              {activePartnerScriptTab === 'env' && (
+                <div className="p-6 bg-slate-50 space-y-4 text-xs text-slate-700">
+                  <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-2.5">
+                    <h4 className="text-sm font-bold text-slate-900">
+                      Opção A: Subdomínio no mesmo servidor (ex.: beneficios.seudominio.com.br)
+                    </h4>
+                    <p className="text-[11.5px] text-slate-600 leading-relaxed">
+                      Aponte o subdomínio para a mesma aplicação e adicione as variáveis abaixo no painel da hospedagem. Qualquer requisição feita ao subdomínio bloqueará todas as rotas administrativas com 404 e abrirá apenas o Portal do Parceiro.
+                    </p>
+                    <pre className="p-3 bg-slate-950 text-emerald-400 font-mono text-[11px] rounded-lg overflow-x-auto select-all">
+{`PARTNER_PORTAL_HOSTS=beneficios.seudominio.com.br
+PARTNER_LOOKUP_DATABASE_URL=postgresql://consulta_parceiro:SUA_SENHA_FORTE@HOST:PORTA/postgres?sslmode=require
+PARTNER_PORTAL_SESSION_SECRET=chave_aleatoria_exclusiva_de_64_caracteres`}
+                    </pre>
+                  </div>
+
+                  <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-2.5">
+                    <h4 className="text-sm font-bold text-slate-900">
+                      Opção B: Instância totalmente separada somente para o subdomínio (Isolamento Máximo)
+                    </h4>
+                    <p className="text-[11.5px] text-slate-600 leading-relaxed">
+                      Publique uma segunda instância Node.js sem configurar <code>DATABASE_URL</code> — apenas a credencial somente leitura <code>PARTNER_LOOKUP_DATABASE_URL</code> e <code>PORTAL_MODE=partner_lookup</code>.
+                    </p>
+                    <pre className="p-3 bg-slate-950 text-sky-300 font-mono text-[11px] rounded-lg overflow-x-auto select-all">
+{`NODE_ENV=production
+PORTAL_MODE=partner_lookup
+PARTNER_LOOKUP_DATABASE_URL=postgresql://consulta_parceiro:SUA_SENHA_FORTE@HOST:PORTA/postgres?sslmode=require
+PARTNER_PORTAL_SESSION_SECRET=chave_aleatoria_exclusiva_de_64_caracteres`}
+                    </pre>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 bg-white">
+              <span className="text-[11px] text-slate-500">
+                Antes de executar o script, substitua <code>TROQUE_POR_UMA_SENHA_FORTE_AQUI</code> por uma senha forte.
+              </span>
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPartnerScriptModalOpen(false)}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+                >
+                  Fechar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyPartnerLookupScript}
+                  disabled={loadingPartnerScript}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-xl transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {copiedPartnerScript ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Script Copiado!</span>
                     </>
                   ) : (
                     <>
