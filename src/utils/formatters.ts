@@ -1245,6 +1245,8 @@ export const formatAuditActionBR = (action: AuditAction | string): string => {
       return 'Acesso Bloqueado';
     case 'supervisor_verify':
       return 'Validação Supervisor';
+    case 'supervisor_bruteforce_lockout':
+      return 'Bloqueio Força Bruta (Guia)';
     case 'create':
       return 'Cadastro';
     case 'update':
@@ -1267,8 +1269,6 @@ export const formatAuditActionBR = (action: AuditAction | string): string => {
       return 'Carga Inicial (Seed)';
     case 'db_config':
       return 'Configuração de Banco';
-    case 'security_upgrade':
-      return 'Migração de Segurança';
     case 'prune':
       return 'Limpeza de Logs';
     default:
@@ -1342,13 +1342,11 @@ const AUDIT_FIELD_LABELS_PT: Record<string, string> = {
   remainingAttempts: 'Tentativas Restantes',
   lockedOut: 'Bloqueio Temporário',
   lockoutSeconds: 'Segundos de Bloqueio',
-  passwordHashUpgraded: 'Senha Migrada para Hash Seguro',
   supervisorUsername: 'Login do Supervisor',
   supervisorName: 'Nome do Supervisor',
   origin: 'Origem da Alteração',
   triggerSource: 'Origem da Execução',
   insertedCounts: 'Registros Inseridos',
-  migratedPasswordUsers: 'Senhas Migradas (Scrypt)',
   updatedPartnerSpecialties: 'Parceiros Atualizados',
   devUserRestored: 'Usuário DEV Restaurado',
   host: 'Servidor (Host)',
@@ -1370,11 +1368,16 @@ const SENSITIVE_AUDIT_KEYS = new Set([
   'databaseUrl',
 ]);
 
+const IGNORED_AUDIT_KEYS = new Set([
+  'passwordHashUpgraded',
+  'migratedPasswordUsers',
+]);
+
 export const sanitizeAuditSnapshot = (data: any): Record<string, any> | null => {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
   const sanitized: Record<string, any> = {};
   for (const [key, val] of Object.entries(data)) {
-    if (SENSITIVE_AUDIT_KEYS.has(key)) continue;
+    if (SENSITIVE_AUDIT_KEYS.has(key) || IGNORED_AUDIT_KEYS.has(key)) continue;
     if (key === 'logoUrl') {
       sanitized[key] = val ? '[Logotipo Configurado]' : '';
       continue;
@@ -1437,7 +1440,7 @@ export const computeAuditDiffItems = (
 
   const diffs: AuditDiffItem[] = [];
   for (const key of allKeys) {
-    if (SENSITIVE_AUDIT_KEYS.has(key)) continue;
+    if (SENSITIVE_AUDIT_KEYS.has(key) || IGNORED_AUDIT_KEYS.has(key)) continue;
     const rawBefore = before[key];
     const rawAfter = after[key];
     const strBefore = JSON.stringify(rawBefore ?? null);

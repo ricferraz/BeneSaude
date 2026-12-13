@@ -373,6 +373,7 @@ export type AuditAction =
   | 'login_failed'
   | 'login_blocked'
   | 'supervisor_verify'
+  | 'supervisor_bruteforce_lockout'
   | 'create'
   | 'update'
   | 'delete'
@@ -384,7 +385,6 @@ export type AuditAction =
   | 'auto_status'
   | 'seed'
   | 'db_config'
-  | 'security_upgrade'
   | 'prune';
 
 export interface AuditLog {

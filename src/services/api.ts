@@ -540,13 +540,80 @@ export async function fetchCurrentSessionUserApi(): Promise<{
   }
 }
 
+export interface OverdueApprover {
+  id: string;
+  name: string;
+  username: string;
+  role: string;
+}
+
+/**
+ * Lista somente os usuários ativos com a permissão granular guidesAuthorizeOverdue habilitada no PostgreSQL.
+ * Retorna apenas os campos mínimos necessários para o seletor de aprovação.
+ */
+export async function fetchOverdueApproversApi(): Promise<{
+  success: boolean;
+  approvers: OverdueApprover[];
+  remainingAttempts?: number;
+  maxAttempts?: number;
+  error?: string;
+  dbUnavailable?: boolean;
+}> {
+  try {
+    const res = await fetch(buildApiUrl('/api/auth/overdue-approvers'), {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    });
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { success: false, approvers: [], dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return {
+        success: false,
+        approvers: [],
+        error: data.error || data.message || `Não foi possível consultar aprovadores (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      success: true,
+      approvers: Array.isArray(data.approvers) ? data.approvers : [],
+      remainingAttempts:
+        typeof data.remainingAttempts === 'number' ? data.remainingAttempts : undefined,
+      maxAttempts: typeof data.maxAttempts === 'number' ? data.maxAttempts : undefined,
+    };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao consultar aprovadores autorizados.';
+    notifyDbUnavailable(msg);
+    return {
+      success: false,
+      approvers: [],
+      dbUnavailable: true,
+      error: msg,
+    };
+  }
+}
+
 /**
  * Validação de Senha de Supervisor para Autorização de Guias
  */
 export async function verifySupervisorApi(
   username: string,
   password: string
-): Promise<{ success: boolean; supervisor?: { id: string; name: string; role: string }; message?: string; dbUnavailable?: boolean }> {
+): Promise<{
+  success: boolean;
+  supervisor?: { id: string; name: string; role: string };
+  message?: string;
+  remainingAttempts?: number;
+  maxAttempts?: number;
+  operatorBlocked?: boolean;
+  revoked?: boolean;
+  code?: string;
+  dbUnavailable?: boolean;
+}> {
   try {
     const res = await fetch(buildApiUrl('/api/auth/verify-supervisor'), {
       method: 'POST',

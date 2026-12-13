@@ -274,21 +274,13 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 /**
- * Verifica se a senha em texto puro corresponde ao hash armazenado.
- * Suporta migração transparente de senhas legadas em texto puro.
+ * Verifica se a senha informada corresponde ao hash scrypt armazenado (<salt_hex>:<hash_hex>).
  */
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
-  if (!password || !storedHash) return false;
-
-  // Suporte a senhas legadas que ainda não foram criptografadas
-  if (!storedHash.includes(':')) {
-    return password === storedHash;
-  }
+  if (!password || !storedHash || !storedHash.includes(':')) return false;
 
   const parts = storedHash.split(':');
-  if (parts.length !== 2) {
-    return password === storedHash;
-  }
+  if (parts.length !== 2) return false;
 
   const [saltHex, keyHex] = parts;
   if (!saltHex || !keyHex) return false;
@@ -312,23 +304,6 @@ export async function verifyPassword(password: string, storedHash: string): Prom
       resolve(false);
     }
   });
-}
-
-/**
- * Verifica se a string já está no formato de hash criptográfico seguro (salt:hash).
- */
-export function isHashedPassword(value: string): boolean {
-  if (!value || typeof value !== 'string') return false;
-  const parts = value.split(':');
-  if (parts.length !== 2) return false;
-  const [salt, key] = parts;
-  const hexRegex = /^[0-9a-f]+$/i;
-  return (
-    salt.length === SALT_LENGTH * 2 &&
-    key.length === KEY_LENGTH * 2 &&
-    hexRegex.test(salt) &&
-    hexRegex.test(key)
-  );
 }
 
 /**

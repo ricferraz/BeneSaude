@@ -166,6 +166,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     return getStoredCurrentUser();
   });
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [isSwitchUserModalOpen, setIsSwitchUserModalOpen] = useState(false);
 
   // Navegação iniciada automaticamente na primeira aba autorizada do operador
@@ -578,6 +579,7 @@ export default function App() {
       return;
     }
 
+    setSessionNotice(null);
     showToast(`Bem-vindo(a), ${user.name}! Sessão iniciada.`);
   };
 
@@ -585,6 +587,7 @@ export default function App() {
     setCurrentUser(null);
     setStoredCurrentUser(null);
     setAuthToken(null);
+    setSessionNotice(null);
     await clearServiceWorkerCaches();
     purgeLegacyOfflineBusinessData();
     setData((prev) => ({
@@ -597,6 +600,25 @@ export default function App() {
       guides: [],
     }));
     showToast("Sessão encerrada com sucesso.");
+  };
+
+  const handleOperatorLockedOut = async (reason: string) => {
+    setCurrentUser(null);
+    setStoredCurrentUser(null);
+    setAuthToken(null);
+    setIsSwitchUserModalOpen(false);
+    setSessionNotice(reason);
+    await clearServiceWorkerCaches();
+    purgeLegacyOfflineBusinessData();
+    setData((prev) => ({
+      ...prev,
+      clients: [],
+      invoices: [],
+      plans: [],
+      partners: [],
+      users: [],
+      guides: [],
+    }));
   };
 
   // Atualização da lista de guias
@@ -1268,6 +1290,8 @@ export default function App() {
         settings={settings}
         onLoginSuccess={handleLoginSuccess}
         onDbUnavailable={(reason) => setDbUnavailableReason(reason)}
+        sessionNotice={sessionNotice}
+        onDismissSessionNotice={() => setSessionNotice(null)}
       />
     );
   }
@@ -1417,6 +1441,7 @@ export default function App() {
             onRequestSettlePayment={handleRequestSettlePayment}
             onOpenReceipt={setSelectedPaymentReceipt}
             showToast={showToast}
+            onOperatorLockedOut={handleOperatorLockedOut}
           />
         )}
 

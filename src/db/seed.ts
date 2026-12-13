@@ -1,5 +1,5 @@
 import { getDb, getPool, ensureDatabaseTables } from './index';
-import { hashPassword, isHashedPassword } from '../utils/security';
+import { hashPassword } from '../utils/security';
 import {
   companySettingsTable,
   plansTable,
@@ -26,7 +26,6 @@ export interface SeedExecutionResult {
   message: string;
   counts?: Record<string, number>;
   insertedCounts?: Record<string, number>;
-  migratedPasswordUsers?: string[];
   updatedPartnerSpecialties?: number;
   devUserRestored?: boolean;
   hasMutations?: boolean;
@@ -64,7 +63,6 @@ export async function seedInitialDatabase(): Promise<SeedExecutionResult> {
       invoices: 0,
       guides: 0,
     };
-    const migratedPasswordUsers: string[] = [];
     let updatedPartnerSpecialties = 0;
     let devUserRestored = false;
 
@@ -89,15 +87,6 @@ export async function seedInitialDatabase(): Promise<SeedExecutionResult> {
         insertedCounts.users += 1;
       }
     } else {
-      // Migração automática transparente de senhas em texto puro já gravadas
-      for (const u of existingUsers) {
-        if (!isHashedPassword(u.password)) {
-          const hashedPassword = await hashPassword(u.password || '123456');
-          await db.update(usersTable).set({ password: hashedPassword }).where(eq(usersTable.id, u.id));
-          migratedPasswordUsers.push(u.username);
-        }
-      }
-
       // Garante que o usuário programador/desenvolvedor exista
       const hasDev = existingUsers.some((u) => u.username === 'dev');
       if (!hasDev) {
@@ -319,7 +308,6 @@ export async function seedInitialDatabase(): Promise<SeedExecutionResult> {
     const totalInserted = Object.values(insertedCounts).reduce((acc, n) => acc + n, 0);
     const hasMutations =
       totalInserted > 0 ||
-      migratedPasswordUsers.length > 0 ||
       updatedPartnerSpecialties > 0 ||
       devUserRestored;
 
@@ -337,7 +325,6 @@ export async function seedInitialDatabase(): Promise<SeedExecutionResult> {
         guides: INITIAL_GUIDES.length,
       },
       insertedCounts,
-      migratedPasswordUsers,
       updatedPartnerSpecialties,
       devUserRestored,
       hasMutations,

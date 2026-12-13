@@ -35,7 +35,6 @@ import { seedInitialDatabase, SeedExecutionResult } from './src/db/seed';
 import {
   hashPassword,
   verifyPassword,
-  isHashedPassword,
   sanitizeUser,
   sanitizeUsers,
   sanitizePartner,
@@ -708,30 +707,6 @@ async function auditSeedOutcome(
         insertedCounts: inserted,
         updatedPartnerSpecialties: seedResult.updatedPartnerSpecialties || 0,
         devUserRestored: Boolean(seedResult.devUserRestored),
-      },
-      actor: req && (req as any).user
-        ? undefined
-        : {
-            userId: 'system',
-            name: 'Sistema (Automático)',
-            username: 'system',
-            role: 'system',
-          },
-    });
-  }
-
-  if (seedResult.migratedPasswordUsers && seedResult.migratedPasswordUsers.length > 0) {
-    await recordAuditLog(db, req, {
-      module: 'users',
-      action: 'security_upgrade',
-      entityId: 'seed_password_migration',
-      entityLabel: `${seedResult.migratedPasswordUsers.length} usuário(s) migrado(s)`,
-      summary: `Migração automática de senhas legadas para hash criptográfico scrypt (${seedResult.migratedPasswordUsers.join(', ')})`,
-      beforeData: { status: 'Texto Puro (Legado)' },
-      afterData: {
-        status: 'Hash Seguro (scrypt)',
-        migratedPasswordUsers: seedResult.migratedPasswordUsers,
-        triggerSource,
       },
       actor: req && (req as any).user
         ? undefined
@@ -2328,6 +2303,19 @@ const loginAttemptsMap = new Map<string, LoginAttemptRecord>();
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_TIME_MS = 5 * 60 * 1000; // 5 minutos de bloqueio
 
+interface SupervisorAttemptRecord {
+  attempts: number;
+  lastAttemptAt: number;
+}
+const supervisorAttemptsMap = new Map<string, SupervisorAttemptRecord>();
+const MAX_SUPERVISOR_ATTEMPTS = 3;
+
+function getOperatorRemainingSupervisorAttempts(operatorUserId?: string): number {
+  if (!operatorUserId) return MAX_SUPERVISOR_ATTEMPTS;
+  const rec = supervisorAttemptsMap.get(operatorUserId);
+  return Math.max(0, MAX_SUPERVISOR_ATTEMPTS - (rec?.attempts || 0));
+}
+
 // Verifica se o banco está limpo (0 usuários) e precisa de cadastro do administrador inicial
 app.get('/api/auth/setup-status', async (_req: Request, res: Response) => {
   const db = getDb();
@@ -2751,33 +2739,6 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     // Sucesso na autenticação: limpa tentativas falhas registradas
     loginAttemptsMap.delete(loginKey);
 
-    // Se a senha armazenada ainda for texto puro (legada), atualiza silenciosamente para hash seguro scrypt
-    let passwordHashUpgraded = false;
-    if (db && !isHashedPassword(user.password)) {
-      try {
-        const secureHash = await hashPassword(password);
-        await db.update(usersTable).set({ password: secureHash }).where(eq(usersTable.id, user.id));
-        passwordHashUpgraded = true;
-        await recordAuditLog(db, req, {
-          module: 'users',
-          action: 'security_upgrade',
-          entityId: user.id,
-          entityLabel: `${user.name} (@${user.username})`,
-          summary: `Migração automática de senha legada de @${user.username} para hash seguro scrypt durante login`,
-          beforeData: { status: 'Texto Puro (Legado)' },
-          afterData: { status: 'Hash Seguro (scrypt)', passwordHashUpgraded: true },
-          actor: {
-            userId: user.id,
-            name: user.name,
-            username: user.username,
-            role: user.role,
-          },
-        });
-      } catch (err) {
-        console.warn('Aviso ao atualizar hash seguro do usuário:', err);
-      }
-    }
-
     // Atualiza último login
     const previousLastLoginAt = user.lastLoginAt || null;
     const nowIso = new Date().toISOString();
@@ -2795,7 +2756,6 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
       afterData: {
         lastLoginAt: nowIso,
         authOutcome: 'success',
-        passwordHashUpgraded,
       },
       actor: {
         userId: user.id,
@@ -2849,156 +2809,267 @@ app.get('/api/auth/me', authenticateToken, async (req: Request, res: Response) =
   }
 });
 
-app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
-  const db = getDb();
-  if (!db) {
-    return sendDbUnavailable(res, 'Banco de dados indisponível para validar supervisor.');
+app.get(
+  '/api/auth/overdue-approvers',
+  authenticateToken,
+  requireAnyPermission('guidesCreate', 'guidesAuthorizeOverdue'),
+  async (req: Request, res: Response) => {
+    const db = getDb();
+    if (!db) {
+      return sendDbUnavailable(res, 'Banco de dados indisponível para consultar aprovadores.');
+    }
+    const authUser = (req as any).user as SessionTokenPayload | undefined;
+
+    try {
+      const rows = await db
+        .select({
+          id: usersTable.id,
+          name: usersTable.name,
+          username: usersTable.username,
+          role: usersTable.role,
+          active: usersTable.active,
+          permissions: usersTable.permissions,
+        })
+        .from(usersTable);
+
+      const approvers = rows
+        .filter((u: any) => u.active !== false && u.permissions?.guidesAuthorizeOverdue === true)
+        .map((u: any) => ({
+          id: u.id,
+          name: u.name,
+          username: u.username,
+          role: u.role,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+
+      return res.json({
+        success: true,
+        approvers,
+        remainingAttempts: getOperatorRemainingSupervisorAttempts(authUser?.userId),
+        maxAttempts: MAX_SUPERVISOR_ATTEMPTS,
+      });
+    } catch (err) {
+      return sendSafeError(res, 500, err, 'Falha ao consultar aprovadores autorizados.');
+    }
   }
-  await attachOptionalSessionUser(req, db);
-  const { username, password } = req.body || {};
+);
 
-  if (!username || !password) {
-    return res.status(400).json({ success: false, message: 'Informe o usuário e senha do supervisor.' });
-  }
-
-  const supervisorKey = String(username).trim().toLowerCase();
-
-  try {
-    const users = await db
-      .select()
-      .from(usersTable)
-      .where(sql`lower(${usersTable.username}) = ${supervisorKey}`);
-    const user: any = users[0] || null;
-
-    if (!user) {
-      await recordAuditLog(db, req, {
-        module: 'auth',
-        action: 'supervisor_verify',
-        entityId: supervisorKey.slice(0, 64),
-        entityLabel: `@${supervisorKey}`,
-        summary: `Validação de supervisor falhou: usuário @${supervisorKey} não encontrado`,
-        beforeData: null,
-        afterData: {
-          authOutcome: 'failed',
-          reasonCode: 'SUPERVISOR_NOT_FOUND',
-          supervisorUsername: supervisorKey,
-        },
-      });
-      return res.status(401).json({ success: false, message: 'Credenciais de supervisor incorretas.' });
+app.post(
+  '/api/auth/verify-supervisor',
+  authenticateToken,
+  requireAnyPermission('guidesCreate', 'guidesAuthorizeOverdue'),
+  async (req: Request, res: Response) => {
+    const db = getDb();
+    if (!db) {
+      return sendDbUnavailable(res, 'Banco de dados indisponível para validar supervisor.');
     }
+    const authUser = (req as any).user as SessionTokenPayload;
+    const actorUserId = authUser.userId;
+    const { username, password } = req.body || {};
 
-    if (user.active === false) {
-      await recordAuditLog(db, req, {
-        module: 'auth',
-        action: 'supervisor_verify',
-        entityId: user.id,
-        entityLabel: `${user.name} (@${user.username})`,
-        summary: `Validação de supervisor recusada: ${user.name} (@${user.username}) está inativo`,
-        beforeData: null,
-        afterData: {
-          authOutcome: 'blocked',
-          reasonCode: 'SUPERVISOR_INACTIVE',
-          supervisorUsername: user.username,
-          supervisorName: user.name,
-        },
-      });
-      return res.status(403).json({ success: false, message: 'Este supervisor está inativo no sistema.' });
-    }
-
-    const passwordValid = await verifyPassword(password, user.password);
-    if (!passwordValid) {
-      await recordAuditLog(db, req, {
-        module: 'auth',
-        action: 'supervisor_verify',
-        entityId: user.id,
-        entityLabel: `${user.name} (@${user.username})`,
-        summary: `Validação de supervisor falhou (senha incorreta para @${user.username})`,
-        beforeData: null,
-        afterData: {
-          authOutcome: 'failed',
-          reasonCode: 'INVALID_PASSWORD',
-          supervisorUsername: user.username,
-          supervisorName: user.name,
-        },
-      });
-      return res.status(401).json({ success: false, message: 'Credenciais de supervisor incorretas.' });
-    }
-
-    const hasPermission =
-      user.role === 'developer' ||
-      user.role === 'admin' ||
-      user.role === 'supervisor' ||
-      user.permissions?.guidesAuthorizeOverdue === true;
-
-    if (!hasPermission) {
-      await recordAuditLog(db, req, {
-        module: 'auth',
-        action: 'supervisor_verify',
-        entityId: user.id,
-        entityLabel: `${user.name} (@${user.username})`,
-        summary: `Validação de supervisor negada: @${user.username} não possui permissão de autorização`,
-        beforeData: null,
-        afterData: {
-          authOutcome: 'blocked',
-          reasonCode: 'NO_SUPERVISOR_PERMISSION',
-          supervisorUsername: user.username,
-          supervisorName: user.name,
-        },
-      });
-      return res.status(403).json({
+    if (!username || !password) {
+      return res.status(400).json({
         success: false,
-        message: 'Este usuário não possui permissão de supervisor para autorizar guias com débitos.',
+        remainingAttempts: getOperatorRemainingSupervisorAttempts(actorUserId),
+        maxAttempts: MAX_SUPERVISOR_ATTEMPTS,
+        message: 'Informe o usuário e senha do aprovador.',
       });
     }
 
-    // Atualiza silenciosamente para hash seguro se ainda for texto puro
-    let passwordHashUpgraded = false;
-    if (db && !isHashedPassword(user.password)) {
-      try {
-        const secureHash = await hashPassword(password);
-        await db.update(usersTable).set({ password: secureHash }).where(eq(usersTable.id, user.id));
-        passwordHashUpgraded = true;
+    const supervisorKey = String(username).trim().toLowerCase();
+
+    const registerOperatorFailedAttempt = async (targetLabel: string) => {
+      const current = supervisorAttemptsMap.get(actorUserId) || { attempts: 0, lastAttemptAt: 0 };
+      const attempts = current.attempts + 1;
+      const remaining = Math.max(0, MAX_SUPERVISOR_ATTEMPTS - attempts);
+
+      if (attempts >= MAX_SUPERVISOR_ATTEMPTS) {
+        supervisorAttemptsMap.delete(actorUserId);
+        await db
+          .update(usersTable)
+          .set({ active: false })
+          .where(eq(usersTable.id, actorUserId));
+
         await recordAuditLog(db, req, {
-          module: 'users',
-          action: 'security_upgrade',
+          module: 'auth',
+          action: 'supervisor_bruteforce_lockout',
+          entityId: actorUserId,
+          entityLabel: `${authUser.name} (@${authUser.username})`,
+          summary: `Bloqueio permanente automático de ${authUser.name} (@${authUser.username}) após ${MAX_SUPERVISOR_ATTEMPTS} tentativas incorretas de senha do aprovador (${targetLabel})`,
+          beforeData: { active: true },
+          afterData: {
+            active: false,
+            authOutcome: 'blocked',
+            reasonCode: 'OPERATOR_LOCKED_BRUTE_FORCE',
+            attempts,
+            maxAttempts: MAX_SUPERVISOR_ATTEMPTS,
+            targetApprover: targetLabel,
+          },
+        });
+
+        return {
+          status: 423,
+          body: {
+            success: false,
+            operatorBlocked: true,
+            revoked: true,
+            remainingAttempts: 0,
+            maxAttempts: MAX_SUPERVISOR_ATTEMPTS,
+            code: 'OPERATOR_LOCKED_BRUTE_FORCE',
+            message:
+              'Sua conta foi bloqueada após 3 tentativas incorretas de senha do aprovador na liberação de guia em atraso. Procure um administrador para reativar seu acesso.',
+          },
+        };
+      }
+
+      supervisorAttemptsMap.set(actorUserId, {
+        attempts,
+        lastAttemptAt: Date.now(),
+      });
+
+      const alertMsg =
+        remaining === 1
+          ? 'Senha do aprovador incorreta. Atenção: resta apenas 1 tentativa! Na próxima falha, sua conta será bloqueada e desconectada do sistema.'
+          : `Senha do aprovador incorreta. Restam ${remaining} tentativas antes do bloqueio permanente da sua conta.`;
+
+      return {
+        status: 401,
+        body: {
+          success: false,
+          remainingAttempts: remaining,
+          maxAttempts: MAX_SUPERVISOR_ATTEMPTS,
+          message: alertMsg,
+        },
+      };
+    };
+
+    try {
+      const users = await db
+        .select()
+        .from(usersTable)
+        .where(sql`lower(${usersTable.username}) = ${supervisorKey}`);
+      const user: any = users[0] || null;
+
+      if (!user) {
+        const failure = await registerOperatorFailedAttempt(`@${supervisorKey}`);
+        await recordAuditLog(db, req, {
+          module: 'auth',
+          action: 'supervisor_verify',
+          entityId: supervisorKey.slice(0, 64),
+          entityLabel: `@${supervisorKey}`,
+          summary: `Validação de aprovador falhou: usuário @${supervisorKey} não encontrado (restam ${failure.body.remainingAttempts} tentativa(s))`,
+          beforeData: null,
+          afterData: {
+            authOutcome: 'failed',
+            reasonCode: 'SUPERVISOR_NOT_FOUND',
+            supervisorUsername: supervisorKey,
+            remainingAttempts: failure.body.remainingAttempts,
+            operatorBlocked: Boolean((failure.body as any).operatorBlocked),
+          },
+        });
+        return res.status(failure.status).json(failure.body);
+      }
+
+      if (user.active === false) {
+        await recordAuditLog(db, req, {
+          module: 'auth',
+          action: 'supervisor_verify',
           entityId: user.id,
           entityLabel: `${user.name} (@${user.username})`,
-          summary: `Migração automática de senha legada do supervisor @${user.username} para hash seguro scrypt`,
-          beforeData: { status: 'Texto Puro (Legado)' },
-          afterData: { status: 'Hash Seguro (scrypt)', passwordHashUpgraded: true },
+          summary: `Validação de aprovador recusada: ${user.name} (@${user.username}) está inativo`,
+          beforeData: null,
+          afterData: {
+            authOutcome: 'blocked',
+            reasonCode: 'SUPERVISOR_INACTIVE',
+            supervisorUsername: user.username,
+            supervisorName: user.name,
+          },
         });
-      } catch (err) {
-        console.warn('Aviso ao atualizar hash seguro do supervisor:', err);
+        return res.status(403).json({
+          success: false,
+          remainingAttempts: getOperatorRemainingSupervisorAttempts(actorUserId),
+          maxAttempts: MAX_SUPERVISOR_ATTEMPTS,
+          message: 'Este aprovador está inativo no sistema.',
+        });
       }
+
+      const passwordValid = await verifyPassword(password, user.password);
+      if (!passwordValid) {
+        const failure = await registerOperatorFailedAttempt(`${user.name} (@${user.username})`);
+        await recordAuditLog(db, req, {
+          module: 'auth',
+          action: 'supervisor_verify',
+          entityId: user.id,
+          entityLabel: `${user.name} (@${user.username})`,
+          summary: `Validação de aprovador falhou (senha incorreta para @${user.username}; restam ${failure.body.remainingAttempts} tentativa(s))`,
+          beforeData: null,
+          afterData: {
+            authOutcome: 'failed',
+            reasonCode: 'INVALID_PASSWORD',
+            supervisorUsername: user.username,
+            supervisorName: user.name,
+            remainingAttempts: failure.body.remainingAttempts,
+            operatorBlocked: Boolean((failure.body as any).operatorBlocked),
+          },
+        });
+        return res.status(failure.status).json(failure.body);
+      }
+
+      const hasPermission = user.permissions?.guidesAuthorizeOverdue === true;
+
+      if (!hasPermission) {
+        await recordAuditLog(db, req, {
+          module: 'auth',
+          action: 'supervisor_verify',
+          entityId: user.id,
+          entityLabel: `${user.name} (@${user.username})`,
+          summary: `Validação de aprovador negada: @${user.username} não possui permissão granular guidesAuthorizeOverdue`,
+          beforeData: null,
+          afterData: {
+            authOutcome: 'blocked',
+            reasonCode: 'NO_SUPERVISOR_PERMISSION',
+            supervisorUsername: user.username,
+            supervisorName: user.name,
+          },
+        });
+        return res.status(403).json({
+          success: false,
+          remainingAttempts: getOperatorRemainingSupervisorAttempts(actorUserId),
+          maxAttempts: MAX_SUPERVISOR_ATTEMPTS,
+          message: 'Este usuário não possui a permissão granular para autorizar guias com inadimplência.',
+        });
+      }
+
+      // Validação bem-sucedida: zera o contador de tentativas do operador
+      supervisorAttemptsMap.delete(actorUserId);
+
+      await recordAuditLog(db, req, {
+        module: 'auth',
+        action: 'supervisor_verify',
+        entityId: user.id,
+        entityLabel: `${user.name} (@${user.username})`,
+        summary: `Credencial de supervisor aprovada: ${user.name} (@${user.username})`,
+        beforeData: null,
+        afterData: {
+          authOutcome: 'success',
+          supervisorUsername: user.username,
+          supervisorName: user.name,
+        },
+      });
+
+      res.json({
+        success: true,
+        supervisor: {
+          id: user.id,
+          name: user.name,
+          role: user.role,
+        },
+      });
+    } catch (err) {
+      return sendSafeError(res, 500, err, 'Falha ao validar aprovador.');
     }
-
-    await recordAuditLog(db, req, {
-      module: 'auth',
-      action: 'supervisor_verify',
-      entityId: user.id,
-      entityLabel: `${user.name} (@${user.username})`,
-      summary: `Credencial de supervisor aprovada: ${user.name} (@${user.username})`,
-      beforeData: null,
-      afterData: {
-        authOutcome: 'success',
-        supervisorUsername: user.username,
-        supervisorName: user.name,
-        passwordHashUpgraded,
-      },
-    });
-
-    res.json({
-      success: true,
-      supervisor: {
-        id: user.id,
-        name: user.name,
-        role: user.role,
-      },
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, message: 'Falha ao validar supervisor.', error: String(err) });
   }
-});
+);
 
 app.get('/api/users', authenticateToken, async (req: Request, res: Response) => {
   const db = getDb();
@@ -3140,6 +3211,12 @@ app.put('/api/users/:id', authenticateToken, requirePermission('usersManage'), a
       beforeData: beforeUser,
       afterData: sanitizeUser({ ...u, username: cleanUsername || beforeUser?.username, permissions }),
     });
+
+    if (u.active !== false) {
+      supervisorAttemptsMap.delete(id);
+      if (cleanUsername) loginAttemptsMap.delete(cleanUsername);
+      if (beforeUser?.username) loginAttemptsMap.delete(String(beforeUser.username).trim().toLowerCase());
+    }
 
     res.json({ success: true, user: sanitizeUser(u) });
   } catch (err: any) {
@@ -4092,25 +4169,33 @@ app.get('/api/audit-logs', authenticateToken, async (req: Request, res: Response
       .from(auditLogsTable)
       .orderBy(desc(auditLogsTable.createdAtIso))
       .limit(maxRows);
-    const rows: AuditLog[] = raw.map((r) => ({
-      id: r.id,
-      createdAt: r.createdAt,
-      createdAtIso: r.createdAtIso instanceof Date ? r.createdAtIso.toISOString() : String(r.createdAtIso),
-      actorUserId: r.actorUserId,
-      actorName: r.actorName,
-      actorUsername: r.actorUsername,
-      actorRole: r.actorRole,
-      module: r.module as AuditModule,
-      action: r.action as AuditAction,
-      entityId: r.entityId,
-      entityLabel: r.entityLabel,
-      summary: r.summary,
-      ipAddress: r.ipAddress ?? null,
-      userAgent: r.userAgent ?? null,
-      beforeData: r.beforeData ?? null,
-      afterData: r.afterData ?? null,
-      changedFields: r.changedFields || [],
-    }));
+    const OBSOLETE_CHANGED_FIELDS = new Set([
+      'Senha Migrada para Hash Seguro',
+      'Senhas Migradas (Scrypt)',
+      'passwordHashUpgraded',
+      'migratedPasswordUsers',
+    ]);
+    const rows: AuditLog[] = raw
+      .filter((r) => String(r.action) !== 'security_upgrade')
+      .map((r) => ({
+        id: r.id,
+        createdAt: r.createdAt,
+        createdAtIso: r.createdAtIso instanceof Date ? r.createdAtIso.toISOString() : String(r.createdAtIso),
+        actorUserId: r.actorUserId,
+        actorName: r.actorName,
+        actorUsername: r.actorUsername,
+        actorRole: r.actorRole,
+        module: r.module as AuditModule,
+        action: r.action as AuditAction,
+        entityId: r.entityId,
+        entityLabel: r.entityLabel,
+        summary: r.summary,
+        ipAddress: r.ipAddress ?? null,
+        userAgent: r.userAgent ?? null,
+        beforeData: sanitizeAuditSnapshot(r.beforeData),
+        afterData: sanitizeAuditSnapshot(r.afterData),
+        changedFields: (r.changedFields || []).filter((f) => !OBSOLETE_CHANGED_FIELDS.has(f)),
+      }));
 
     const cleanSearch = (search || '').trim().toLowerCase();
     const filtered = rows.filter((log) => {

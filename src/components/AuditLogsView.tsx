@@ -65,6 +65,7 @@ const ACTION_OPTIONS: { value: AuditAction | 'all'; label: string }[] = [
   { value: 'login_failed', label: 'Falha de Login' },
   { value: 'login_blocked', label: 'Acesso Bloqueado' },
   { value: 'supervisor_verify', label: 'Validação Supervisor' },
+  { value: 'supervisor_bruteforce_lockout', label: 'Bloqueio Força Bruta (Guia)' },
   { value: 'create', label: 'Cadastro' },
   { value: 'update', label: 'Alteração' },
   { value: 'settle', label: 'Baixa / Pagamento' },
@@ -72,7 +73,6 @@ const ACTION_OPTIONS: { value: AuditAction | 'all'; label: string }[] = [
   { value: 'auto_status', label: 'Status Automático' },
   { value: 'seed', label: 'Carga Inicial (Seed)' },
   { value: 'db_config', label: 'Configuração de Banco' },
-  { value: 'security_upgrade', label: 'Migração de Segurança' },
   { value: 'cancel', label: 'Cancelamento' },
   { value: 'reactivate', label: 'Reativação' },
   { value: 'migrate', label: 'Migração de Tipo' },
@@ -92,7 +92,6 @@ function getActionBadgeStyle(action: AuditAction): string {
     case 'auto_status':
     case 'seed':
     case 'db_config':
-    case 'security_upgrade':
       return 'bg-sky-50 text-sky-800 border-sky-200';
     case 'authorize_override':
     case 'cancel':
@@ -102,6 +101,7 @@ function getActionBadgeStyle(action: AuditAction): string {
     case 'delete':
     case 'prune':
     case 'login_blocked':
+    case 'supervisor_bruteforce_lockout':
       return 'bg-rose-50 text-rose-800 border-rose-200';
     default:
       return 'bg-slate-100 text-slate-700 border-slate-200';

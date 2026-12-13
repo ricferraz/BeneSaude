@@ -72,6 +72,7 @@ interface MedicalGuideViewProps {
   onRequestSettlePayment: (target: PaymentSettleTarget) => void;
   onOpenReceipt?: (receipt: PaymentReceiptData) => void;
   showToast: (msg: string) => void;
+  onOperatorLockedOut?: (reason: string) => void;
 }
 
 export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
@@ -88,6 +89,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
   onRequestSettlePayment,
   onOpenReceipt,
   showToast,
+  onOperatorLockedOut,
 }) => {
   const canCreate = canCreateGuides(currentUser);
   const canViewHistory = canViewGuides(currentUser);
@@ -1690,6 +1692,10 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
             setSupervisorApproval(approval);
             setIsSupervisorModalOpen(false);
             showToast('Autorização do supervisor registrada com sucesso!');
+          }}
+          onOperatorLockedOut={(reason) => {
+            setIsSupervisorModalOpen(false);
+            onOperatorLockedOut?.(reason);
           }}
         />
       )}

@@ -17,6 +17,8 @@ interface LoginViewProps {
   isSwitchUser?: boolean;
   onCancelSwitch?: () => void;
   onDbUnavailable?: (reason: string) => void;
+  sessionNotice?: string | null;
+  onDismissSessionNotice?: () => void;
 }
 
 const isProdBuild = Boolean(import.meta.env?.PROD);
@@ -27,6 +29,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
   isSwitchUser = false,
   onCancelSwitch,
   onDbUnavailable,
+  sessionNotice,
+  onDismissSessionNotice,
 }) => {
   // Estados de verificação de primeiro acesso (banco limpo em produção)
   const [checkingSetup, setCheckingSetup] = useState(!isSwitchUser);
@@ -184,6 +188,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setIsLoading(true);
     setError('');
     setRemainingAttempts(null);
+    onDismissSessionNotice?.();
 
     try {
       const res = await loginApi(cleanUsername, password, rememberMe);
@@ -426,6 +431,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </>
         ) : (
           <>
+            {/* Aviso Persistente de Encerramento/Bloqueio de Sessão */}
+            {sessionNotice && !isSwitchUser && (
+              <div
+                role="alert"
+                className="p-4 bg-rose-50 border border-rose-300 rounded-xl space-y-1.5 text-rose-900 animate-in fade-in"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-xs text-rose-800">
+                    <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>Conta Bloqueada — Sessão Encerrada</span>
+                  </div>
+                  {onDismissSessionNotice && (
+                    <button
+                      type="button"
+                      onClick={onDismissSessionNotice}
+                      className="text-[11px] font-semibold text-rose-500 hover:text-rose-800 cursor-pointer"
+                    >
+                      Dispensar
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-rose-800 leading-relaxed">{sessionNotice}</p>
+              </div>
+            )}
+
             {/* Mensagem de Erro / Alerta de Bloqueio por Força Bruta */}
             {isLockedOut ? (
               <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl space-y-2 text-rose-900 animate-in fade-in">
