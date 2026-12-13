@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { User, CompanySettings } from '../types';
-import { INITIAL_USERS } from '../data/mockData';
 import {
   ShieldCheck, Lock, User as UserIcon, AlertCircle, ArrowRight,
   Eye, EyeOff, Loader2, Clock, ShieldAlert, UserPlus, Building2, Mail
@@ -17,6 +16,7 @@ interface LoginViewProps {
   settings?: CompanySettings;
   isSwitchUser?: boolean;
   onCancelSwitch?: () => void;
+  onDbUnavailable?: (reason: string) => void;
 }
 
 const isProdBuild = Boolean(import.meta.env?.PROD);
@@ -26,6 +26,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   settings,
   isSwitchUser = false,
   onCancelSwitch,
+  onDbUnavailable,
 }) => {
   // Estados de verificação de primeiro acesso (banco limpo em produção)
   const [checkingSetup, setCheckingSetup] = useState(!isSwitchUser);
@@ -64,11 +65,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
       try {
         const status = await fetchInitialSetupStatus();
         if (!cancelled) {
+          if (!status.dbConnected) {
+            onDbUnavailable?.('Banco de dados PostgreSQL indisponível no momento.');
+            return;
+          }
           setNeedsInitialSetup(Boolean(status.needsSetup && status.dbConnected));
         }
       } catch {
         if (!cancelled) {
-          setNeedsInitialSetup(false);
+          onDbUnavailable?.('Não foi possível conectar ao servidor PostgreSQL.');
         }
       } finally {
         if (!cancelled) {
@@ -80,7 +85,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isSwitchUser]);
+  }, [isSwitchUser, onDbUnavailable]);
 
   // Contador regressivo em tempo real quando bloqueado
   useEffect(() => {
@@ -193,24 +198,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
           return;
         }
         onLoginSuccess({ ...res.user, token: res.token }, rememberMe);
-      } else if (res.isNetworkError) {
-        // Fallback local permitido apenas em ambiente de desenvolvimento
-        if (!isProdBuild) {
-          const localMatch = INITIAL_USERS.find(
-            (u) => u.username.toLowerCase() === cleanUsername.toLowerCase() && u.password === password
-          );
-          if (localMatch) {
-            if (localMatch.active === false) {
-              setError('Usuário inativo. Contate o administrador do sistema.');
-            } else if (!hasAnyUserPermission(localMatch)) {
-              setError('Seu usuário não possui nenhuma permissão de acesso configurada. Contate o administrador do sistema.');
-            } else {
-              onLoginSuccess(localMatch, rememberMe);
-            }
-            return;
-          }
-        }
-        setError(res.message || 'Falha de comunicação com o servidor de autenticação.');
+      } else if (res.dbUnavailable) {
+        const msg = res.message || 'Banco de dados PostgreSQL indisponível no momento.';
+        onDbUnavailable?.(msg);
+        setError(msg);
       } else {
         if (res.lockedOut && res.lockoutSeconds) {
           setLockoutSeconds(res.lockoutSeconds);
@@ -224,22 +215,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
         }
       }
     } catch {
-      if (!isProdBuild) {
-        const localMatch = INITIAL_USERS.find(
-          (u) => u.username.toLowerCase() === cleanUsername.toLowerCase() && u.password === password
-        );
-        if (localMatch) {
-          if (localMatch.active === false) {
-            setError('Usuário inativo. Contate o administrador do sistema.');
-          } else if (!hasAnyUserPermission(localMatch)) {
-            setError('Seu usuário não possui nenhuma permissão de acesso configurada. Contate o administrador do sistema.');
-          } else {
-            onLoginSuccess(localMatch, rememberMe);
-          }
-          return;
-        }
-      }
-      setError('Falha de comunicação com o servidor de autenticação.');
+      const msg = 'Sem conexão com o servidor de autenticação e banco de dados.';
+      onDbUnavailable?.(msg);
+      setError(msg);
     } finally {
       setIsLoading(false);
     }

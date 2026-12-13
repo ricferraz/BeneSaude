@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   Client,
   Invoice,
-  BenefitUsage,
   Plan,
   Partner,
   PaymentMethod,
@@ -12,17 +11,11 @@ import {
   Dependent,
 } from "./types";
 import {
-  INITIAL_PLANS,
-  INITIAL_PARTNERS,
-  INITIAL_USERS,
-  INITIAL_GUIDES,
   DEFAULT_COMPANY_SETTINGS,
   EMPTY_PRODUCTION_COMPANY_SETTINGS,
-  loadStoredData,
-  persistAllData,
-  resetStoredData,
   getStoredCurrentUser,
   setStoredCurrentUser,
+  purgeLegacyOfflineBusinessData,
 } from "./data/mockData";
 import { applyDocumentBranding } from "./utils/branding";
 import {
@@ -94,15 +87,15 @@ import {
 } from "./components/PaymentReceiptModal";
 import { LoginView } from "./components/LoginView";
 import { ReportsView, ReportModelType } from "./components/ReportsView";
-import { OfflineIndicator } from "./components/OfflineIndicator";
-import { clearServiceWorkerCaches } from "./utils/pwa";
+import { DatabaseUnavailableScreen } from "./components/DatabaseUnavailableScreen";
+import { clearServiceWorkerCaches, useOnlineStatus } from "./utils/pwa";
 
 import {
   CheckCircle2,
   AlertTriangle,
   ShieldCheck,
   ShieldAlert,
-  RefreshCw,
+  Loader2,
 } from "lucide-react";
 import {
   loadInitialData,
@@ -120,40 +113,38 @@ import {
   savePlanApi,
   deletePlanApi,
   setAuthToken,
+  subscribeDbUnavailable,
   DatabaseStatus,
+  BootstrapData,
 } from "./services/api";
 
 const isProdBuild = Boolean(import.meta.env?.PROD);
 
 export default function App() {
-  // Estado principal carregado do storage com persistência
+  // Estado principal carregado exclusivamente do PostgreSQL (sem cache offline de dados de negócio)
   const [data, setData] = useState<{
     clients: Client[];
     invoices: Invoice[];
-    usages: BenefitUsage[];
     plans: Plan[];
     partners: Partner[];
     settings?: CompanySettings;
     users?: User[];
     guides?: MedicalGuide[];
-  }>(() => {
-    const loaded = loadStoredData();
-    const synced = syncClientsAndInvoicesStatus(loaded.clients, loaded.invoices);
-    return {
-      ...loaded,
-      clients: synced.clients,
-      invoices: synced.invoices,
-    };
+  }>({
+    clients: [],
+    invoices: [],
+    plans: [],
+    partners: [],
+    users: [],
+    guides: [],
   });
-  const { clients, invoices, usages, plans, partners } = data;
-  const users = data.users || (isProdBuild ? [] : INITIAL_USERS);
-  const guides = data.guides || (isProdBuild ? [] : INITIAL_GUIDES);
+  const { clients, invoices, plans, partners } = data;
+  const users = data.users || [];
+  const guides = data.guides || [];
 
   // Configurações do sistema e dados da empresa
   const [settings, setSettings] = useState<CompanySettings>(
-    () =>
-      data.settings ||
-      (isProdBuild ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS),
+    () => (isProdBuild ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS),
   );
 
   // Sincroniza título da aba, favicon, ícone iOS e link do manifest PWA com as configurações
@@ -164,8 +155,12 @@ export default function App() {
     );
   }, [settings]);
 
-  // Status da conexão com o banco de dados PostgreSQL
+  // Status da conexão com o banco de dados PostgreSQL e estado de bloqueio online-only
+  const isOnline = useOnlineStatus();
   const [dbStatus, setDbStatus] = useState<DatabaseStatus | null>(null);
+  const [isBootstrapping, setIsBootstrapping] = useState<boolean>(true);
+  const [dbUnavailableReason, setDbUnavailableReason] = useState<string | null>(null);
+  const [isRetryingConnection, setIsRetryingConnection] = useState<boolean>(false);
 
   // Sessão do Usuário Logado (RBAC) - inicia em null se não houver operador autenticado
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
@@ -268,8 +263,7 @@ export default function App() {
     }, variant === 'success' ? 3500 : 4800);
   };
 
-  const applyBootstrapData = (initData: Awaited<ReturnType<typeof loadInitialData>>) => {
-    if (!initData) return;
+  const applyBootstrapData = (initData: BootstrapData) => {
     const synced = syncClientsAndInvoicesStatus(
       initData.clients || [],
       initData.invoices || [],
@@ -277,22 +271,11 @@ export default function App() {
     setData({
       clients: synced.clients,
       invoices: synced.invoices,
-      usages: initData.usages || [],
       plans: initData.plans || [],
       partners: initData.partners || [],
       settings: initData.settings,
-      users:
-        initData.users && initData.users.length > 0
-          ? initData.users
-          : initData.isPostgres || isProdBuild
-          ? []
-          : INITIAL_USERS,
-      guides:
-        initData.guides && initData.guides.length > 0
-          ? initData.guides
-          : initData.isPostgres || isProdBuild
-          ? []
-          : INITIAL_GUIDES,
+      users: initData.users || [],
+      guides: initData.guides || [],
     });
     if (initData.settings) {
       setSettings(initData.settings);
@@ -306,49 +289,99 @@ export default function App() {
     return fetchDatabaseStatus();
   };
 
-  // Carregamento inicial via backend PostgreSQL com fallback
+  // Limpa qualquer cache legado de dados de negócio e carrega estado inicial exclusivamente do PostgreSQL
   useEffect(() => {
+    purgeLegacyOfflineBusinessData();
+    const unsubscribe = subscribeDbUnavailable((reason) => {
+      setDbUnavailableReason(reason);
+    });
+
     let isMounted = true;
     (async () => {
       try {
         const storedUser = getStoredCurrentUser();
-        const [status, initData] = await Promise.all([
+        const [status, initResult] = await Promise.all([
           loadDbStatusForUser(storedUser),
           loadInitialData(),
         ]);
-        if (isMounted) {
-          setDbStatus(status);
-          if (initData && initData.clients) {
-            applyBootstrapData(initData);
-          }
+        if (!isMounted) return;
+        setDbStatus(status);
+
+        if (!status.connected || !initResult.ok || !initResult.data) {
+          setDbUnavailableReason(
+            initResult.error ||
+              status.error ||
+              "Não foi possível estabelecer conexão com o banco de dados PostgreSQL.",
+          );
+        } else {
+          applyBootstrapData(initResult.data);
+          setDbUnavailableReason(null);
         }
-      } catch (err) {
-        console.warn("Erro na carga remota:", err);
+      } catch (err: any) {
+        if (isMounted) {
+          setDbUnavailableReason(
+            err?.message || "Falha ao conectar com o servidor PostgreSQL.",
+          );
+        }
+      } finally {
+        if (isMounted) {
+          setIsBootstrapping(false);
+        }
       }
     })();
+
     return () => {
       isMounted = false;
+      unsubscribe();
     };
   }, []);
 
   const handleRefreshDbStatus = async () => {
     const s = await loadDbStatusForUser(currentUser);
     setDbStatus(s);
+    if (!s.connected) {
+      setDbUnavailableReason(
+        s.error || "Banco de dados PostgreSQL indisponível no momento.",
+      );
+    }
   };
 
-  // Persistir no storage local para redundância offline
-  useEffect(() => {
-    persistAllData(
-      clients,
-      invoices,
-      usages,
-      plans,
-      partners,
-      settings,
-      users,
-      guides,
-    );
-  }, [clients, invoices, usages, plans, partners, settings, users, guides]);
+  const handleRetryConnection = async () => {
+    if (isRetryingConnection) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setDbUnavailableReason(
+        "Dispositivo sem conexão com a internet. Verifique sua rede e tente novamente.",
+      );
+      return;
+    }
+
+    setIsRetryingConnection(true);
+    try {
+      const [status, initResult] = await Promise.all([
+        loadDbStatusForUser(currentUser),
+        loadInitialData(),
+      ]);
+      setDbStatus(status);
+
+      if (status.connected && initResult.ok && initResult.data) {
+        applyBootstrapData(initResult.data);
+        setDbUnavailableReason(null);
+        showToast("Conexão com o banco de dados PostgreSQL restabelecida!");
+      } else {
+        setDbUnavailableReason(
+          initResult.error ||
+            status.error ||
+            "Banco de dados PostgreSQL ainda indisponível.",
+        );
+      }
+    } catch (err: any) {
+      setDbUnavailableReason(
+        err?.message || "Não foi possível contatar o servidor PostgreSQL.",
+      );
+    } finally {
+      setIsRetryingConnection(false);
+    }
+  };
 
   // Contagem de inadimplência ativa unificada (exclui clientes cancelados)
   const overdueInvoicesCount = calculateOverdueSummary(clients, invoices).overdueCount;
@@ -417,13 +450,15 @@ export default function App() {
       const sessionRes = await fetchCurrentSessionUserApi();
       if (isCancelled) return;
 
+      if (sessionRes.dbUnavailable) {
+        return;
+      }
+
       if (sessionRes.revoked) {
         setCurrentUser(null);
         setStoredCurrentUser(null);
         setAuthToken(null);
-        if (dbStatus?.connected) {
-          resetStoredData();
-        }
+        purgeLegacyOfflineBusinessData();
         showToast(
           sessionRes.message ||
             "Sua sessão foi encerrada porque seu usuário foi inativado ou teve as permissões removidas.",
@@ -520,16 +555,27 @@ export default function App() {
 
     // Reidrata os dados autorizados e o diagnóstico de banco (se developer) com o Bearer Token recém-autenticado
     try {
-      const [initData, status] = await Promise.all([
+      const [initResult, status] = await Promise.all([
         loadInitialData(),
         loadDbStatusForUser(user),
       ]);
-      if (initData) {
-        applyBootstrapData(initData);
-      }
       setDbStatus(status);
-    } catch (err) {
-      console.warn("Aviso ao carregar dados após login:", err);
+      if (status.connected && initResult.ok && initResult.data) {
+        applyBootstrapData(initResult.data);
+        setDbUnavailableReason(null);
+      } else if (initResult.dbUnavailable || !status.connected) {
+        setDbUnavailableReason(
+          initResult.error ||
+            status.error ||
+            "Banco de dados PostgreSQL indisponível no momento.",
+        );
+        return;
+      }
+    } catch (err: any) {
+      setDbUnavailableReason(
+        err?.message || "Falha ao carregar dados do banco PostgreSQL.",
+      );
+      return;
     }
 
     showToast(`Bem-vindo(a), ${user.name}! Sessão iniciada.`);
@@ -540,10 +586,17 @@ export default function App() {
     setStoredCurrentUser(null);
     setAuthToken(null);
     await clearServiceWorkerCaches();
-    if (dbStatus?.connected) {
-      resetStoredData();
-    }
-    showToast("Sessão encerrada e caches locais limpos com sucesso.");
+    purgeLegacyOfflineBusinessData();
+    setData((prev) => ({
+      ...prev,
+      clients: [],
+      invoices: [],
+      plans: [],
+      partners: [],
+      users: [],
+      guides: [],
+    }));
+    showToast("Sessão encerrada com sucesso.");
   };
 
   // Atualização da lista de guias
@@ -585,15 +638,15 @@ export default function App() {
     }
   };
 
-  // Salvar novo cliente
-  const handleSaveClient = (newClient: Client) => {
+  // Salvar novo cliente (aguarda confirmação do PostgreSQL antes de atualizar a tela)
+  const handleSaveClient = async (newClient: Client): Promise<boolean> => {
     if (!canCreateClients) {
-      showToast("Seu usuário não possui permissão para cadastrar ou editar clientes.");
-      return;
+      showToast("Seu usuário não possui permissão para cadastrar ou editar clientes.", "error");
+      return false;
     }
     const plan = plans.find((p: Plan) => p.id === newClient.planId) || plans[0];
     const billing = calculateDependentsBilling(newClient.dependents, plan);
-    const totalAmount = plan.basePrice + billing.totalDependentsAmount;
+    const totalAmount = plan ? plan.basePrice + billing.totalDependentsAmount : 0;
 
     let clientCode = newClient.clientCode;
     if (!clientCode || !clientCode.trim()) {
@@ -616,6 +669,15 @@ export default function App() {
           : newClient.cardNumber,
     };
 
+    const clientRes = await saveClientApi(finalizedClient, true);
+    if (!clientRes.ok) {
+      showToast(
+        clientRes.error || "Não foi possível salvar o cliente no banco de dados PostgreSQL.",
+        "error",
+      );
+      return false;
+    }
+
     // Clientes particulares não geram boletos ou faturas de mensalidade
     if (finalizedClient.clientType === "particular") {
       setData((prev) => ({
@@ -623,12 +685,11 @@ export default function App() {
         clients: [finalizedClient, ...prev.clients],
       }));
 
-      saveClientApi(finalizedClient, true);
       showToast(
         `Cliente Particular ${finalizedClient.name} cadastrado com sucesso! Sem geração de mensalidades.`,
       );
       setIsNewClientModalOpen(false);
-      return;
+      return true;
     }
 
     const initialInvoiceId = `inv_${Date.now()}`;
@@ -658,6 +719,21 @@ export default function App() {
       ),
     };
 
+    const invRes = await saveInvoiceApi(initialInvoice, true);
+    if (!invRes.ok) {
+      setData((prev) => ({
+        ...prev,
+        clients: [finalizedClient, ...prev.clients],
+      }));
+      showToast(
+        invRes.error ||
+          "Cliente salvo, mas houve falha ao registrar a fatura de adesão no PostgreSQL.",
+        "error",
+      );
+      setIsNewClientModalOpen(false);
+      return true;
+    }
+
     setData((prev) => {
       const synced = syncClientsAndInvoicesStatus(
         [finalizedClient, ...prev.clients],
@@ -670,49 +746,62 @@ export default function App() {
       };
     });
 
-    saveClientApi(finalizedClient, true);
-    saveInvoiceApi(initialInvoice, true);
-
     showToast(
       `Cliente Conveniado ${finalizedClient.name} cadastrado com sucesso!`,
     );
     setIsNewClientModalOpen(false);
+    return true;
   };
 
-  const handleUpdateClient = (updatedClient: Client) => {
+  const handleUpdateClient = async (updatedClient: Client): Promise<boolean> => {
     if (!canCreateClients) {
-      showToast("Seu usuário não possui permissão para alterar dados de clientes.");
-      return;
+      showToast("Seu usuário não possui permissão para alterar dados de clientes.", "error");
+      return false;
     }
     const syncedClient: Client = {
       ...updatedClient,
       status: getEffectiveClientStatus(updatedClient, invoices),
     };
+    const res = await saveClientApi(syncedClient, false);
+    if (!res.ok) {
+      showToast(
+        res.error || "Não foi possível atualizar os dados do cliente no banco de dados.",
+        "error",
+      );
+      return false;
+    }
     setData((prev) => ({
       ...prev,
       clients: prev.clients.map((c: Client) =>
         c.id === syncedClient.id ? syncedClient : c,
       ),
     }));
-    saveClientApi(syncedClient, false);
     showToast(`Dados de ${syncedClient.name} atualizados com sucesso.`);
     setSelectedClientForDetail(null);
+    return true;
   };
 
-  const handleDeleteClient = (clientId: string) => {
+  const handleDeleteClient = async (clientId: string): Promise<boolean> => {
     if (!canRemoveClients) {
-      showToast("Seu usuário não possui permissão para excluir cadastros de clientes.");
-      return;
+      showToast("Seu usuário não possui permissão para excluir cadastros de clientes.", "error");
+      return false;
+    }
+    const res = await deleteClientApi(clientId);
+    if (!res.ok) {
+      showToast(
+        res.error || "Não foi possível excluir o cliente no banco de dados.",
+        "error",
+      );
+      return false;
     }
     setData((prev) => ({
       ...prev,
       clients: prev.clients.filter((c: Client) => c.id !== clientId),
       invoices: prev.invoices.filter((i: Invoice) => i.clientId !== clientId),
-      usages: prev.usages.filter((u: BenefitUsage) => u.clientId !== clientId),
     }));
-    deleteClientApi(clientId);
     showToast("Cliente e histórico removidos com sucesso.");
     setSelectedClientForDetail(null);
+    return true;
   };
 
   // Abertura centralizada do modal único de baixa (resolve Guia + Fatura vinculada)
@@ -782,9 +871,9 @@ export default function App() {
         guideSnapshot: targetGuide || undefined,
       });
 
-      if (!result.success && !result.isNetworkError) {
+      if (!result.success) {
         setSettleErrorMessage(
-          result.error || "Não foi possível registrar a baixa. Tente novamente."
+          result.error || "Não foi possível registrar a baixa no banco de dados. Tente novamente."
         );
         return;
       }
@@ -900,29 +989,23 @@ export default function App() {
           )
         : false;
 
-      if (result.isNetworkError) {
-        showToast(
-          `Baixa salva offline por ${finalOperatorName}. Será sincronizada ao restabelecer conexão.`
-        );
-      } else {
-        showToast(
-          resolvedClientId && !clientStillHasOverdue && !finalGuide
-            ? `Pagamento confirmado por ${finalOperatorName}! Cartão desbloqueado.`
-            : `Baixa registrada por ${finalOperatorName} com sucesso!`
-        );
-      }
+      showToast(
+        resolvedClientId && !clientStillHasOverdue && !finalGuide
+          ? `Pagamento confirmado por ${finalOperatorName}! Cartão desbloqueado.`
+          : `Baixa registrada por ${finalOperatorName} com sucesso!`
+      );
     } finally {
       setIsSettlingPayment(false);
     }
   };
 
-  const handleBatchGenerateInvoices = (
+  const handleBatchGenerateInvoices = async (
     newInvoices: Invoice[],
     andPrint: boolean = true,
-  ) => {
+  ): Promise<boolean> => {
     if (!canGenerateBilling(effectiveUser)) {
-      showToast("Seu usuário não possui permissão para gerar lotes de cobranças ou boletos.");
-      return;
+      showToast("Seu usuário não possui permissão para gerar lotes de cobranças ou boletos.", "error");
+      return false;
     }
     const existingMap = new Map<string, Invoice>();
     invoices.forEach((inv) => {
@@ -945,6 +1028,14 @@ export default function App() {
     });
 
     if (newlyCreated.length > 0) {
+      const res = await saveInvoicesBatchApi(newlyCreated);
+      if (!res.ok) {
+        showToast(
+          res.error || "Não foi possível gravar o lote de cobranças no banco de dados PostgreSQL.",
+          "error",
+        );
+        return false;
+      }
       setData((prev) => {
         const synced = syncClientsAndInvoicesStatus(
           prev.clients,
@@ -956,7 +1047,6 @@ export default function App() {
           invoices: synced.invoices,
         };
       });
-      saveInvoicesBatchApi(newlyCreated);
     }
 
     if (andPrint && fullTargetList.length > 0) {
@@ -968,6 +1058,7 @@ export default function App() {
         ? `${newlyCreated.length} boleto(s) gerado(s) e registrado(s) no sistema!`
         : `${fullTargetList.length} boleto(s) selecionado(s) para impressão!`,
     );
+    return true;
   };
 
   // Gestão de Parceiros Credenciados
@@ -1012,72 +1103,78 @@ export default function App() {
     return { ok: true };
   };
 
-  const handleDeletePartner = (partnerId: string) => {
-    const updatedPartners = partners.filter((p: Partner) => p.id !== partnerId);
+  const handleDeletePartner = async (partnerId: string): Promise<boolean> => {
+    const res = await deletePartnerApi(partnerId);
+    if (!res.ok) {
+      showToast(
+        res.error || "Não foi possível excluir o parceiro no banco de dados.",
+        "error",
+      );
+      return false;
+    }
     setData((prev) => ({
       ...prev,
-      partners: updatedPartners,
+      partners: prev.partners.filter((p: Partner) => p.id !== partnerId),
     }));
-    deletePartnerApi(partnerId);
     showToast("Parceiro credenciado removido.");
+    return true;
   };
 
-  // Gestão de Planos
-  const handleSavePlan = (planToSave: Plan) => {
+  // Gestão de Planos (aguarda confirmação do PostgreSQL)
+  const handleSavePlan = async (planToSave: Plan): Promise<boolean> => {
     const exists = plans.some((p: Plan) => p.id === planToSave.id);
-    let updatedPlans: Plan[];
-
-    if (exists) {
-      updatedPlans = plans.map((p: Plan) =>
-        p.id === planToSave.id ? planToSave : p,
-      );
-      showToast(`Plano ${planToSave.name} atualizado com sucesso!`);
-    } else {
-      updatedPlans = [...plans, planToSave];
+    const res = await savePlanApi(planToSave, !exists);
+    if (!res.ok) {
       showToast(
-        `Novo plano ${planToSave.name} criado e disponível para vendas!`,
+        res.error || "Não foi possível salvar o plano no banco de dados.",
+        "error",
       );
+      return false;
     }
 
     setData((prev) => ({
       ...prev,
-      plans: updatedPlans,
+      plans: exists
+        ? prev.plans.map((p: Plan) => (p.id === planToSave.id ? planToSave : p))
+        : [...prev.plans, planToSave],
     }));
-    persistAllData(
-      clients,
-      invoices,
-      usages,
-      updatedPlans,
-      partners,
-      settings,
-      users,
-      guides,
-    );
-    savePlanApi(planToSave, !exists);
+
+    if (exists) {
+      showToast(`Plano ${planToSave.name} atualizado com sucesso!`);
+    } else {
+      showToast(`Novo plano ${planToSave.name} criado e disponível para vendas!`);
+    }
+    return true;
   };
 
-  const handleDeletePlan = (planId: string) => {
-    const updatedPlans = plans.filter((p: Plan) => p.id !== planId);
+  const handleDeletePlan = async (planId: string): Promise<boolean> => {
+    const res = await deletePlanApi(planId);
+    if (!res.ok) {
+      showToast(
+        res.error || "Não foi possível excluir o plano no banco de dados.",
+        "error",
+      );
+      return false;
+    }
     setData((prev) => ({
       ...prev,
-      plans: updatedPlans,
+      plans: prev.plans.filter((p: Plan) => p.id !== planId),
     }));
-    persistAllData(
-      clients,
-      invoices,
-      usages,
-      updatedPlans,
-      partners,
-      settings,
-      users,
-      guides,
-    );
-    deletePlanApi(planId);
     showToast("Plano excluído com sucesso.");
+    return true;
   };
 
-  // Gestão das Configurações do Sistema e Empresa
-  const handleSaveSettings = (updatedSettings: CompanySettings) => {
+  // Gestão das Configurações do Sistema e Empresa (aguarda confirmação do PostgreSQL)
+  const handleSaveSettings = async (updatedSettings: CompanySettings): Promise<boolean> => {
+    const res = await saveSettingsApi(updatedSettings);
+    if (!res.ok) {
+      showToast(
+        res.error || "Não foi possível salvar as configurações no banco de dados.",
+        "error",
+      );
+      return false;
+    }
+
     const updatedInvoices = invoices.map((inv: Invoice) => {
       if (inv.status === "paid") return inv;
       const client = clients.find((c: Client) => c.id === inv.clientId);
@@ -1103,26 +1200,15 @@ export default function App() {
       settings: updatedSettings,
       invoices: updatedInvoices,
     }));
-    Promise.resolve(saveSettingsApi(updatedSettings)).finally(() => {
-      applyDocumentBranding(
-        updatedSettings,
-        isProdBuild ? "Sistema de Gestão" : "BeneSaúde Card",
-      );
-    });
-    persistAllData(
-      clients,
-      updatedInvoices,
-      usages,
-      plans,
-      partners,
+    applyDocumentBranding(
       updatedSettings,
-      users,
-      guides,
+      isProdBuild ? "Sistema de Gestão" : "BeneSaúde Card",
     );
     showToast("Configurações da empresa, identidade visual e chaves Pix salvas com sucesso!");
+    return true;
   };
 
-  const handleResetSettings = () => {
+  const handleResetSettings = async (): Promise<boolean> => {
     if (
       window.confirm(
         "Deseja restaurar as configurações padrão da empresa e do sistema?",
@@ -1131,41 +1217,63 @@ export default function App() {
       const targetDefaults = isProdBuild
         ? EMPTY_PRODUCTION_COMPANY_SETTINGS
         : DEFAULT_COMPANY_SETTINGS;
+      const res = await saveSettingsApi(targetDefaults);
+      if (!res.ok) {
+        showToast(
+          res.error || "Não foi possível restaurar as configurações no banco de dados.",
+          "error",
+        );
+        return false;
+      }
       setSettings(targetDefaults);
       setData((prev) => ({
         ...prev,
         settings: targetDefaults,
       }));
-      saveSettingsApi(targetDefaults);
       showToast("Configurações padrão restauradas.");
+      return true;
     }
+    return false;
   };
 
-  const handleResetData = () => {
-    if (isProdBuild) return;
-    if (
-      window.confirm(
-        "Atenção: Isso irá restaurar a base de demonstração inicial no navegador. Continuar?",
-      )
-    ) {
-      resetStoredData();
-      window.location.reload();
-    }
-  };
+  // Bloqueio estrito online-only quando sem rede ou sem conexão com o PostgreSQL
+  if (!isOnline || dbUnavailableReason !== null) {
+    return (
+      <DatabaseUnavailableScreen
+        isOffline={!isOnline}
+        reason={dbUnavailableReason}
+        isRetrying={isRetryingConnection}
+        onRetry={handleRetryConnection}
+        systemName={settings.systemName}
+      />
+    );
+  }
+
+  // Aguardando resposta inicial do banco de dados PostgreSQL
+  if (isBootstrapping) {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 flex flex-col items-center justify-center p-6 text-slate-600 gap-3">
+        <Loader2 className="w-7 h-7 animate-spin text-sky-600" />
+        <p className="text-xs font-medium text-slate-500">
+          Conectando ao banco de dados PostgreSQL...
+        </p>
+      </div>
+    );
+  }
 
   // Se o operador não estiver logado, exibe tela inicial de login
   if (!currentUser) {
     return (
-      <>
-        <LoginView settings={settings} onLoginSuccess={handleLoginSuccess} />
-        <OfflineIndicator />
-      </>
+      <LoginView
+        settings={settings}
+        onLoginSuccess={handleLoginSuccess}
+        onDbUnavailable={(reason) => setDbUnavailableReason(reason)}
+      />
     );
   }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col text-slate-900">
-      <OfflineIndicator />
       {/* Toast flutuante de notificação (sempre acima de modais) */}
       {toastState && (
         <div
@@ -1453,7 +1561,6 @@ export default function App() {
               onRefreshDbStatus={handleRefreshDbStatus}
               invoices={invoices}
               guides={guides}
-              usages={usages}
             />
           ) : (
             <div className="my-12 max-w-md mx-auto rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-xs">
@@ -1518,19 +1625,6 @@ export default function App() {
                 : "Atendente"}
               )
             </span>
-            {!isProdBuild && (
-              <>
-                <span className="text-slate-300">|</span>
-                <button
-                  onClick={handleResetData}
-                  className="inline-flex items-center gap-1.5 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-                  title="Restaurar base de testes inicial"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Restaurar Demonstração</span>
-                </button>
-              </>
-            )}
             {(settings.whatsapp || settings.phone) && (
               <>
                 <span className="text-slate-300">|</span>
@@ -1552,6 +1646,7 @@ export default function App() {
             isSwitchUser={true}
             onLoginSuccess={handleLoginSuccess}
             onCancelSwitch={() => setIsSwitchUserModalOpen(false)}
+            onDbUnavailable={(reason) => setDbUnavailableReason(reason)}
           />
         </div>
       )}
@@ -1565,9 +1660,12 @@ export default function App() {
             setIsNewClientModalOpen(false);
             setInitialClientForNewModal(null);
           }}
-          onSaveClient={(newClient) => {
-            handleSaveClient(newClient);
-            setInitialClientForNewModal(null);
+          onSaveClient={async (newClient) => {
+            const saved = await handleSaveClient(newClient);
+            if (saved) {
+              setInitialClientForNewModal(null);
+            }
+            return saved;
           }}
           onShowToast={showToast}
         />

@@ -211,7 +211,11 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
 
     setIsDeleting(true);
     try {
-      await deleteUserApi(userToDelete.id, currentUser.role);
+      const res = await deleteUserApi(userToDelete.id, currentUser.role);
+      if (!res.ok) {
+        showToast(res.error || 'Falha ao excluir o usuário no banco de dados.');
+        return;
+      }
       const updated = users.filter((u) => u.id !== userToDelete.id);
       onUpdateUsers(updated);
       showToast(`Usuário ${userToDelete.name} excluído com sucesso.`);

@@ -158,6 +158,9 @@ $$;
 -- ------------------------------------------------------------------------------
 -- PARTE 4: ATIVAÇÃO E FORÇAMENTO DE ROW-LEVEL SECURITY (RLS) EM TODAS AS TABELAS
 -- ------------------------------------------------------------------------------
+-- Remoção de tabela legada descontinuada (antigo demonstrativo de utilização)
+DROP TABLE IF EXISTS public.benefit_usages CASCADE;
+
 ALTER TABLE IF EXISTS users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS company_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS plans ENABLE ROW LEVEL SECURITY;
@@ -166,7 +169,6 @@ ALTER TABLE IF EXISTS clients ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS dependents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS medical_guides ENABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS benefit_usages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS cash_closings ENABLE ROW LEVEL SECURITY;
 
@@ -178,7 +180,6 @@ ALTER TABLE IF EXISTS clients FORCE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS dependents FORCE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS invoices FORCE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS medical_guides FORCE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS benefit_usages FORCE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS audit_logs FORCE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS cash_closings FORCE ROW LEVEL SECURITY;
 
@@ -286,14 +287,6 @@ CREATE POLICY "service_role_full_access_invoices" ON invoices
 -- TABELA: medical_guides (Guias de atendimento médico e valores)
 DROP POLICY IF EXISTS "service_role_full_access_guides" ON medical_guides;
 CREATE POLICY "service_role_full_access_guides" ON medical_guides
-  FOR ALL
-  TO public
-  USING (current_user IN ('postgres', 'service_role'))
-  WITH CHECK (current_user IN ('postgres', 'service_role'));
-
--- TABELA: benefit_usages (Registros de utilização de benefícios)
-DROP POLICY IF EXISTS "service_role_full_access_usages" ON benefit_usages;
-CREATE POLICY "service_role_full_access_usages" ON benefit_usages
   FOR ALL
   TO public
   USING (current_user IN ('postgres', 'service_role'))

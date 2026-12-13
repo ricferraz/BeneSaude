@@ -1,7 +1,6 @@
 import {
   Client,
   Invoice,
-  BenefitUsage,
   Plan,
   Partner,
   CompanySettings,
@@ -735,250 +734,45 @@ export const INITIAL_GUIDES: MedicalGuide[] = [
   },
 ];
 
-export const INITIAL_USAGES: BenefitUsage[] = [
-  {
-    id: 'use_1',
-    clientId: 'cli_1',
-    clientName: 'Carlos Eduardo da Silva',
-    patientName: 'Mariana Santos da Silva',
-    patientRole: 'Dependente',
-    partnerName: 'Hospital & Centro Médico São Lucas',
-    category: 'consultation',
-    serviceName: 'Consulta com Cardiologista',
-    date: '2026-10-12',
-    standardPrice: 280.00,
-    benefitPrice: 90.00,
-    savings: 190.00,
-  },
-  {
-    id: 'use_2',
-    clientId: 'cli_1',
-    clientName: 'Carlos Eduardo da Silva',
-    patientName: 'Carlos Eduardo da Silva',
-    patientRole: 'Titular',
-    partnerName: 'Laboratório Sabin Medicina Diagnóstica',
-    category: 'exam',
-    serviceName: 'Hemograma Completo + Colesterol Total e Frações',
-    date: '2026-10-14',
-    standardPrice: 195.00,
-    benefitPrice: 65.00,
-    savings: 130.00,
-  },
-  {
-    id: 'use_3',
-    clientId: 'cli_2',
-    clientName: 'Juliana Costa Ferreira',
-    patientName: 'Juliana Costa Ferreira',
-    patientRole: 'Titular',
-    partnerName: 'Centro Oftalmológico Visão & Saúde',
-    category: 'consultation',
-    serviceName: 'Consulta Oftalmológica com Exame de Refração',
-    date: '2026-10-08',
-    standardPrice: 250.00,
-    benefitPrice: 95.00,
-    savings: 155.00,
-  },
-  {
-    id: 'use_4',
-    clientId: 'cli_4',
-    clientName: 'Fernanda Lima Duarte',
-    patientName: 'Fernanda Lima Duarte',
-    patientRole: 'Titular',
-    partnerName: 'Instituto Odontológico Sorriso Pleno',
-    category: 'dental',
-    serviceName: 'Limpeza Profilática + Aplicação de Flúor',
-    date: '2026-09-28',
-    standardPrice: 220.00,
-    benefitPrice: 75.00,
-    savings: 145.00,
-  },
+const SESSION_STORAGE_KEYS = {
+  CURRENT_USER: 'benesaude_current_user_v1',
+  REMEMBER_ME: 'benesaude_remember_me',
+};
+
+const LEGACY_OFFLINE_DATA_KEYS = [
+  'benesaude_clients_v1',
+  'benesaude_invoices_v1',
+  'benesaude_usages_v1',
+  'benesaude_plans_v1',
+  'benesaude_partners_v1',
+  'benesaude_company_settings_v1',
+  'benesaude_users_v1',
+  'benesaude_guides_v1',
 ];
 
-const STORAGE_KEYS = {
-  CLIENTS: 'benesaude_clients_v1',
-  INVOICES: 'benesaude_invoices_v1',
-  USAGES: 'benesaude_usages_v1',
-  PLANS: 'benesaude_plans_v1',
-  PARTNERS: 'benesaude_partners_v1',
-  SETTINGS: 'benesaude_company_settings_v1',
-  USERS: 'benesaude_users_v1',
-  GUIDES: 'benesaude_guides_v1',
-  CURRENT_USER: 'benesaude_current_user_v1',
-};
-
-export const loadStoredData = () => {
-  const isProdBuild =
-    typeof import.meta !== 'undefined' && Boolean((import.meta as any).env?.PROD);
-
-  const emptyProductionState = () => ({
-    clients: [] as Client[],
-    invoices: [] as Invoice[],
-    usages: [] as BenefitUsage[],
-    plans: [] as Plan[],
-    partners: [] as Partner[],
-    settings: EMPTY_PRODUCTION_COMPANY_SETTINGS,
-    users: [] as User[],
-    guides: [] as MedicalGuide[],
-  });
-
+/**
+ * Remove eventuais chaves legadas de dados de negócio armazenadas no navegador
+ * por versões anteriores, preservando apenas sessão e preferências de interface.
+ */
+export const purgeLegacyOfflineBusinessData = () => {
+  if (typeof window === 'undefined') return;
   try {
-    const rawClients = localStorage.getItem(STORAGE_KEYS.CLIENTS);
-    const rawInvoices = localStorage.getItem(STORAGE_KEYS.INVOICES);
-    const rawUsages = localStorage.getItem(STORAGE_KEYS.USAGES);
-    const rawPlans = localStorage.getItem(STORAGE_KEYS.PLANS);
-    const rawPartners = localStorage.getItem(STORAGE_KEYS.PARTNERS);
-    const rawSettings = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-    const rawUsers = localStorage.getItem(STORAGE_KEYS.USERS);
-    const rawGuides = localStorage.getItem(STORAGE_KEYS.GUIDES);
-
-    const parsedClients: Client[] = rawClients
-      ? JSON.parse(rawClients)
-      : isProdBuild
-      ? []
-      : INITIAL_CLIENTS;
-    const clientsWithCodes = parsedClients.map((c, idx) => {
-      if (c.clientCode && c.clientCode.trim()) return c;
-      return { ...c, clientCode: (1001 + idx).toString() };
+    LEGACY_OFFLINE_DATA_KEYS.forEach((key) => {
+      localStorage.removeItem(key);
     });
-
-    const parsedSettings: CompanySettings = rawSettings
-      ? JSON.parse(rawSettings)
-      : isProdBuild
-      ? EMPTY_PRODUCTION_COMPANY_SETTINGS
-      : DEFAULT_COMPANY_SETTINGS;
-
-    if (!parsedSettings.pixKeyType) {
-      parsedSettings.pixKeyType = parsedSettings.pixKey?.includes('@') ? 'email' : 'cnpj';
-    }
-    if (!isProdBuild) {
-      if (!parsedSettings.pixKey || parsedSettings.pixKey === '12345678000190' || parsedSettings.pixKey === '48.912.345/0001-89') {
-        parsedSettings.pixKey = DEFAULT_COMPANY_SETTINGS.pixKey;
-        parsedSettings.pixKeyType = DEFAULT_COMPANY_SETTINGS.pixKeyType;
-      }
-      if (parsedSettings.cnpj === '48.912.345/0001-89') {
-        parsedSettings.cnpj = '48.912.345/0001-48';
-      }
-    }
-
-    const parsedInvoices: Invoice[] = rawInvoices
-      ? JSON.parse(rawInvoices)
-      : isProdBuild
-      ? []
-      : INITIAL_INVOICES;
-    const invoicesWithBoleto = parsedInvoices.map((inv, idx) => {
-      const client = clientsWithCodes.find((c) => c.id === inv.clientId);
-      const clientCode = client?.clientCode || getClientCode(inv.clientId || '1001');
-      const boletoCode = inv.boletoCode || generateBoletoCode(clientCode, inv.id || idx + 1);
-      const pixCode = generatePixCode(inv.id, inv.totalAmount, clientCode, parsedSettings, boletoCode);
-
-      return {
-        ...inv,
-        boletoCode,
-        pixCode,
-      };
-    });
-
-    const parsedPartners: Partner[] = rawPartners
-      ? JSON.parse(rawPartners)
-      : isProdBuild
-      ? []
-      : INITIAL_PARTNERS;
-    // Em desenvolvimento, assegura especialidades de demonstração; em produção preserva exatamente o cadastro real
-    const partnersWithSpecialties = isProdBuild
-      ? parsedPartners.map((p) => ({ ...p, specialties: Array.isArray(p.specialties) ? p.specialties : [] }))
-      : parsedPartners.map((p) => {
-          if (p.specialties && p.specialties.length > 0) return p;
-          const initialMatch = INITIAL_PARTNERS.find((ip) => ip.id === p.id);
-          if (initialMatch && initialMatch.specialties) {
-            return { ...p, specialties: initialMatch.specialties };
-          }
-          return {
-            ...p,
-            specialties: [
-              {
-                id: `spec_${p.id}_1`,
-                name: `${p.name} - Atendimento Geral`,
-                category: p.category,
-                costPrice: 50.00,
-                privatePrice: 180.00,
-                memberPrice: 70.00,
-              },
-            ],
-          };
-        });
-
-    const parsedUsers: User[] = rawUsers
-      ? JSON.parse(rawUsers)
-      : isProdBuild
-      ? []
-      : INITIAL_USERS;
-    const parsedGuides: MedicalGuide[] = rawGuides
-      ? JSON.parse(rawGuides)
-      : isProdBuild
-      ? []
-      : INITIAL_GUIDES;
-
-    return {
-      clients: clientsWithCodes,
-      invoices: invoicesWithBoleto,
-      usages: rawUsages ? JSON.parse(rawUsages) : isProdBuild ? [] : INITIAL_USAGES,
-      plans: rawPlans ? JSON.parse(rawPlans) : isProdBuild ? [] : INITIAL_PLANS,
-      partners: partnersWithSpecialties,
-      settings: parsedSettings,
-      users: parsedUsers,
-      guides: parsedGuides,
-    };
-  } catch {
-    if (isProdBuild) {
-      return emptyProductionState();
-    }
-    return {
-      clients: INITIAL_CLIENTS,
-      invoices: INITIAL_INVOICES,
-      usages: INITIAL_USAGES,
-      plans: INITIAL_PLANS,
-      partners: INITIAL_PARTNERS,
-      settings: DEFAULT_COMPANY_SETTINGS,
-      users: INITIAL_USERS,
-      guides: INITIAL_GUIDES,
-    };
-  }
-};
-
-export const persistAllData = (
-  clients: Client[],
-  invoices: Invoice[],
-  usages: BenefitUsage[],
-  plans?: Plan[],
-  partners?: Partner[],
-  settings?: CompanySettings,
-  users?: User[],
-  guides?: MedicalGuide[]
-) => {
-  try {
-    localStorage.setItem(STORAGE_KEYS.CLIENTS, JSON.stringify(clients));
-    localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(invoices));
-    localStorage.setItem(STORAGE_KEYS.USAGES, JSON.stringify(usages));
-    if (plans) localStorage.setItem(STORAGE_KEYS.PLANS, JSON.stringify(plans));
-    if (partners) localStorage.setItem(STORAGE_KEYS.PARTNERS, JSON.stringify(partners));
-    if (settings) localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
-    if (users) localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
-    if (guides) localStorage.setItem(STORAGE_KEYS.GUIDES, JSON.stringify(guides));
-  } catch (err) {
-    console.error('Falha ao persistir no localStorage:', err);
-  }
+  } catch (_) {}
 };
 
 export const getStoredCurrentUser = (): User | null => {
   try {
     // 1. Verifica sessão temporária (quando "Lembrar-me" não estava marcado)
-    const sessionRaw = sessionStorage.getItem(STORAGE_KEYS.CURRENT_USER);
+    const sessionRaw = sessionStorage.getItem(SESSION_STORAGE_KEYS.CURRENT_USER);
     if (sessionRaw) return JSON.parse(sessionRaw);
 
     // 2. Se a opção Lembrar-me estava ativa, recupera do localStorage
-    const rememberMe = localStorage.getItem('benesaude_remember_me') === 'true';
+    const rememberMe = localStorage.getItem(SESSION_STORAGE_KEYS.REMEMBER_ME) === 'true';
     if (rememberMe) {
-      const raw = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
+      const raw = localStorage.getItem(SESSION_STORAGE_KEYS.CURRENT_USER);
       if (raw) return JSON.parse(raw);
     }
   } catch (_) {}
@@ -989,34 +783,19 @@ export const setStoredCurrentUser = (user: User | null, rememberMe: boolean = tr
   try {
     if (user) {
       if (rememberMe) {
-        localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(user));
-        localStorage.setItem('benesaude_remember_me', 'true');
-        sessionStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+        localStorage.setItem(SESSION_STORAGE_KEYS.CURRENT_USER, JSON.stringify(user));
+        localStorage.setItem(SESSION_STORAGE_KEYS.REMEMBER_ME, 'true');
+        sessionStorage.removeItem(SESSION_STORAGE_KEYS.CURRENT_USER);
       } else {
-        sessionStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(user));
-        localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
-        localStorage.removeItem('benesaude_remember_me');
+        sessionStorage.setItem(SESSION_STORAGE_KEYS.CURRENT_USER, JSON.stringify(user));
+        localStorage.removeItem(SESSION_STORAGE_KEYS.CURRENT_USER);
+        localStorage.removeItem(SESSION_STORAGE_KEYS.REMEMBER_ME);
       }
     } else {
-      localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
-      localStorage.removeItem('benesaude_remember_me');
-      sessionStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+      localStorage.removeItem(SESSION_STORAGE_KEYS.CURRENT_USER);
+      localStorage.removeItem(SESSION_STORAGE_KEYS.REMEMBER_ME);
+      sessionStorage.removeItem(SESSION_STORAGE_KEYS.CURRENT_USER);
     }
   } catch (_) {}
 };
 
-export const resetStoredData = () => {
-  try {
-    localStorage.removeItem(STORAGE_KEYS.CLIENTS);
-    localStorage.removeItem(STORAGE_KEYS.INVOICES);
-    localStorage.removeItem(STORAGE_KEYS.USAGES);
-    localStorage.removeItem(STORAGE_KEYS.PLANS);
-    localStorage.removeItem(STORAGE_KEYS.PARTNERS);
-    localStorage.removeItem(STORAGE_KEYS.SETTINGS);
-    localStorage.removeItem(STORAGE_KEYS.USERS);
-    localStorage.removeItem(STORAGE_KEYS.GUIDES);
-    localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
-  } catch (err) {
-    console.error(err);
-  }
-};

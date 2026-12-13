@@ -423,7 +423,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
         </div>
       )}
 
-      {/* Modal de Impressão do Recibo (Térmico ou A4) - Fallback Local */}
+      {/* Modal de Impressão do Recibo (Térmico ou A4) */}
       {selectedReceipt && (
         <PaymentReceiptModal
           receipt={selectedReceipt}

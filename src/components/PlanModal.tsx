@@ -6,7 +6,7 @@ import { X, Layers, Users, Check, ShieldCheck } from 'lucide-react';
 interface PlanModalProps {
   plan?: Plan | null;
   onClose: () => void;
-  onSave: (plan: Plan) => void;
+  onSave: (plan: Plan) => Promise<boolean> | boolean | void;
 }
 
 export const PlanModal: React.FC<PlanModalProps> = ({
@@ -21,10 +21,11 @@ export const PlanModal: React.FC<PlanModalProps> = ({
   const [basePrice, setBasePrice] = useState<number>(plan?.basePrice || 49.90);
   const [popular, setPopular] = useState<boolean>(plan?.popular || false);
   const [active, setActive] = useState<boolean>(plan ? plan.active !== false : true);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || isSaving) return;
 
     const savedPlan: Plan = {
       id: plan?.id || `plan_${Date.now()}`,
@@ -37,8 +38,15 @@ export const PlanModal: React.FC<PlanModalProps> = ({
       active,
     };
 
-    onSave(savedPlan);
-    onClose();
+    setIsSaving(true);
+    try {
+      const confirmed = await onSave(savedPlan);
+      if (confirmed !== false) {
+        onClose();
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -148,17 +156,19 @@ export const PlanModal: React.FC<PlanModalProps> = ({
           <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
             <button
               type="button"
+              disabled={isSaving}
               onClick={onClose}
-              className="px-4 py-2 font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+              className="px-4 py-2 font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg transition-colors cursor-pointer"
+              disabled={isSaving}
+              className="inline-flex items-center gap-1.5 px-4 py-2 font-bold text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
             >
               <Check className="w-4 h-4" />
-              <span>{isEditing ? 'Salvar Alterações' : 'Criar Plano'}</span>
+              <span>{isSaving ? 'Salvando...' : isEditing ? 'Salvar Alterações' : 'Criar Plano'}</span>
             </button>
           </div>
         </form>

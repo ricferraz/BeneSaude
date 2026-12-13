@@ -1,6 +1,5 @@
 import React, { useState, useMemo } from 'react';
 import { User } from '../types';
-import { INITIAL_USERS } from '../data/mockData';
 import { ShieldAlert, KeyRound, AlertTriangle, X, CheckCircle2, Lock, UserCheck } from 'lucide-react';
 import { verifySupervisorApi } from '../services/api';
 import { getCurrentDateTimeBR } from '../utils/formatters';
@@ -20,8 +19,6 @@ interface SupervisorApprovalModalProps {
   }) => void;
 }
 
-const isProdBuild = Boolean(import.meta.env?.PROD);
-
 export const SupervisorApprovalModal: React.FC<SupervisorApprovalModalProps> = ({
   currentUser,
   users,
@@ -33,7 +30,7 @@ export const SupervisorApprovalModal: React.FC<SupervisorApprovalModalProps> = (
 }) => {
   // Lista todos os usuários ativos com permissão de supervisor/admin ou guidesAuthorizeOverdue
   const eligibleSupervisors = useMemo(() => {
-    const sourceList = users && users.length > 0 ? users : isProdBuild ? [] : INITIAL_USERS;
+    const sourceList = users && users.length > 0 ? users : [];
     const filtered = sourceList.filter(
       (u) =>
         u.active !== false &&
@@ -99,49 +96,9 @@ export const SupervisorApprovalModal: React.FC<SupervisorApprovalModalProps> = (
         return;
       }
 
-      // Fallback local somente fora de produção
-      if (!isProdBuild) {
-        const allUsersToCheck = users && users.length > 0 ? users : INITIAL_USERS;
-        const localMatch = allUsersToCheck.find(
-          (u) =>
-            u.username.toLowerCase() === targetUsername.toLowerCase() &&
-            u.password === password &&
-            (u.role === 'developer' || u.role === 'admin' || u.role === 'supervisor' || u.permissions?.guidesAuthorizeOverdue)
-        );
-
-        if (localMatch) {
-          onApproved({
-            authorizedByUserId: localMatch.id,
-            authorizedByUserName: localMatch.name,
-            authorizedAt: getCurrentDateTimeBR(),
-            overrideJustification: justification.trim(),
-          });
-          return;
-        }
-      }
-
       setError(res.message || `Senha inválida para o supervisor ${selectedSupervisor.name}.`);
     } catch {
-      if (!isProdBuild) {
-        const allUsersToCheck = users && users.length > 0 ? users : INITIAL_USERS;
-        const localMatch = allUsersToCheck.find(
-          (u) =>
-            u.username.toLowerCase() === targetUsername.toLowerCase() &&
-            u.password === password &&
-            (u.role === 'developer' || u.role === 'admin' || u.role === 'supervisor' || u.permissions?.guidesAuthorizeOverdue)
-        );
-
-        if (localMatch) {
-          onApproved({
-            authorizedByUserId: localMatch.id,
-            authorizedByUserName: localMatch.name,
-            authorizedAt: getCurrentDateTimeBR(),
-            overrideJustification: justification.trim(),
-          });
-          return;
-        }
-      }
-      setError(`Falha ao validar senha do supervisor ${selectedSupervisor.name}.`);
+      setError(`Falha ao validar senha do supervisor ${selectedSupervisor.name} no servidor.`);
     } finally {
       setIsLoading(false);
     }

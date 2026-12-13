@@ -220,21 +220,6 @@ export interface Invoice {
   receivedByUserName?: string; // Nome do funcionário que recebeu / deu baixa
 }
 
-export interface BenefitUsage {
-  id: string;
-  clientId: string;
-  clientName: string;
-  patientName: string; // Titular ou Dependente
-  patientRole: 'Titular' | 'Dependente';
-  partnerName: string;
-  category: BenefitCategory;
-  serviceName: string;
-  date: string; // YYYY-MM-DD
-  standardPrice: number; // Preço particular balcão
-  benefitPrice: number; // Preço com cartão BeneSaúde
-  savings: number; // Economia = standardPrice - benefitPrice
-}
-
 /**
  * Especialidade / Procedimento com Tabela Tríplice de Preço:
  * Custo (pago ao médico), Particular (avulso) e Conveniado (com desconto do plano)

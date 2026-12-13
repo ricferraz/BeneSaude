@@ -1,7 +1,6 @@
 import {
   Client,
   Invoice,
-  BenefitUsage,
   Plan,
   Partner,
   CompanySettings,
@@ -11,7 +10,42 @@ import {
   CashClosing,
   CashReceiptItem,
 } from '../types';
-import { loadStoredData, persistAllData } from '../data/mockData';
+
+type DbUnavailableListener = (reason: string) => void;
+const dbUnavailableListeners = new Set<DbUnavailableListener>();
+
+export function subscribeDbUnavailable(listener: DbUnavailableListener): () => void {
+  dbUnavailableListeners.add(listener);
+  return () => {
+    dbUnavailableListeners.delete(listener);
+  };
+}
+
+export function notifyDbUnavailable(reason: string) {
+  dbUnavailableListeners.forEach((listener) => {
+    try {
+      listener(reason);
+    } catch {
+      // ignora erro isolado de listener
+    }
+  });
+}
+
+const DEFAULT_DB_UNAVAILABLE_MSG =
+  'Banco de dados PostgreSQL indisponível no momento. Verifique a conexão e tente novamente.';
+
+function isDbUnavailableResponse(status: number, data: any, isStaticHostingNoBackend: boolean): boolean {
+  if (isStaticHostingNoBackend) return true;
+  if (status === 503) return true;
+  if (data && typeof data === 'object' && data.code === 'DB_UNAVAILABLE') return true;
+  return false;
+}
+
+export interface ApiMutationResult {
+  ok: boolean;
+  error?: string;
+  dbUnavailable?: boolean;
+}
 
 export interface DatabaseStatus {
   connected: boolean;
@@ -48,7 +82,6 @@ export interface BootstrapData {
   isPostgres: boolean;
   clients: Client[];
   invoices: Invoice[];
-  usages: BenefitUsage[];
   plans: Plan[];
   partners: Partner[];
   settings: CompanySettings;
@@ -260,49 +293,49 @@ export async function setupInitialAdminApi(
   }
 }
 
+export interface LoadInitialDataResult {
+  ok: boolean;
+  data?: BootstrapData;
+  dbUnavailable?: boolean;
+  error?: string;
+}
+
 /**
- * Carrega todos os dados iniciais do PostgreSQL com fallback automático para localStorage
+ * Carrega todos os dados iniciais exclusivamente do PostgreSQL (sem fallback offline)
  */
-export async function loadInitialData(): Promise<BootstrapData> {
+export async function loadInitialData(): Promise<LoadInitialDataResult> {
   try {
     const token = getAuthToken();
     const res = await fetch(buildApiUrl('/api/bootstrap'), {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
-    const parsed = await safeParseJsonResponse<BootstrapData>(res);
-    if (parsed.ok && parsed.data) {
-      const data = parsed.data;
-      if (data && (data.isPostgres || (data.clients && data.clients.length > 0))) {
-        persistAllData(
-          data.clients || [],
-          data.invoices || [],
-          data.usages || [],
-          data.plans || [],
-          data.partners || [],
-          data.settings,
-          data.users || [],
-          data.guides || []
-        );
-        return data;
-      }
-    }
-  } catch (err) {
-    console.warn('Backend indisponível, carregando via cache local:', err);
-  }
+    const parsed = await safeParseJsonResponse<BootstrapData & { error?: string; message?: string; code?: string }>(res);
 
-  // Fallback transparente
-  const fallback = loadStoredData();
-  return {
-    isPostgres: false,
-    clients: fallback.clients,
-    invoices: fallback.invoices,
-    usages: fallback.usages,
-    plans: fallback.plans,
-    partners: fallback.partners,
-    settings: fallback.settings,
-    users: fallback.users || [],
-    guides: fallback.guides || [],
-  };
+    if (isDbUnavailableResponse(res.status, parsed.data, parsed.isStaticHostingNoBackend)) {
+      const reason =
+        parsed.data?.error ||
+        parsed.data?.message ||
+        (parsed.isStaticHostingNoBackend
+          ? 'Backend Node.js/Express indisponível neste endereço.'
+          : DEFAULT_DB_UNAVAILABLE_MSG);
+      notifyDbUnavailable(reason);
+      return { ok: false, dbUnavailable: true, error: reason };
+    }
+
+    if (parsed.ok && parsed.data && parsed.data.isPostgres) {
+      return { ok: true, data: parsed.data };
+    }
+
+    const reason =
+      parsed.data?.error ||
+      parsed.data?.message ||
+      `Falha ao carregar dados do banco de dados (HTTP ${res.status}).`;
+    return { ok: false, dbUnavailable: true, error: reason };
+  } catch (err: any) {
+    const reason = err?.message || 'Não foi possível se conectar ao servidor PostgreSQL.';
+    notifyDbUnavailable(reason);
+    return { ok: false, dbUnavailable: true, error: reason };
+  }
 }
 
 export interface LoginApiResponse {
@@ -313,6 +346,7 @@ export interface LoginApiResponse {
   message?: string;
   error?: string;
   isNetworkError?: boolean;
+  dbUnavailable?: boolean;
   lockedOut?: boolean;
   lockoutSeconds?: number;
   remainingAttempts?: number;
@@ -387,6 +421,14 @@ export async function loginApi(
     }
 
     if (!parsed || typeof parsed !== 'object') {
+      if (res.status === 503) {
+        notifyDbUnavailable(DEFAULT_DB_UNAVAILABLE_MSG);
+        return {
+          success: false,
+          dbUnavailable: true,
+          message: DEFAULT_DB_UNAVAILABLE_MSG,
+        };
+      }
       if (res.status === 403) {
         return {
           success: false,
@@ -400,10 +442,23 @@ export async function loginApi(
           message: 'Usuário ou senha incorretos.',
         };
       }
+      notifyDbUnavailable('Falha de comunicação com o servidor de autenticação.');
       return {
         success: false,
         isNetworkError: true,
+        dbUnavailable: true,
         message: 'Falha de comunicação com o servidor de autenticação.',
+      };
+    }
+
+    if (res.status === 503 || parsed.code === 'DB_UNAVAILABLE') {
+      const msg = parsed.message || parsed.error || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return {
+        success: false,
+        code: 'DB_UNAVAILABLE',
+        dbUnavailable: true,
+        message: msg,
       };
     }
 
@@ -427,9 +482,11 @@ export async function loginApi(
     }
     return result;
   } catch {
+    notifyDbUnavailable('Sem conexão com o servidor de autenticação.');
     return {
       success: false,
       isNetworkError: true,
+      dbUnavailable: true,
       message: 'Falha de comunicação com o servidor de autenticação.',
     };
   }
@@ -442,6 +499,7 @@ export async function fetchCurrentSessionUserApi(): Promise<{
   success: boolean;
   user?: User;
   revoked?: boolean;
+  dbUnavailable?: boolean;
   code?: string;
   message?: string;
 }> {
@@ -456,6 +514,11 @@ export async function fetchCurrentSessionUserApi(): Promise<{
     });
     const parsed = await safeParseJsonResponse(res);
     const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { success: false, dbUnavailable: true, message: msg };
+    }
     if (res.status === 401 || res.status === 403) {
       return {
         success: false,
@@ -472,7 +535,8 @@ export async function fetchCurrentSessionUserApi(): Promise<{
       user: data.user,
     };
   } catch {
-    return { success: false };
+    notifyDbUnavailable('Sem conexão com o servidor PostgreSQL.');
+    return { success: false, dbUnavailable: true };
   }
 }
 
@@ -482,7 +546,7 @@ export async function fetchCurrentSessionUserApi(): Promise<{
 export async function verifySupervisorApi(
   username: string,
   password: string
-): Promise<{ success: boolean; supervisor?: { id: string; name: string; role: string }; message?: string }> {
+): Promise<{ success: boolean; supervisor?: { id: string; name: string; role: string }; message?: string; dbUnavailable?: boolean }> {
   try {
     const res = await fetch(buildApiUrl('/api/auth/verify-supervisor'), {
       method: 'POST',
@@ -490,17 +554,22 @@ export async function verifySupervisorApi(
       body: JSON.stringify({ username, password }),
     });
     const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.message || data.error || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { success: false, dbUnavailable: true, message: msg };
+    }
     if (!parsed.data) {
       return {
         success: false,
-        message: parsed.isStaticHostingNoBackend
-          ? 'Backend Node.js/Express indisponível para validar supervisor.'
-          : 'Falha ao validar supervisor.',
+        message: 'Falha ao validar supervisor no servidor.',
       };
     }
     return parsed.data;
-  } catch (err: any) {
-    return { success: false, message: 'Falha ao validar supervisor.' };
+  } catch {
+    notifyDbUnavailable('Sem conexão com o servidor para validar supervisor.');
+    return { success: false, dbUnavailable: true, message: 'Sem conexão com o servidor para validar supervisor.' };
   }
 }
 
@@ -511,7 +580,7 @@ export async function saveUserApi(
   user: User,
   isNew: boolean,
   requesterRole?: string
-): Promise<{ success: boolean; message?: string }> {
+): Promise<{ success: boolean; message?: string; dbUnavailable?: boolean }> {
   try {
     const url = buildApiUrl(isNew ? '/api/users' : `/api/users/${user.id}`);
     const method = isNew ? 'POST' : 'PUT';
@@ -522,32 +591,50 @@ export async function saveUserApi(
     });
     const parsed = await safeParseJsonResponse(res);
     const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { success: false, dbUnavailable: true, message: msg };
+    }
     if (!res.ok) {
       return { success: false, message: data.error || data.message || 'Erro ao salvar usuário no servidor.' };
     }
     return { success: true };
   } catch (err: any) {
-    console.warn('Falha na sincronização do usuário com PostgreSQL:', err);
-    return { success: false, message: err.message || 'Erro de comunicação ao salvar usuário.' };
+    const msg = err?.message || 'Sem conexão com o servidor ao salvar usuário.';
+    notifyDbUnavailable(msg);
+    return { success: false, dbUnavailable: true, message: msg };
   }
 }
 
-export async function deleteUserApi(userId: string, requesterRole?: string): Promise<boolean> {
+export async function deleteUserApi(userId: string, requesterRole?: string): Promise<ApiMutationResult> {
   try {
     const res = await fetch(buildApiUrl(`/api/users/${userId}`), {
       method: 'DELETE',
       headers: getAuthHeaders(requesterRole),
     });
-    return res.ok;
-  } catch {
-    return false;
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.message || 'Não foi possível excluir o usuário.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao excluir usuário.';
+    notifyDbUnavailable(msg);
+    return { ok: false, dbUnavailable: true, error: msg };
   }
 }
 
 /**
- * Cria ou atualiza um cliente no PostgreSQL
+ * Cria ou atualiza um cliente no PostgreSQL (aguarda confirmação do banco)
  */
-export async function saveClientApi(client: Client, isNew: boolean): Promise<boolean> {
+export async function saveClientApi(client: Client, isNew: boolean): Promise<ApiMutationResult> {
   try {
     const url = buildApiUrl(isNew ? '/api/clients' : `/api/clients/${client.id}`);
     const method = isNew ? 'POST' : 'PUT';
@@ -556,33 +643,55 @@ export async function saveClientApi(client: Client, isNew: boolean): Promise<boo
       headers: getAuthHeaders(),
       body: JSON.stringify(client),
     });
-    return res.ok;
-  } catch (err) {
-    console.warn('Falha na sincronização do cliente com PostgreSQL:', err);
-    return false;
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.message || 'Não foi possível salvar o cliente no banco de dados.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao salvar o cliente.';
+    notifyDbUnavailable(msg);
+    return { ok: false, dbUnavailable: true, error: msg };
   }
 }
 
 /**
- * Exclui um cliente e seus dependentes no PostgreSQL
+ * Exclui um cliente e seus dependentes no PostgreSQL (aguarda confirmação do banco)
  */
-export async function deleteClientApi(clientId: string): Promise<boolean> {
+export async function deleteClientApi(clientId: string): Promise<ApiMutationResult> {
   try {
     const res = await fetch(buildApiUrl(`/api/clients/${clientId}`), {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });
-    return res.ok;
-  } catch (err) {
-    console.warn('Falha ao excluir cliente no PostgreSQL:', err);
-    return false;
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.message || 'Não foi possível excluir o cliente no banco de dados.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao excluir o cliente.';
+    notifyDbUnavailable(msg);
+    return { ok: false, dbUnavailable: true, error: msg };
   }
 }
 
 /**
- * Cria ou atualiza uma fatura individual no PostgreSQL
+ * Cria ou atualiza uma fatura individual no PostgreSQL (aguarda confirmação do banco)
  */
-export async function saveInvoiceApi(invoice: Invoice, isNew: boolean = false): Promise<boolean> {
+export async function saveInvoiceApi(invoice: Invoice, isNew: boolean = false): Promise<ApiMutationResult> {
   try {
     const url = buildApiUrl(isNew ? '/api/invoices' : `/api/invoices/${invoice.id}`);
     const method = isNew ? 'POST' : 'PUT';
@@ -591,27 +700,49 @@ export async function saveInvoiceApi(invoice: Invoice, isNew: boolean = false): 
       headers: getAuthHeaders(),
       body: JSON.stringify(invoice),
     });
-    return res.ok;
-  } catch (err) {
-    console.warn('Falha ao salvar fatura no PostgreSQL:', err);
-    return false;
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.message || 'Não foi possível salvar a fatura no banco de dados.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao salvar a fatura.';
+    notifyDbUnavailable(msg);
+    return { ok: false, dbUnavailable: true, error: msg };
   }
 }
 
 /**
- * Insere lote de faturas de mensalidades no PostgreSQL
+ * Insere lote de faturas de mensalidades no PostgreSQL (aguarda confirmação do banco)
  */
-export async function saveInvoicesBatchApi(invoices: Invoice[]): Promise<boolean> {
+export async function saveInvoicesBatchApi(invoices: Invoice[]): Promise<ApiMutationResult> {
   try {
     const res = await fetch(buildApiUrl('/api/invoices/batch'), {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ invoices }),
     });
-    return res.ok;
-  } catch (err) {
-    console.warn('Falha ao salvar lote de faturas no PostgreSQL:', err);
-    return false;
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.message || 'Não foi possível gravar o lote de cobranças no banco de dados.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao gerar cobranças.';
+    notifyDbUnavailable(msg);
+    return { ok: false, dbUnavailable: true, error: msg };
   }
 }
 
@@ -628,7 +759,7 @@ export interface SettlePaymentPayload {
 
 export interface SettlePaymentResult {
   success: boolean;
-  isNetworkError?: boolean;
+  dbUnavailable?: boolean;
   error?: string;
   invoice?: Invoice | null;
   guide?: MedicalGuide | null;
@@ -651,17 +782,18 @@ export async function settlePaymentApi(payload: SettlePaymentPayload): Promise<S
     });
     const parsed = await safeParseJsonResponse(res);
     const data: any = parsed.data || {};
-    if (parsed.isStaticHostingNoBackend) {
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
       return {
         success: false,
-        isNetworkError: true,
-        error: 'Backend Node.js/Express indisponível neste host.',
+        dbUnavailable: true,
+        error: msg,
       };
     }
     if (!res.ok) {
       return {
         success: false,
-        isNetworkError: false,
         error: data.error || data.message || `Erro HTTP ${res.status} ao registrar baixa.`,
       };
     }
@@ -676,11 +808,12 @@ export async function settlePaymentApi(payload: SettlePaymentPayload): Promise<S
       clientStatus: data.clientStatus ?? null,
     };
   } catch (err: any) {
-    console.warn('Falha de rede ao registrar baixa unificada no PostgreSQL:', err);
+    const msg = err?.message || 'Sem conexão com o servidor ao registrar baixa.';
+    notifyDbUnavailable(msg);
     return {
       success: false,
-      isNetworkError: true,
-      error: err?.message || 'Sem conexão com o servidor.',
+      dbUnavailable: true,
+      error: msg,
     };
   }
 }
@@ -718,7 +851,7 @@ export async function settleInvoiceApi(
 export async function savePartnerApi(
   partner: Partner,
   isNew: boolean
-): Promise<{ ok: boolean; partner?: Partner; error?: string }> {
+): Promise<{ ok: boolean; partner?: Partner; error?: string; dbUnavailable?: boolean }> {
   try {
     const url = buildApiUrl(isNew ? '/api/partners' : `/api/partners/${partner.id}`);
     const method = isNew ? 'POST' : 'PUT';
@@ -729,6 +862,11 @@ export async function savePartnerApi(
     });
     const parsed = await safeParseJsonResponse(res);
     const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
     if (!res.ok) {
       return {
         ok: false,
@@ -740,30 +878,44 @@ export async function savePartnerApi(
       partner: data.partner || partner,
     };
   } catch (err: any) {
-    console.warn('Falha ao salvar parceiro no PostgreSQL:', err);
+    const msg = err?.message || 'Sem conexão com o servidor ao salvar o parceiro.';
+    notifyDbUnavailable(msg);
     return {
       ok: false,
-      error: err?.message || 'Falha de comunicação ao salvar o parceiro.',
+      dbUnavailable: true,
+      error: msg,
     };
   }
 }
 
-export async function deletePartnerApi(partnerId: string): Promise<boolean> {
+export async function deletePartnerApi(partnerId: string): Promise<ApiMutationResult> {
   try {
     const res = await fetch(buildApiUrl(`/api/partners/${partnerId}`), {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });
-    return res.ok;
-  } catch {
-    return false;
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.message || 'Não foi possível excluir o parceiro.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao excluir o parceiro.';
+    notifyDbUnavailable(msg);
+    return { ok: false, dbUnavailable: true, error: msg };
   }
 }
 
 /**
- * Cria ou atualiza um plano de benefícios no PostgreSQL
+ * Cria ou atualiza um plano de benefícios no PostgreSQL (aguarda confirmação do banco)
  */
-export async function savePlanApi(plan: Plan, isNew: boolean): Promise<boolean> {
+export async function savePlanApi(plan: Plan, isNew: boolean): Promise<ApiMutationResult> {
   try {
     const url = buildApiUrl(isNew ? '/api/plans' : `/api/plans/${plan.id}`);
     const method = isNew ? 'POST' : 'PUT';
@@ -772,26 +924,48 @@ export async function savePlanApi(plan: Plan, isNew: boolean): Promise<boolean> 
       headers: getAuthHeaders(),
       body: JSON.stringify(plan),
     });
-    return res.ok;
-  } catch (err) {
-    console.warn('Falha ao salvar plano no PostgreSQL:', err);
-    return false;
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.message || 'Não foi possível salvar o plano no banco de dados.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao salvar o plano.';
+    notifyDbUnavailable(msg);
+    return { ok: false, dbUnavailable: true, error: msg };
   }
 }
 
 /**
- * Exclui um plano de benefícios no PostgreSQL
+ * Exclui um plano de benefícios no PostgreSQL (aguarda confirmação do banco)
  */
-export async function deletePlanApi(planId: string): Promise<boolean> {
+export async function deletePlanApi(planId: string): Promise<ApiMutationResult> {
   try {
     const res = await fetch(buildApiUrl(`/api/plans/${planId}`), {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });
-    return res.ok;
-  } catch (err) {
-    console.warn('Falha ao excluir plano no PostgreSQL:', err);
-    return false;
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.message || 'Não foi possível excluir o plano no banco de dados.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao excluir o plano.';
+    notifyDbUnavailable(msg);
+    return { ok: false, dbUnavailable: true, error: msg };
   }
 }
 
@@ -800,7 +974,7 @@ export async function deletePlanApi(planId: string): Promise<boolean> {
  */
 export interface SaveMedicalGuideResult {
   success: boolean;
-  isNetworkError?: boolean;
+  dbUnavailable?: boolean;
   error?: string;
   guide?: MedicalGuide;
   invoice?: Invoice;
@@ -818,17 +992,18 @@ export async function saveMedicalGuideApi(
     });
     const parsed = await safeParseJsonResponse(res);
     const data: any = parsed.data || {};
-    if (parsed.isStaticHostingNoBackend) {
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
       return {
         success: false,
-        isNetworkError: true,
-        error: 'Backend Node.js/Express indisponível neste host.',
+        dbUnavailable: true,
+        error: msg,
       };
     }
     if (!res.ok || data?.success === false) {
       return {
         success: false,
-        isNetworkError: false,
         error:
           data?.error ||
           data?.message ||
@@ -841,42 +1016,66 @@ export async function saveMedicalGuideApi(
       invoice: data?.invoice || invoice,
     };
   } catch (err: any) {
-    console.warn('Falha de rede ao salvar guia médica no PostgreSQL:', err);
+    const msg = err?.message || 'Sem conexão com o servidor ao emitir a guia médica.';
+    notifyDbUnavailable(msg);
     return {
       success: false,
-      isNetworkError: true,
-      error: err?.message || 'Sem conexão com o servidor.',
+      dbUnavailable: true,
+      error: msg,
     };
   }
 }
 
-export async function updateMedicalGuideApi(guide: MedicalGuide): Promise<boolean> {
+export async function updateMedicalGuideApi(guide: MedicalGuide): Promise<ApiMutationResult> {
   try {
     const res = await fetch(buildApiUrl(`/api/guides/${guide.id}`), {
       method: 'PUT',
       headers: getAuthHeaders(),
       body: JSON.stringify(guide),
     });
-    return res.ok;
-  } catch {
-    return false;
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.message || 'Não foi possível atualizar a guia médica.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao atualizar a guia médica.';
+    notifyDbUnavailable(msg);
+    return { ok: false, dbUnavailable: true, error: msg };
   }
 }
 
 /**
- * Atualiza configurações da empresa no PostgreSQL
+ * Atualiza configurações da empresa no PostgreSQL (aguarda confirmação do banco)
  */
-export async function saveSettingsApi(settings: CompanySettings): Promise<boolean> {
+export async function saveSettingsApi(settings: CompanySettings): Promise<ApiMutationResult> {
   try {
     const res = await fetch(buildApiUrl('/api/settings'), {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(settings),
     });
-    return res.ok;
-  } catch (err) {
-    console.warn('Falha ao salvar configurações no PostgreSQL:', err);
-    return false;
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { ok: false, dbUnavailable: true, error: msg };
+    }
+    if (!res.ok) {
+      return { ok: false, error: data.error || data.message || 'Não foi possível salvar as configurações no banco de dados.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor ao salvar configurações.';
+    notifyDbUnavailable(msg);
+    return { ok: false, dbUnavailable: true, error: msg };
   }
 }
 
@@ -1018,12 +1217,10 @@ export async function fetchRlsScriptApi(): Promise<string> {
 }
 
 /**
- * Realiza o download do Dump Completo do Banco de Dados (.sql ou .json)
- * Baixa do host na nuvem para o PC local do operador/programador.
+ * Realiza o download do Dump Completo do Banco de Dados (.sql ou .json) diretamente do PostgreSQL.
  */
 export async function downloadDatabaseDumpApi(
-  format: 'sql' | 'json' = 'sql',
-  fallbackData?: any
+  format: 'sql' | 'json' = 'sql'
 ): Promise<{ success: boolean; filename: string; sizeBytes?: number; error?: string }> {
   const filenameDate = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const filename = format === 'sql' ? `dump_benesaude_${filenameDate}.sql` : `backup_benesaude_${filenameDate}.json`;
@@ -1046,28 +1243,24 @@ export async function downloadDatabaseDumpApi(
       window.URL.revokeObjectURL(url);
       return { success: true, filename, sizeBytes: blob.size };
     }
-  } catch (err) {
-    console.warn('Falha no download via API, usando fallback local:', err);
-  }
 
-  // Fallback se o servidor estiver operando isolado
-  if (fallbackData) {
-    const { generateSqlDump, generateJsonDump } = await import('../utils/dbDump');
-    const content = format === 'sql' ? generateSqlDump(fallbackData) : generateJsonDump(fallbackData);
-    const mimeType = format === 'sql' ? 'application/sql;charset=utf-8' : 'application/json;charset=utf-8';
-    const blob = new Blob([content], { type: mimeType });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.URL.revokeObjectURL(url);
-    return { success: true, filename, sizeBytes: blob.size };
+    const parsed = await safeParseJsonResponse(res);
+    const data: any = parsed.data || {};
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { success: false, filename, error: msg };
+    }
+    return {
+      success: false,
+      filename,
+      error: data.error || data.message || `Não foi possível gerar o dump no PostgreSQL (HTTP ${res.status}).`,
+    };
+  } catch (err: any) {
+    const msg = err?.message || 'Sem conexão com o servidor PostgreSQL para gerar o dump.';
+    notifyDbUnavailable(msg);
+    return { success: false, filename, error: msg };
   }
-
-  return { success: false, filename, error: 'Falha ao gerar e transferir dump.' };
 }
 
 /**
@@ -1099,7 +1292,12 @@ export async function fetchAuditLogsApi(filters?: {
     });
     const parsed = await safeParseJsonResponse(res);
     const data: any = parsed.data || {};
-    if (!res.ok || parsed.isStaticHostingNoBackend) {
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { success: false, logs: [], total: 0, error: msg };
+    }
+    if (!res.ok) {
       return {
         success: false,
         logs: [],
@@ -1113,11 +1311,13 @@ export async function fetchAuditLogsApi(filters?: {
       total: Number(data.total ?? data.logs?.length ?? 0),
     };
   } catch (err: any) {
+    const msg = err?.message || 'Falha de comunicação ao consultar logs de auditoria.';
+    notifyDbUnavailable(msg);
     return {
       success: false,
       logs: [],
       total: 0,
-      error: err.message || 'Falha de comunicação ao consultar logs de auditoria.',
+      error: msg,
     };
   }
 }
@@ -1136,7 +1336,12 @@ export async function pruneAuditLogsApi(
     });
     const parsed = await safeParseJsonResponse(res);
     const data: any = parsed.data || {};
-    if (!res.ok || parsed.isStaticHostingNoBackend) {
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { success: false, deletedCount: 0, error: msg };
+    }
+    if (!res.ok) {
       return {
         success: false,
         deletedCount: 0,
@@ -1149,10 +1354,12 @@ export async function pruneAuditLogsApi(
       message: data.message,
     };
   } catch (err: any) {
+    const msg = err?.message || 'Falha de comunicação ao limpar logs de auditoria.';
+    notifyDbUnavailable(msg);
     return {
       success: false,
       deletedCount: 0,
-      error: err.message || 'Falha de comunicação ao limpar logs de auditoria.',
+      error: msg,
     };
   }
 }
@@ -1180,7 +1387,12 @@ export async function fetchCashClosingsApi(filters?: {
     });
     const parsed = await safeParseJsonResponse(res);
     const data: any = parsed.data || {};
-    if (!res.ok || parsed.isStaticHostingNoBackend) {
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { success: false, closings: [], error: msg };
+    }
+    if (!res.ok) {
       return {
         success: false,
         closings: [],
@@ -1193,10 +1405,12 @@ export async function fetchCashClosingsApi(filters?: {
       hasGeneralAccess: Boolean(data.hasGeneralAccess),
     };
   } catch (err: any) {
+    const msg = err?.message || 'Falha de comunicação ao consultar fechamentos de caixa.';
+    notifyDbUnavailable(msg);
     return {
       success: false,
       closings: [],
-      error: err.message || 'Falha de comunicação ao consultar fechamentos de caixa.',
+      error: msg,
     };
   }
 }
@@ -1220,7 +1434,12 @@ export async function createCashClosingApi(payload: {
     });
     const parsed = await safeParseJsonResponse(res);
     const data: any = parsed.data || {};
-    if (!res.ok || parsed.isStaticHostingNoBackend) {
+    if (isDbUnavailableResponse(res.status, data, parsed.isStaticHostingNoBackend)) {
+      const msg = data.error || data.message || DEFAULT_DB_UNAVAILABLE_MSG;
+      notifyDbUnavailable(msg);
+      return { success: false, error: msg };
+    }
+    if (!res.ok) {
       return {
         success: false,
         error: data.error || data.message || `Erro HTTP ${res.status} ao registrar fechamento de caixa.`,
@@ -1231,9 +1450,11 @@ export async function createCashClosingApi(payload: {
       closing: data.closing,
     };
   } catch (err: any) {
+    const msg = err?.message || 'Falha de comunicação ao registrar fechamento de caixa.';
+    notifyDbUnavailable(msg);
     return {
       success: false,
-      error: err.message || 'Falha de comunicação ao registrar fechamento de caixa.',
+      error: msg,
     };
   }
 }

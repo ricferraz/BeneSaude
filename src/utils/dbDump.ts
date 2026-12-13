@@ -5,7 +5,6 @@ import {
   Client,
   Dependent,
   Invoice,
-  BenefitUsage,
   User,
   MedicalGuide,
 } from '../types';
@@ -17,7 +16,6 @@ export interface DatabaseDumpData {
   clients?: Client[];
   dependents?: Dependent[];
   invoices?: Invoice[];
-  usages?: BenefitUsage[];
   users?: User[];
   guides?: MedicalGuide[];
   generatedAt?: string;
@@ -262,23 +260,6 @@ export function generateSqlDump(data: DatabaseDumpData): string {
 );`);
   lines.push('');
 
-  lines.push(`CREATE TABLE IF NOT EXISTS benefit_usages (
-  id VARCHAR(64) PRIMARY KEY,
-  client_id VARCHAR(64) NOT NULL,
-  client_name TEXT NOT NULL,
-  patient_name TEXT NOT NULL,
-  patient_role VARCHAR(40) NOT NULL DEFAULT 'Titular',
-  partner_name TEXT NOT NULL,
-  category VARCHAR(64) NOT NULL,
-  service_name TEXT NOT NULL,
-  date VARCHAR(35) NOT NULL,
-  standard_price DOUBLE PRECISION NOT NULL,
-  benefit_price DOUBLE PRECISION NOT NULL,
-  savings DOUBLE PRECISION NOT NULL,
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);`);
-  lines.push('');
-
   // Índices
   lines.push('-- Índices de Performance');
   lines.push('CREATE INDEX IF NOT EXISTS idx_clients_cpf ON clients (cpf);');
@@ -468,17 +449,6 @@ ON CONFLICT (id) DO UPDATE SET
     lines.push('');
   }
 
-  // Benefit Usages
-  if (data.usages && data.usages.length > 0) {
-    lines.push(`-- Tabela: benefit_usages (${data.usages.length} registros)`);
-    data.usages.forEach((u) => {
-      lines.push(`INSERT INTO benefit_usages (id, client_id, client_name, patient_name, patient_role, partner_name, category, service_name, date, standard_price, benefit_price, savings)
-VALUES (${sqlVal(u.id)}, ${sqlVal(u.clientId)}, ${sqlVal(u.clientName)}, ${sqlVal(u.patientName)}, ${sqlVal(u.patientRole || 'Titular')}, ${sqlVal(u.partnerName)}, ${sqlVal(u.category)}, ${sqlVal(u.serviceName)}, ${sqlVal(u.date)}, ${sqlVal(u.standardPrice)}, ${sqlVal(u.benefitPrice)}, ${sqlVal(u.savings)})
-ON CONFLICT (id) DO NOTHING;`);
-    });
-    lines.push('');
-  }
-
   // Rodapé e instruções de restauração local
   lines.push('-- ============================================================================');
   lines.push('-- RESUMO DO DUMP:');
@@ -519,7 +489,6 @@ export function generateJsonDump(data: DatabaseDumpData): string {
         dependents: data.dependents || [],
         invoices: data.invoices || [],
         guides: data.guides || [],
-        usages: data.usages || [],
         users: data.users || [],
       },
       counts: {
@@ -529,7 +498,6 @@ export function generateJsonDump(data: DatabaseDumpData): string {
         dependents: data.dependents?.length || 0,
         invoices: data.invoices?.length || 0,
         guides: data.guides?.length || 0,
-        usages: data.usages?.length || 0,
         users: data.users?.length || 0,
       },
     },

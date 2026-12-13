@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Client, Plan, Invoice, BenefitUsage, Dependent, Relationship, PaymentMethod, CompanySettings, User as UserType } from '../types';
+import { Client, Plan, Invoice, Dependent, Relationship, PaymentMethod, CompanySettings, User as UserType } from '../types';
 import {
   formatCurrency,
   formatCPF,
@@ -42,11 +42,11 @@ interface ClientDetailModalProps {
   settings?: CompanySettings;
   currentUser?: UserType | null;
   onClose: () => void;
-  onUpdateClient: (updatedClient: Client) => void;
-  onDeleteClient?: (clientId: string) => void;
+  onUpdateClient: (updatedClient: Client) => Promise<boolean> | boolean | void;
+  onDeleteClient?: (clientId: string) => Promise<boolean> | boolean | void;
   onOpenPixModal: (invoice: Invoice) => void;
   onOpenBoletoPrint?: (invoices: Invoice[]) => void;
-  onBatchGenerateInvoices?: (invoices: Invoice[], andPrint?: boolean) => void;
+  onBatchGenerateInvoices?: (invoices: Invoice[], andPrint?: boolean) => Promise<boolean> | boolean | void;
   onPromoteDependent?: (dependent: Dependent, titularClient: Client) => void;
   onShowToast?: (msg: string, variant?: 'success' | 'warning' | 'error') => void;
 }

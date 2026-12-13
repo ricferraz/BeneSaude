@@ -8,7 +8,7 @@ interface PlansViewProps {
   clients: Client[];
   onOpenNewPlan: () => void;
   onEditPlan: (plan: Plan) => void;
-  onDeletePlan: (planId: string) => void;
+  onDeletePlan: (planId: string) => Promise<boolean> | boolean | void;
 }
 
 export const PlansView: React.FC<PlansViewProps> = ({
@@ -25,10 +25,12 @@ export const PlansView: React.FC<PlansViewProps> = ({
     ? clients.filter((c) => c.planId === planToDelete.id).length
     : 0;
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!planToDelete) return;
-    onDeletePlan(planToDelete.id);
-    setPlanToDelete(null);
+    const confirmed = await onDeletePlan(planToDelete.id);
+    if (confirmed !== false) {
+      setPlanToDelete(null);
+    }
   };
 
   const handleDeactivateInstead = () => {

@@ -7,7 +7,6 @@ import {
   clientsTable,
   dependentsTable,
   invoicesTable,
-  benefitUsagesTable,
   usersTable,
   medicalGuidesTable,
 } from './schema';
@@ -17,7 +16,6 @@ import {
   INITIAL_PARTNERS,
   INITIAL_CLIENTS,
   INITIAL_INVOICES,
-  INITIAL_USAGES,
   INITIAL_USERS,
   INITIAL_GUIDES,
 } from '../data/mockData';
@@ -65,7 +63,6 @@ export async function seedInitialDatabase(): Promise<SeedExecutionResult> {
       dependents: 0,
       invoices: 0,
       guides: 0,
-      usages: 0,
     };
     const migratedPasswordUsers: string[] = [];
     let updatedPartnerSpecialties = 0;
@@ -319,28 +316,6 @@ export async function seedInitialDatabase(): Promise<SeedExecutionResult> {
       }
     }
 
-    // 7. Utilizações de Benefícios
-    const existingUsages = await db.select().from(benefitUsagesTable);
-    if (existingUsages.length === 0) {
-      for (const u of INITIAL_USAGES) {
-        await db.insert(benefitUsagesTable).values({
-          id: u.id,
-          clientId: u.clientId,
-          clientName: u.clientName,
-          patientName: u.patientName,
-          patientRole: u.patientRole,
-          partnerName: u.partnerName,
-          category: u.category,
-          serviceName: u.serviceName,
-          date: u.date,
-          standardPrice: u.standardPrice,
-          benefitPrice: u.benefitPrice,
-          savings: u.savings,
-        });
-        insertedCounts.usages += 1;
-      }
-    }
-
     const totalInserted = Object.values(insertedCounts).reduce((acc, n) => acc + n, 0);
     const hasMutations =
       totalInserted > 0 ||
@@ -360,7 +335,6 @@ export async function seedInitialDatabase(): Promise<SeedExecutionResult> {
         clients: INITIAL_CLIENTS.length,
         invoices: INITIAL_INVOICES.length,
         guides: INITIAL_GUIDES.length,
-        usages: INITIAL_USAGES.length,
       },
       insertedCounts,
       migratedPasswordUsers,

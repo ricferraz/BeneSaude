@@ -202,25 +202,6 @@ export const medicalGuidesTable = pgTable('medical_guides', {
 });
 
 /**
- * Histórico de Uso de Benefícios
- */
-export const benefitUsagesTable = pgTable('benefit_usages', {
-  id: varchar('id', { length: 64 }).primaryKey(),
-  clientId: varchar('client_id', { length: 64 }).notNull(),
-  clientName: text('client_name').notNull(),
-  patientName: text('patient_name').notNull(),
-  patientRole: varchar('patient_role', { length: 40 }).notNull().default('Titular'),
-  partnerName: text('partner_name').notNull(),
-  category: varchar('category', { length: 64 }).notNull(),
-  serviceName: text('service_name').notNull(),
-  date: varchar('date', { length: 35 }).notNull(),
-  standardPrice: doublePrecision('standard_price').notNull(),
-  benefitPrice: doublePrecision('benefit_price').notNull(),
-  savings: doublePrecision('savings').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
-});
-
-/**
  * Logs de Auditoria de Movimentações do Sistema
  */
 export const auditLogsTable = pgTable('audit_logs', {

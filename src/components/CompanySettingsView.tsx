@@ -14,8 +14,8 @@ import {
 
 interface CompanySettingsViewProps {
   settings: CompanySettings;
-  onSaveSettings: (updated: CompanySettings) => void;
-  onResetDefaults?: () => void;
+  onSaveSettings: (updated: CompanySettings) => Promise<boolean> | boolean | void;
+  onResetDefaults?: () => Promise<boolean> | boolean | void;
 }
 
 export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
@@ -207,10 +207,12 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
         appIcons: computedAppIcons,
       };
 
-      setFormData(payload);
-      onSaveSettings(payload);
-      setSavedSuccess(true);
-      setTimeout(() => setSavedSuccess(false), 3500);
+      const saved = await onSaveSettings(payload);
+      if (saved !== false) {
+        setFormData(payload);
+        setSavedSuccess(true);
+        setTimeout(() => setSavedSuccess(false), 3500);
+      }
     } finally {
       setIsGeneratingIcons(false);
     }

@@ -26,7 +26,6 @@ import {
   clientsTable,
   dependentsTable,
   invoicesTable,
-  benefitUsagesTable,
   usersTable,
   medicalGuidesTable,
   auditLogsTable,
@@ -68,13 +67,6 @@ import {
   DEFAULT_COMPANY_SETTINGS,
   EMPTY_PRODUCTION_COMPANY_SETTINGS,
   DEFAULT_WHATSAPP_BILLING_TEMPLATE,
-  INITIAL_PLANS,
-  INITIAL_PARTNERS,
-  INITIAL_CLIENTS,
-  INITIAL_INVOICES,
-  INITIAL_USAGES,
-  INITIAL_USERS,
-  INITIAL_GUIDES,
 } from './src/data/mockData';
 import { generateSqlDump, generateJsonDump, DatabaseDumpData } from './src/utils/dbDump';
 import {
@@ -96,7 +88,6 @@ import {
   getGuideYearBR,
   extractGuideSequenceForYear,
   formatGuideNumber,
-  generateGuideNumber,
 } from './src/utils/formatters';
 
 dotenv.config({
@@ -227,6 +218,54 @@ function isPgStringTruncationError(err: any): boolean {
   return code === '22001';
 }
 
+const DB_UNAVAILABLE_MESSAGE =
+  'Banco de dados PostgreSQL indisponível no momento. Verifique a conexão e tente novamente.';
+
+function isDbConnectivityError(err: any): boolean {
+  const pgErr = err?.cause && typeof err.cause === 'object' ? err.cause : err;
+  const code = String(pgErr?.code || err?.code || '').toUpperCase();
+  const msg = String(pgErr?.message || err?.message || '').toLowerCase();
+  if (
+    [
+      'ECONNREFUSED',
+      'ENOTFOUND',
+      'ETIMEDOUT',
+      'EHOSTUNREACH',
+      'ECONNRESET',
+      'ENETUNREACH',
+      '57P01',
+      '57P02',
+      '57P03',
+      '08000',
+      '08001',
+      '08003',
+      '08004',
+      '08006',
+      '08P01',
+    ].includes(code)
+  ) {
+    return true;
+  }
+  return (
+    msg.includes('connection terminated') ||
+    msg.includes('timeout exceeded when trying to connect') ||
+    msg.includes('connect econnrefused') ||
+    msg.includes('cannot connect') ||
+    msg.includes('the database system is starting up') ||
+    msg.includes('the database system is shutting down')
+  );
+}
+
+function sendDbUnavailable(res: Response, customMessage?: string) {
+  const msg = customMessage || DB_UNAVAILABLE_MESSAGE;
+  return res.status(503).json({
+    success: false,
+    code: 'DB_UNAVAILABLE',
+    error: msg,
+    message: msg,
+  });
+}
+
 function sendSafeError(res: Response, statusCode: number, err: any, publicMessage: string) {
   const pgErr = err?.cause && typeof err.cause === 'object' ? err.cause : err;
   console.error(`[Security Safe Error] Status ${statusCode}:`, {
@@ -237,9 +276,13 @@ function sendSafeError(res: Response, statusCode: number, err: any, publicMessag
     detail: pgErr?.detail || err?.detail,
     message: err?.message || pgErr?.message || err,
   });
+  if (statusCode >= 500 && isDbConnectivityError(err)) {
+    return sendDbUnavailable(res);
+  }
   return res.status(statusCode).json({
     success: false,
     error: publicMessage,
+    message: publicMessage,
   });
 }
 
@@ -302,6 +345,10 @@ async function syncClientStatusInDb(
  */
 async function authenticateToken(req: Request, res: Response, next: () => void) {
   const db = getDb();
+  if (!db) {
+    return sendDbUnavailable(res);
+  }
+
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : null;
 
@@ -317,6 +364,9 @@ async function authenticateToken(req: Request, res: Response, next: () => void) 
     }
 
     const liveUser = await resolveEffectiveSessionUser(db, verified.payload);
+    if (liveUser?.dbUnavailable) {
+      return sendDbUnavailable(res);
+    }
     if (!liveUser || liveUser.notFound) {
       return res.status(401).json({
         success: false,
@@ -354,31 +404,6 @@ async function authenticateToken(req: Request, res: Response, next: () => void) 
       active: liveUser.active,
     };
     return next();
-  }
-
-  // Fallback controlado apenas em desenvolvimento sem banco PostgreSQL conectado
-  if (!db && !isProduction) {
-    const legacyRole = req.headers['x-user-role'] as string;
-    if (legacyRole && (legacyRole === 'admin' || legacyRole === 'supervisor' || legacyRole === 'attendant' || legacyRole === 'developer')) {
-      (req as any).user = {
-        userId: 'legacy_session',
-        name: 'Operador',
-        username: 'legacy',
-        role: legacyRole,
-        active: true,
-        permissions:
-          legacyRole === 'developer'
-            ? DEFAULT_DEVELOPER_PERMISSIONS
-            : legacyRole === 'admin'
-            ? DEFAULT_ADMIN_PERMISSIONS
-            : legacyRole === 'supervisor'
-            ? DEFAULT_SUPERVISOR_PERMISSIONS
-            : DEFAULT_ATTENDANT_PERMISSIONS,
-        issuedAt: Date.now(),
-        expiresAt: Date.now() + 3600000,
-      };
-      return next();
-    }
   }
 
   return res.status(401).json({
@@ -490,9 +515,7 @@ function requireAnyPermission(...permKeys: Array<keyof UserPermissions>) {
   };
 }
 
-// Armazenamento em memória para redundância quando operando sem PostgreSQL ativo
-const IN_MEMORY_AUDIT_LOGS: AuditLog[] = [];
-const IN_MEMORY_CASH_CLOSINGS: CashClosing[] = [];
+// Persistência de auditoria e fechamento de caixa é exclusivamente online no PostgreSQL
 
 function extractRequestMetadata(req?: Request | null): {
   ipAddress: string | null;
@@ -631,32 +654,26 @@ async function recordAuditLog(
       changedFields,
     };
 
-    if (dbOrTx) {
-      await dbOrTx.insert(auditLogsTable).values({
-        id: logEntry.id,
-        createdAt: logEntry.createdAt,
-        createdAtIso: nowDate,
-        actorUserId: logEntry.actorUserId,
-        actorName: logEntry.actorName,
-        actorUsername: logEntry.actorUsername,
-        actorRole: logEntry.actorRole,
-        module: logEntry.module,
-        action: logEntry.action,
-        entityId: logEntry.entityId,
-        entityLabel: logEntry.entityLabel,
-        summary: logEntry.summary,
-        ipAddress: logEntry.ipAddress,
-        userAgent: logEntry.userAgent,
-        beforeData: logEntry.beforeData,
-        afterData: logEntry.afterData,
-        changedFields: logEntry.changedFields || [],
-      });
-    } else {
-      IN_MEMORY_AUDIT_LOGS.unshift(logEntry);
-      if (IN_MEMORY_AUDIT_LOGS.length > 2000) {
-        IN_MEMORY_AUDIT_LOGS.length = 2000;
-      }
-    }
+    if (!dbOrTx) return;
+    await dbOrTx.insert(auditLogsTable).values({
+      id: logEntry.id,
+      createdAt: logEntry.createdAt,
+      createdAtIso: nowDate,
+      actorUserId: logEntry.actorUserId,
+      actorName: logEntry.actorName,
+      actorUsername: logEntry.actorUsername,
+      actorRole: logEntry.actorRole,
+      module: logEntry.module,
+      action: logEntry.action,
+      entityId: logEntry.entityId,
+      entityLabel: logEntry.entityLabel,
+      summary: logEntry.summary,
+      ipAddress: logEntry.ipAddress,
+      userAgent: logEntry.userAgent,
+      beforeData: logEntry.beforeData,
+      afterData: logEntry.afterData,
+      changedFields: logEntry.changedFields || [],
+    });
   } catch (err) {
     console.warn('Aviso ao registrar log de auditoria:', err);
   }
@@ -757,9 +774,7 @@ async function auditSeedOutcome(
     }
   } else {
     console.log(
-      isProduction
-        ? 'Aviso: nenhuma string DATABASE_URL informada em produção.'
-        : 'Nenhuma string DATABASE_URL informada. Servidor operando em modo híbrido com fallback.'
+      'Aviso: nenhuma string DATABASE_URL informada. Configure o PostgreSQL para operar o sistema (modo estritamente online).'
     );
   }
 })();
@@ -1022,9 +1037,13 @@ app.post('/api/seed', authenticateToken, requireDeveloperOnly, async (req: Reque
       message: 'A carga de dados de demonstração está bloqueada em ambiente de produção.',
     });
   }
+  const db = getDb();
+  if (!db) {
+    return sendDbUnavailable(res);
+  }
   const result = await seedInitialDatabase();
   invalidateBrandingCache();
-  await auditSeedOutcome(getDb(), req, result, 'manual_api');
+  await auditSeedOutcome(db, req, result, 'manual_api');
   res.json(result);
 });
 
@@ -1033,59 +1052,37 @@ app.post('/api/seed', authenticateToken, requireDeveloperOnly, async (req: Reque
 // ---------------------------------------------------------------------------
 
 app.get('/api/db/dump-sql', authenticateToken, requireDeveloperOnly, async (_req: Request, res: Response) => {
+  const db = getDb();
+  if (!db) {
+    return sendDbUnavailable(res, 'Banco de dados PostgreSQL não conectado para gerar dump SQL.');
+  }
+
   try {
-    const db = getDb();
-    let dumpData: DatabaseDumpData;
+    const [rawClients, rawDependents, rawInvoices, rawPlans, rawPartners, rawSettings, rawUsers, rawGuides] =
+      await Promise.all([
+        db.select().from(clientsTable),
+        db.select().from(dependentsTable),
+        db.select().from(invoicesTable),
+        db.select().from(plansTable),
+        db.select().from(partnersTable),
+        db.select().from(companySettingsTable).limit(1),
+        db.select().from(usersTable),
+        db.select().from(medicalGuidesTable),
+      ]);
 
-    if (db) {
-      const [rawClients, rawDependents, rawInvoices, rawUsages, rawPlans, rawPartners, rawSettings, rawUsers, rawGuides] =
-        await Promise.all([
-          db.select().from(clientsTable),
-          db.select().from(dependentsTable),
-          db.select().from(invoicesTable),
-          db.select().from(benefitUsagesTable),
-          db.select().from(plansTable),
-          db.select().from(partnersTable),
-          db.select().from(companySettingsTable).limit(1),
-          db.select().from(usersTable),
-          db.select().from(medicalGuidesTable),
-        ]);
-
-      dumpData = {
-        settings: (rawSettings[0] as any) || (isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS),
-        plans: rawPlans as any,
-        partners: rawPartners as any,
-        clients: rawClients as any,
-        dependents: rawDependents as any,
-        invoices: rawInvoices as any,
-        usages: rawUsages as any,
-        users: rawUsers as any,
-        guides: rawGuides as any,
-        generatedAt: new Date().toISOString(),
-        sourceHost: getCurrentDbConfig().host || 'Cloud PostgreSQL',
-        databaseName: getCurrentDbConfig().database || 'postgres',
-      };
-    } else if (isProduction) {
-      return res.status(503).json({
-        success: false,
-        message: 'Banco de dados PostgreSQL não conectado.',
-      });
-    } else {
-      dumpData = {
-        settings: DEFAULT_COMPANY_SETTINGS,
-        plans: INITIAL_PLANS,
-        partners: INITIAL_PARTNERS,
-        clients: INITIAL_CLIENTS,
-        dependents: [],
-        invoices: INITIAL_INVOICES,
-        usages: INITIAL_USAGES,
-        users: INITIAL_USERS,
-        guides: INITIAL_GUIDES,
-        generatedAt: new Date().toISOString(),
-        sourceHost: 'Local Standalone (In-Memory)',
-        databaseName: 'benesaude',
-      };
-    }
+    const dumpData: DatabaseDumpData = {
+      settings: (rawSettings[0] as any) || (isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS),
+      plans: rawPlans as any,
+      partners: rawPartners as any,
+      clients: rawClients as any,
+      dependents: rawDependents as any,
+      invoices: rawInvoices as any,
+      users: rawUsers as any,
+      guides: rawGuides as any,
+      generatedAt: new Date().toISOString(),
+      sourceHost: getCurrentDbConfig().host || 'Cloud PostgreSQL',
+      databaseName: getCurrentDbConfig().database || 'postgres',
+    };
 
     const sqlScript = generateSqlDump(dumpData);
     const filenameDate = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -1099,59 +1096,37 @@ app.get('/api/db/dump-sql', authenticateToken, requireDeveloperOnly, async (_req
 });
 
 app.get('/api/db/dump-json', authenticateToken, requireDeveloperOnly, async (_req: Request, res: Response) => {
+  const db = getDb();
+  if (!db) {
+    return sendDbUnavailable(res, 'Banco de dados PostgreSQL não conectado para exportar backup JSON.');
+  }
+
   try {
-    const db = getDb();
-    let dumpData: DatabaseDumpData;
+    const [rawClients, rawDependents, rawInvoices, rawPlans, rawPartners, rawSettings, rawUsers, rawGuides] =
+      await Promise.all([
+        db.select().from(clientsTable),
+        db.select().from(dependentsTable),
+        db.select().from(invoicesTable),
+        db.select().from(plansTable),
+        db.select().from(partnersTable),
+        db.select().from(companySettingsTable).limit(1),
+        db.select().from(usersTable),
+        db.select().from(medicalGuidesTable),
+      ]);
 
-    if (db) {
-      const [rawClients, rawDependents, rawInvoices, rawUsages, rawPlans, rawPartners, rawSettings, rawUsers, rawGuides] =
-        await Promise.all([
-          db.select().from(clientsTable),
-          db.select().from(dependentsTable),
-          db.select().from(invoicesTable),
-          db.select().from(benefitUsagesTable),
-          db.select().from(plansTable),
-          db.select().from(partnersTable),
-          db.select().from(companySettingsTable).limit(1),
-          db.select().from(usersTable),
-          db.select().from(medicalGuidesTable),
-        ]);
-
-      dumpData = {
-        settings: (rawSettings[0] as any) || (isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS),
-        plans: rawPlans as any,
-        partners: rawPartners as any,
-        clients: rawClients as any,
-        dependents: rawDependents as any,
-        invoices: rawInvoices as any,
-        usages: rawUsages as any,
-        users: rawUsers as any,
-        guides: rawGuides as any,
-        generatedAt: new Date().toISOString(),
-        sourceHost: getCurrentDbConfig().host || 'Cloud PostgreSQL',
-        databaseName: getCurrentDbConfig().database || 'postgres',
-      };
-    } else if (isProduction) {
-      return res.status(503).json({
-        success: false,
-        message: 'Banco de dados PostgreSQL não conectado.',
-      });
-    } else {
-      dumpData = {
-        settings: DEFAULT_COMPANY_SETTINGS,
-        plans: INITIAL_PLANS,
-        partners: INITIAL_PARTNERS,
-        clients: INITIAL_CLIENTS,
-        dependents: [],
-        invoices: INITIAL_INVOICES,
-        usages: INITIAL_USAGES,
-        users: sanitizeUsers(INITIAL_USERS),
-        guides: INITIAL_GUIDES,
-        generatedAt: new Date().toISOString(),
-        sourceHost: 'Local Standalone (In-Memory)',
-        databaseName: 'benesaude',
-      };
-    }
+    const dumpData: DatabaseDumpData = {
+      settings: (rawSettings[0] as any) || (isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS),
+      plans: rawPlans as any,
+      partners: rawPartners as any,
+      clients: rawClients as any,
+      dependents: rawDependents as any,
+      invoices: rawInvoices as any,
+      users: rawUsers as any,
+      guides: rawGuides as any,
+      generatedAt: new Date().toISOString(),
+      sourceHost: getCurrentDbConfig().host || 'Cloud PostgreSQL',
+      databaseName: getCurrentDbConfig().database || 'postgres',
+    };
 
     const jsonContent = generateJsonDump(dumpData);
     const filenameDate = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -1166,14 +1141,21 @@ app.get('/api/db/dump-json', authenticateToken, requireDeveloperOnly, async (_re
 
 app.get('/api/bootstrap', async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) {
+    return sendDbUnavailable(res);
+  }
+
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : null;
-  let sessionUser: { userId: string; name: string; username: string; role: string; permissions?: UserPermissions; active: boolean; notFound?: boolean } | null = null;
+  let sessionUser: { userId: string; name: string; username: string; role: string; permissions?: UserPermissions; active: boolean; notFound?: boolean; dbUnavailable?: boolean } | null = null;
 
   if (token) {
     const verified = verifySessionToken(token);
     if (verified.valid && verified.payload) {
       const resolved = await resolveEffectiveSessionUser(db, verified.payload);
+      if (resolved?.dbUnavailable) {
+        return sendDbUnavailable(res);
+      }
       if (resolved && !resolved.notFound && resolved.active !== false && hasAnyUserPermission(resolved)) {
         sessionUser = resolved;
       }
@@ -1245,37 +1227,6 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
 
   const defaultSettings = isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS;
 
-  if (!db) {
-    if (isProduction || !sessionUser) {
-      return res.json({
-        isPostgres: false,
-        clients: [],
-        invoices: [],
-        usages: [],
-        plans: [],
-        partners: [],
-        settings: defaultSettings,
-        users: [],
-        guides: [],
-      });
-    }
-    const syncedFallback = syncClientsAndInvoicesStatus(INITIAL_CLIENTS, INITIAL_INVOICES);
-    const sanitizedFallbackUsers = sanitizeUsers(INITIAL_USERS);
-    return res.json({
-      isPostgres: false,
-      clients: canReadClients ? syncedFallback.clients : [],
-      invoices: canReadInvoices ? syncedFallback.invoices : [],
-      usages: canReadClients ? INITIAL_USAGES : [],
-      plans: canReadPlans ? INITIAL_PLANS : [],
-      partners: canReadPartners ? INITIAL_PARTNERS : [],
-      settings: defaultSettings,
-      users: canReadAllUsers
-        ? sanitizedFallbackUsers
-        : sanitizedFallbackUsers.filter((u) => u.id === sessionUser!.userId),
-      guides: canReadGuides ? INITIAL_GUIDES : [],
-    });
-  }
-
   try {
     const rawSettings = await db.select().from(companySettingsTable).limit(1);
 
@@ -1285,7 +1236,6 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
         isPostgres: true,
         clients: [],
         invoices: [],
-        usages: [],
         plans: [],
         partners: [],
         settings: rawSettings[0] || defaultSettings,
@@ -1294,12 +1244,11 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
       });
     }
 
-    const [rawClients, rawDependents, rawInvoices, rawUsages, rawPlans, rawPartners, rawUsers, rawGuides] =
+    const [rawClients, rawDependents, rawInvoices, rawPlans, rawPartners, rawUsers, rawGuides] =
       await Promise.all([
         canReadClients ? db.select().from(clientsTable) : Promise.resolve([]),
         canReadClients ? db.select().from(dependentsTable) : Promise.resolve([]),
         canReadInvoices ? db.select().from(invoicesTable) : Promise.resolve([]),
-        canReadClients ? db.select().from(benefitUsagesTable) : Promise.resolve([]),
         canReadPlans ? db.select().from(plansTable) : Promise.resolve([]),
         canReadPartners ? db.select().from(partnersTable) : Promise.resolve([]),
         db.select().from(usersTable),
@@ -1348,7 +1297,6 @@ app.get('/api/bootstrap', async (req: Request, res: Response) => {
       isPostgres: true,
       clients: canReadClients ? syncedData.clients : [],
       invoices: canReadInvoices ? syncedData.invoices : [],
-      usages: canReadClients ? rawUsages : [],
       plans: canReadPlans ? rawPlans : [],
       partners: canReadPartners ? sanitizePartners(rawPartners as any[]) : [],
       settings: rawSettings[0] || defaultSettings,
@@ -1373,7 +1321,7 @@ app.get(
   requirePermission('clientsView'),
   async (_req: Request, res: Response) => {
     const db = getDb();
-    if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+    if (!db) return sendDbUnavailable(res);
 
     try {
       const [rawClients, rawDependents] = await Promise.all([
@@ -1395,7 +1343,7 @@ app.get(
 
 app.post('/api/clients', authenticateToken, requirePermission('clientsCreateEdit'), async (req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+  if (!db) return sendDbUnavailable(res);
 
   const clientData = req.body;
   try {
@@ -1454,7 +1402,7 @@ app.post('/api/clients', authenticateToken, requirePermission('clientsCreateEdit
 
 app.put('/api/clients/:id', authenticateToken, requirePermission('clientsCreateEdit'), async (req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+  if (!db) return sendDbUnavailable(res);
 
   const { id } = req.params;
   const clientData = req.body;
@@ -1540,7 +1488,7 @@ app.put('/api/clients/:id', authenticateToken, requirePermission('clientsCreateE
 
 app.delete('/api/clients/:id', authenticateToken, requirePermission('clientsDelete'), async (req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+  if (!db) return sendDbUnavailable(res);
 
   const { id } = req.params;
   try {
@@ -1586,7 +1534,7 @@ app.get(
   ),
   async (_req: Request, res: Response) => {
     const db = getDb();
-    if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+    if (!db) return sendDbUnavailable(res);
 
     try {
       const invoices = await db.select().from(invoicesTable);
@@ -1599,7 +1547,7 @@ app.get(
 
 app.post('/api/invoices', authenticateToken, requirePermission('billingGenerate'), async (req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+  if (!db) return sendDbUnavailable(res);
 
   const inv = req.body;
   const normalizedDueDate = normalizeDateToIso(inv.dueDate) || getCurrentDateIsoBR();
@@ -1643,7 +1591,7 @@ app.post('/api/invoices', authenticateToken, requirePermission('billingGenerate'
 
 app.post('/api/invoices/batch', authenticateToken, requirePermission('billingGenerate'), async (req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+  if (!db) return sendDbUnavailable(res);
 
   const { invoices } = req.body;
   if (!Array.isArray(invoices)) {
@@ -1702,7 +1650,7 @@ app.post('/api/invoices/batch', authenticateToken, requirePermission('billingGen
 
 app.put('/api/invoices/:id', authenticateToken, requirePermission('billingSettle'), async (req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+  if (!db) return sendDbUnavailable(res);
 
   const { id } = req.params;
   const inv = req.body;
@@ -2129,8 +2077,8 @@ app.get('/api/brand/icon/:variant', async (req: Request, res: Response) => {
 
 app.get('/api/settings', async (_req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const defaultSettings = isProduction ? EMPTY_PRODUCTION_COMPANY_SETTINGS : DEFAULT_COMPANY_SETTINGS;
-  if (!db) return res.json(defaultSettings);
 
   try {
     const list = await db.select().from(companySettingsTable).limit(1);
@@ -2142,7 +2090,7 @@ app.get('/api/settings', async (_req: Request, res: Response) => {
 
 app.post('/api/settings', authenticateToken, requirePermission('systemSettings'), async (req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.status(503).json({ error: 'PostgreSQL não conectado.' });
+  if (!db) return sendDbUnavailable(res);
 
   const s = req.body || {};
   const cleanSystemName = typeof s.systemName === 'string' ? s.systemName.trim() : '';
@@ -2237,7 +2185,7 @@ app.post('/api/settings', authenticateToken, requirePermission('systemSettings')
 
 app.get('/api/plans', async (_req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.json(isProduction ? [] : INITIAL_PLANS);
+  if (!db) return sendDbUnavailable(res);
   try {
     const list = await db.select().from(plansTable);
     res.json(list);
@@ -2247,17 +2195,60 @@ app.get('/api/plans', async (_req: Request, res: Response) => {
 });
 
 app.post('/api/plans', authenticateToken, requirePermission('plansManage'), async (req: Request, res: Response) => {
+  const db = getDb();
+  if (!db) return sendDbUnavailable(res);
+
   const plan = req.body;
   if (!plan || !plan.name || plan.basePrice === undefined) {
     return res.status(400).json({ success: false, error: 'Dados do plano incompletos.' });
   }
 
   const planId = plan.id || `plan_${Date.now()}`;
+  try {
+    await db.insert(plansTable).values({
+      id: planId,
+      name: plan.name,
+      description: plan.description || '',
+      basePrice: Number(plan.basePrice),
+      pricePerDependent: 0,
+      includedDependentsCount: 999,
+      popular: Boolean(plan.popular),
+      active: plan.active !== false,
+    });
+
+    await recordAuditLog(db, req, {
+      module: 'plans',
+      action: 'create',
+      entityId: planId,
+      entityLabel: plan.name,
+      summary: `Criou plano comercial "${plan.name}" (R$ ${Number(plan.basePrice).toFixed(2)}/mês)`,
+      beforeData: null,
+      afterData: { ...plan, id: planId },
+    });
+
+    return res.json({ success: true, plan: { ...plan, id: planId } });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível criar o plano.');
+  }
+});
+
+app.put('/api/plans/:id', authenticateToken, requirePermission('plansManage'), async (req: Request, res: Response) => {
   const db = getDb();
-  if (db) {
-    try {
-      await db.insert(plansTable).values({
-        id: planId,
+  if (!db) return sendDbUnavailable(res);
+
+  const planId = req.params.id;
+  const plan = req.body;
+  if (!planId || !plan) {
+    return res.status(400).json({ success: false, error: 'Dados do plano inválidos.' });
+  }
+
+  try {
+    const existing = await db.select().from(plansTable).where(eq(plansTable.id, planId));
+    const beforePlan = existing[0] || null;
+
+    await db
+      .update(plansTable)
+      .set({
         name: plan.name,
         description: plan.description || '',
         basePrice: Number(plan.basePrice),
@@ -2265,119 +2256,63 @@ app.post('/api/plans', authenticateToken, requirePermission('plansManage'), asyn
         includedDependentsCount: 999,
         popular: Boolean(plan.popular),
         active: plan.active !== false,
-      });
-    } catch (err) {
-      console.warn('Erro ao salvar plano no PostgreSQL:', err);
-    }
+      })
+      .where(eq(plansTable.id, planId));
+
+    await recordAuditLog(db, req, {
+      module: 'plans',
+      action: 'update',
+      entityId: planId,
+      entityLabel: plan.name,
+      summary: `Atualizou plano comercial "${plan.name}" (R$ ${Number(plan.basePrice).toFixed(2)}/mês)`,
+      beforeData: beforePlan,
+      afterData: plan,
+    });
+
+    return res.json({ success: true, plan });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível atualizar o plano.');
   }
-
-  await recordAuditLog(db, req, {
-    module: 'plans',
-    action: 'create',
-    entityId: planId,
-    entityLabel: plan.name,
-    summary: `Criou plano comercial "${plan.name}" (R$ ${Number(plan.basePrice).toFixed(2)}/mês)`,
-    beforeData: null,
-    afterData: { ...plan, id: planId },
-  });
-
-  return res.json({ success: true, plan });
-});
-
-app.put('/api/plans/:id', authenticateToken, requirePermission('plansManage'), async (req: Request, res: Response) => {
-  const planId = req.params.id;
-  const plan = req.body;
-  if (!planId || !plan) {
-    return res.status(400).json({ success: false, error: 'Dados do plano inválidos.' });
-  }
-
-  const db = getDb();
-  let beforePlan: any = null;
-  if (db) {
-    try {
-      const existing = await db.select().from(plansTable).where(eq(plansTable.id, planId));
-      beforePlan = existing[0] || null;
-
-      await db
-        .update(plansTable)
-        .set({
-          name: plan.name,
-          description: plan.description || '',
-          basePrice: Number(plan.basePrice),
-          pricePerDependent: 0,
-          includedDependentsCount: 999,
-          popular: Boolean(plan.popular),
-          active: plan.active !== false,
-        })
-        .where(eq(plansTable.id, planId));
-    } catch (err) {
-      console.warn('Erro ao atualizar plano no PostgreSQL:', err);
-    }
-  }
-
-  await recordAuditLog(db, req, {
-    module: 'plans',
-    action: 'update',
-    entityId: planId,
-    entityLabel: plan.name,
-    summary: `Atualizou plano comercial "${plan.name}" (R$ ${Number(plan.basePrice).toFixed(2)}/mês)`,
-    beforeData: beforePlan,
-    afterData: plan,
-  });
-
-  return res.json({ success: true, plan });
 });
 
 app.delete('/api/plans/:id', authenticateToken, requirePermission('plansManage'), async (req: Request, res: Response) => {
+  const db = getDb();
+  if (!db) return sendDbUnavailable(res);
+
   const planId = req.params.id;
   if (!planId) {
     return res.status(400).json({ success: false, error: 'ID do plano não informado.' });
   }
 
-  const db = getDb();
-  let beforePlan: any = null;
-  if (db) {
-    try {
-      const existing = await db.select().from(plansTable).where(eq(plansTable.id, planId));
-      beforePlan = existing[0] || null;
-      await db.delete(plansTable).where(eq(plansTable.id, planId));
-    } catch (err) {
-      console.warn('Erro ao excluir plano no PostgreSQL:', err);
-    }
+  try {
+    const existing = await db.select().from(plansTable).where(eq(plansTable.id, planId));
+    const beforePlan = existing[0] || null;
+    await db.delete(plansTable).where(eq(plansTable.id, planId));
+
+    await recordAuditLog(db, req, {
+      module: 'plans',
+      action: 'delete',
+      entityId: planId,
+      entityLabel: beforePlan?.name || planId,
+      summary: `Excluiu plano comercial "${beforePlan?.name || planId}"`,
+      beforeData: beforePlan,
+      afterData: null,
+    });
+
+    return res.json({ success: true, message: 'Plano excluído com sucesso.' });
+  } catch (err) {
+    return sendSafeError(res, 500, err, 'Não foi possível excluir o plano.');
   }
-
-  await recordAuditLog(db, req, {
-    module: 'plans',
-    action: 'delete',
-    entityId: planId,
-    entityLabel: beforePlan?.name || planId,
-    summary: `Excluiu plano comercial "${beforePlan?.name || planId}"`,
-    beforeData: beforePlan,
-    afterData: null,
-  });
-
-  return res.json({ success: true, message: 'Plano excluído com sucesso.' });
 });
 
 app.get('/api/partners', async (_req: Request, res: Response) => {
   const db = getDb();
-  if (!db) return res.json(isProduction ? [] : sanitizePartners(INITIAL_PARTNERS as any[]));
+  if (!db) return sendDbUnavailable(res);
   try {
     const list = await db.select().from(partnersTable);
     res.json(sanitizePartners(list as any[]));
   } catch (err) {
     return sendSafeError(res, 500, err, 'Falha ao consultar credenciados.');
-  }
-});
-
-app.get('/api/usages', async (_req: Request, res: Response) => {
-  const db = getDb();
-  if (!db) return res.json(isProduction ? [] : INITIAL_USAGES);
-  try {
-    const list = await db.select().from(benefitUsagesTable);
-    res.json(list);
-  } catch (err) {
-    return sendSafeError(res, 500, err, 'Falha ao consultar utilizações.');
   }
 });
 
@@ -2419,10 +2354,7 @@ app.post('/api/auth/setup-admin', async (req: Request, res: Response) => {
   const db = getDb();
   const pool = getPool();
   if (!db || !pool) {
-    return res.status(503).json({
-      success: false,
-      message: 'Banco de dados PostgreSQL indisponível. Verifique a conexão antes de inicializar o sistema.',
-    });
+    return sendDbUnavailable(res, 'Banco de dados PostgreSQL indisponível. Verifique a conexão antes de inicializar o sistema.');
   }
 
   const { name, username, password, email, systemName, companyName } = req.body || {};
@@ -2667,21 +2599,14 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
   }
 
   try {
-    let user: any = null;
-    if (db) {
-      const users = await db
-        .select()
-        .from(usersTable)
-        .where(sql`lower(${usersTable.username}) = ${loginKey}`);
-      user = users[0];
-    } else if (isProduction) {
-      return res.status(503).json({
-        success: false,
-        message: 'Banco de dados indisponível no momento. Tente novamente em instantes.',
-      });
-    } else {
-      user = INITIAL_USERS.find((u) => u.username.toLowerCase() === loginKey);
+    if (!db) {
+      return sendDbUnavailable(res);
     }
+    const users = await db
+      .select()
+      .from(usersTable)
+      .where(sql`lower(${usersTable.username}) = ${loginKey}`);
+    const user: any = users[0] || null;
 
     const registerFailedAttempt = () => {
       const current = loginAttemptsMap.get(loginKey) || { attempts: 0 };
@@ -2890,6 +2815,9 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     });
   } catch (err) {
     console.error('[Auth Login Error]:', (err as any)?.message || err);
+    if (isDbConnectivityError(err)) {
+      return sendDbUnavailable(res);
+    }
     res.status(500).json({
       success: false,
       message: 'Erro interno no servidor de autenticação.',
@@ -2899,41 +2827,23 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
 
 app.get('/api/auth/me', authenticateToken, async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const authUser = (req as any).user as (SessionTokenPayload & { active?: boolean }) | undefined;
   if (!authUser) {
     return res.status(401).json({ success: false, revoked: true, error: 'Sessão não autenticada.' });
   }
 
   try {
-    if (db && authUser.userId && authUser.userId !== 'legacy_session') {
-      const rows = await db.select().from(usersTable).where(eq(usersTable.id, authUser.userId));
-      if (!rows[0]) {
-        return res.status(401).json({
-          success: false,
-          revoked: true,
-          code: 'SESSION_INVALID',
-          error: 'Usuário não encontrado.',
-        });
-      }
-      return res.json({ success: true, user: sanitizeUser(rows[0]) });
+    const rows = await db.select().from(usersTable).where(eq(usersTable.id, authUser.userId));
+    if (!rows[0]) {
+      return res.status(401).json({
+        success: false,
+        revoked: true,
+        code: 'SESSION_INVALID',
+        error: 'Usuário não encontrado.',
+      });
     }
-    if (!isProduction) {
-      const mem = INITIAL_USERS.find((u) => u.id === authUser.userId);
-      if (mem) {
-        return res.json({ success: true, user: sanitizeUser(mem) });
-      }
-    }
-    return res.json({
-      success: true,
-      user: sanitizeUser({
-        id: authUser.userId,
-        name: authUser.name,
-        username: authUser.username,
-        role: authUser.role,
-        permissions: authUser.permissions,
-        active: authUser.active !== false,
-      }),
-    });
+    return res.json({ success: true, user: sanitizeUser(rows[0]) });
   } catch (err) {
     return sendSafeError(res, 500, err, 'Falha ao validar sessão do operador.');
   }
@@ -2941,6 +2851,9 @@ app.get('/api/auth/me', authenticateToken, async (req: Request, res: Response) =
 
 app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) {
+    return sendDbUnavailable(res, 'Banco de dados indisponível para validar supervisor.');
+  }
   await attachOptionalSessionUser(req, db);
   const { username, password } = req.body || {};
 
@@ -2951,21 +2864,11 @@ app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
   const supervisorKey = String(username).trim().toLowerCase();
 
   try {
-    let user: any = null;
-    if (db) {
-      const users = await db
-        .select()
-        .from(usersTable)
-        .where(sql`lower(${usersTable.username}) = ${supervisorKey}`);
-      user = users[0];
-    } else if (isProduction) {
-      return res.status(503).json({
-        success: false,
-        message: 'Banco de dados indisponível para validar supervisor.',
-      });
-    } else {
-      user = INITIAL_USERS.find((u) => u.username.toLowerCase() === supervisorKey);
-    }
+    const users = await db
+      .select()
+      .from(usersTable)
+      .where(sql`lower(${usersTable.username}) = ${supervisorKey}`);
+    const user: any = users[0] || null;
 
     if (!user) {
       await recordAuditLog(db, req, {
@@ -3099,6 +3002,7 @@ app.post('/api/auth/verify-supervisor', async (req: Request, res: Response) => {
 
 app.get('/api/users', authenticateToken, async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const authUser = (req as any).user as SessionTokenPayload | undefined;
   const canReadAll = Boolean(
     authUser &&
@@ -3108,15 +3012,9 @@ app.get('/api/users', authenticateToken, async (req: Request, res: Response) => 
         hasUserPermission(authUser, 'cashClosingGeneralView'))
   );
 
-  if (!db) {
-    if (isProduction) return res.json([]);
-    const sanitized = sanitizeUsers(INITIAL_USERS);
-    return res.json(canReadAll ? sanitized : sanitized.filter((u) => u.id === authUser?.userId));
-  }
   try {
     const list = await db.select().from(usersTable);
-    const sourceList = list.length > 0 || isProduction ? list : INITIAL_USERS;
-    const sanitized = sanitizeUsers(sourceList as any[]);
+    const sanitized = sanitizeUsers(list as any[]);
     res.json(canReadAll ? sanitized : sanitized.filter((u) => u.id === authUser?.userId));
   } catch (err) {
     return sendSafeError(res, 500, err, 'Falha ao consultar usuários.');
@@ -3125,6 +3023,7 @@ app.get('/api/users', authenticateToken, async (req: Request, res: Response) => 
 
 app.post('/api/users', authenticateToken, requirePermission('usersManage'), async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const u = req.body;
   if (!u || !u.username || !u.name) {
     return res.status(400).json({ error: 'Nome e login são obrigatórios.' });
@@ -3143,34 +3042,18 @@ app.post('/api/users', authenticateToken, requirePermission('usersManage'), asyn
       : DEFAULT_ATTENDANT_PERMISSIONS;
     const permissions = u.permissions || defaultPerms;
 
-    if (db) {
-      // Verifica se o login já existe no PostgreSQL
-      const existing = await db
-        .select()
-        .from(usersTable)
-        .where(sql`lower(${usersTable.username}) = ${cleanUsername}`);
-      if (existing.length > 0) {
-        return res.status(409).json({ error: `O login "${cleanUsername}" já está em uso por outro usuário.` });
-      }
-
-      await db.insert(usersTable).values({
-        id: u.id || `usr_${Date.now()}`,
-        name: u.name.trim(),
-        username: cleanUsername,
-        password: hashedPassword,
-        role: u.role || 'attendant',
-        email: u.email ? String(u.email).trim() : '',
-        phone: u.phone ? String(u.phone).trim() : '',
-        active: u.active !== false,
-        avatarUrl: u.avatarUrl || '',
-        permissions,
-      });
+    // Verifica se o login já existe no PostgreSQL
+    const existing = await db
+      .select()
+      .from(usersTable)
+      .where(sql`lower(${usersTable.username}) = ${cleanUsername}`);
+    if (existing.length > 0) {
+      return res.status(409).json({ error: `O login "${cleanUsername}" já está em uso por outro usuário.` });
     }
 
-    // Sincroniza também no array em memória para redundância
-    const inMemoryIdx = INITIAL_USERS.findIndex((usr) => usr.username.toLowerCase() === cleanUsername);
+    const userId = u.id || `usr_${Date.now()}`;
     const userToStore = {
-      id: u.id || `usr_${Date.now()}`,
+      id: userId,
       name: u.name.trim(),
       username: cleanUsername,
       password: hashedPassword,
@@ -3182,11 +3065,19 @@ app.post('/api/users', authenticateToken, requirePermission('usersManage'), asyn
       createdAt: u.createdAt || new Date().toISOString(),
       permissions,
     };
-    if (inMemoryIdx >= 0) {
-      INITIAL_USERS[inMemoryIdx] = userToStore as any;
-    } else {
-      INITIAL_USERS.push(userToStore as any);
-    }
+
+    await db.insert(usersTable).values({
+      id: userToStore.id,
+      name: userToStore.name,
+      username: userToStore.username,
+      password: userToStore.password,
+      role: userToStore.role,
+      email: userToStore.email,
+      phone: userToStore.phone,
+      active: userToStore.active,
+      avatarUrl: userToStore.avatarUrl,
+      permissions: userToStore.permissions,
+    });
 
     await recordAuditLog(db, req, {
       module: 'users',
@@ -3206,20 +3097,15 @@ app.post('/api/users', authenticateToken, requirePermission('usersManage'), asyn
 
 app.put('/api/users/:id', authenticateToken, requirePermission('usersManage'), async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const { id } = req.params;
   const u = req.body;
 
   const cleanUsername = String(u.username || '').trim().toLowerCase();
 
   try {
-    let beforeUser: any = null;
-    if (db) {
-      const existing = await db.select().from(usersTable).where(eq(usersTable.id, id));
-      beforeUser = existing[0] ? sanitizeUser(existing[0]) : null;
-    } else {
-      const mem = INITIAL_USERS.find((usr) => usr.id === id);
-      beforeUser = mem ? sanitizeUser(mem) : null;
-    }
+    const existing = await db.select().from(usersTable).where(eq(usersTable.id, id));
+    const beforeUser = existing[0] ? sanitizeUser(existing[0]) : null;
 
     const defaultPerms = u.role === 'admin'
       ? DEFAULT_ADMIN_PERMISSIONS
@@ -3228,41 +3114,22 @@ app.put('/api/users/:id', authenticateToken, requirePermission('usersManage'), a
       : DEFAULT_ATTENDANT_PERMISSIONS;
     const permissions = u.permissions || defaultPerms;
 
-    if (db) {
-      const updateData: any = {
-        name: u.name,
-        role: u.role,
-        email: u.email ? String(u.email).trim() : '',
-        phone: u.phone ? String(u.phone).trim() : '',
-        active: u.active !== false,
-        avatarUrl: u.avatarUrl || '',
-        permissions,
-      };
-      if (cleanUsername) {
-        updateData.username = cleanUsername;
-      }
-      if (u.password && String(u.password).trim()) {
-        updateData.password = await hashPassword(String(u.password).trim());
-      }
-      await db.update(usersTable).set(updateData).where(eq(usersTable.id, id));
+    const updateData: any = {
+      name: u.name,
+      role: u.role,
+      email: u.email ? String(u.email).trim() : '',
+      phone: u.phone ? String(u.phone).trim() : '',
+      active: u.active !== false,
+      avatarUrl: u.avatarUrl || '',
+      permissions,
+    };
+    if (cleanUsername) {
+      updateData.username = cleanUsername;
     }
-
-    // Sincroniza em memória
-    const inMemoryIdx = INITIAL_USERS.findIndex((usr) => usr.id === id);
-    if (inMemoryIdx >= 0) {
-      INITIAL_USERS[inMemoryIdx] = {
-        ...INITIAL_USERS[inMemoryIdx],
-        name: u.name,
-        username: cleanUsername || INITIAL_USERS[inMemoryIdx].username,
-        role: u.role,
-        email: u.email || '',
-        phone: u.phone || '',
-        active: u.active !== false,
-        avatarUrl: u.avatarUrl || '',
-        permissions,
-        password: u.password && String(u.password).trim() ? String(u.password).trim() : INITIAL_USERS[inMemoryIdx].password,
-      };
+    if (u.password && String(u.password).trim()) {
+      updateData.password = await hashPassword(String(u.password).trim());
     }
+    await db.update(usersTable).set(updateData).where(eq(usersTable.id, id));
 
     await recordAuditLog(db, req, {
       module: 'users',
@@ -3282,22 +3149,13 @@ app.put('/api/users/:id', authenticateToken, requirePermission('usersManage'), a
 
 app.delete('/api/users/:id', authenticateToken, requirePermission('usersManage'), async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const { id } = req.params;
 
   try {
-    let beforeUser: any = null;
-    if (db) {
-      const existing = await db.select().from(usersTable).where(eq(usersTable.id, id));
-      beforeUser = existing[0] ? sanitizeUser(existing[0]) : null;
-      await db.delete(usersTable).where(eq(usersTable.id, id));
-    }
-    const idx = INITIAL_USERS.findIndex((usr) => usr.id === id);
-    if (!beforeUser && idx >= 0) {
-      beforeUser = sanitizeUser(INITIAL_USERS[idx]);
-    }
-    if (idx >= 0) {
-      INITIAL_USERS.splice(idx, 1);
-    }
+    const existing = await db.select().from(usersTable).where(eq(usersTable.id, id));
+    const beforeUser = existing[0] ? sanitizeUser(existing[0]) : null;
+    await db.delete(usersTable).where(eq(usersTable.id, id));
 
     await recordAuditLog(db, req, {
       module: 'users',
@@ -3327,6 +3185,7 @@ function normalizePartnerPortalUsername(raw: unknown): string {
 
 app.post('/api/partners', authenticateToken, requirePermission('partnersManage'), async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const pt = req.body;
   try {
     const portalAccessEnabled = pt.portalAccessEnabled === true;
@@ -3356,7 +3215,7 @@ app.post('/api/partners', authenticateToken, requirePermission('partnersManage')
       }
     }
 
-    if (db && portalUsername) {
+    if (portalUsername) {
       const existingUsername = await db
         .select({ id: partnersTable.id })
         .from(partnersTable)
@@ -3371,24 +3230,22 @@ app.post('/api/partners', authenticateToken, requirePermission('partnersManage')
 
     const portalPasswordHash = rawPortalPassword ? await hashPassword(rawPortalPassword) : '';
 
-    if (db) {
-      await db.insert(partnersTable).values({
-        id: pt.id,
-        name: pt.name,
-        category: pt.category,
-        discountPercentage: pt.discountPercentage,
-        phone: pt.phone || '',
-        email: pt.email || '',
-        address: pt.address,
-        city: pt.city,
-        notes: pt.notes || '',
-        active: pt.active !== false,
-        specialties: pt.specialties || [],
-        portalAccessEnabled,
-        portalUsername,
-        portalPasswordHash,
-      });
-    }
+    await db.insert(partnersTable).values({
+      id: pt.id,
+      name: pt.name,
+      category: pt.category,
+      discountPercentage: pt.discountPercentage,
+      phone: pt.phone || '',
+      email: pt.email || '',
+      address: pt.address,
+      city: pt.city,
+      notes: pt.notes || '',
+      active: pt.active !== false,
+      specialties: pt.specialties || [],
+      portalAccessEnabled,
+      portalUsername,
+      portalPasswordHash,
+    });
 
     const sanitizedPartner = sanitizePartner({
       ...pt,
@@ -3421,14 +3278,12 @@ app.post('/api/partners', authenticateToken, requirePermission('partnersManage')
 
 app.put('/api/partners/:id', authenticateToken, requirePermission('partnersManage'), async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const { id } = req.params;
   const pt = req.body;
   try {
-    let beforePartner: any = null;
-    if (db) {
-      const existing = await db.select().from(partnersTable).where(eq(partnersTable.id, id));
-      beforePartner = existing[0] || null;
-    }
+    const existing = await db.select().from(partnersTable).where(eq(partnersTable.id, id));
+    const beforePartner = existing[0] || null;
 
     const portalAccessEnabled = pt.portalAccessEnabled === true;
     const portalUsername = normalizePartnerPortalUsername(pt.portalUsername);
@@ -3458,7 +3313,7 @@ app.put('/api/partners/:id', authenticateToken, requirePermission('partnersManag
       }
     }
 
-    if (db && portalUsername) {
+    if (portalUsername) {
       const conflictRows = await db
         .select({ id: partnersTable.id })
         .from(partnersTable)
@@ -3475,26 +3330,24 @@ app.put('/api/partners/:id', authenticateToken, requirePermission('partnersManag
       ? await hashPassword(rawPortalPassword)
       : existingPasswordHash;
 
-    if (db) {
-      await db
-        .update(partnersTable)
-        .set({
-          name: pt.name,
-          category: pt.category,
-          discountPercentage: pt.discountPercentage,
-          phone: pt.phone,
-          email: pt.email,
-          address: pt.address,
-          city: pt.city,
-          notes: pt.notes,
-          active: pt.active,
-          specialties: pt.specialties || [],
-          portalAccessEnabled,
-          portalUsername,
-          portalPasswordHash: nextPortalPasswordHash,
-        })
-        .where(eq(partnersTable.id, id));
-    }
+    await db
+      .update(partnersTable)
+      .set({
+        name: pt.name,
+        category: pt.category,
+        discountPercentage: pt.discountPercentage,
+        phone: pt.phone,
+        email: pt.email,
+        address: pt.address,
+        city: pt.city,
+        notes: pt.notes,
+        active: pt.active,
+        specialties: pt.specialties || [],
+        portalAccessEnabled,
+        portalUsername,
+        portalPasswordHash: nextPortalPasswordHash,
+      })
+      .where(eq(partnersTable.id, id));
 
     const sanitizedBefore = beforePartner ? sanitizePartner(beforePartner) : null;
     const sanitizedAfter = sanitizePartner({
@@ -3528,14 +3381,12 @@ app.put('/api/partners/:id', authenticateToken, requirePermission('partnersManag
 
 app.delete('/api/partners/:id', authenticateToken, requirePermission('partnersManage'), async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const { id } = req.params;
   try {
-    let beforePartner: any = null;
-    if (db) {
-      const existing = await db.select().from(partnersTable).where(eq(partnersTable.id, id));
-      beforePartner = existing[0] || null;
-      await db.delete(partnersTable).where(eq(partnersTable.id, id));
-    }
+    const existing = await db.select().from(partnersTable).where(eq(partnersTable.id, id));
+    const beforePartner = existing[0] || null;
+    await db.delete(partnersTable).where(eq(partnersTable.id, id));
     await recordAuditLog(db, req, {
       module: 'partners',
       action: 'delete',
@@ -3564,7 +3415,7 @@ app.get(
   ),
   async (_req: Request, res: Response) => {
     const db = getDb();
-    if (!db) return res.json(isProduction ? [] : INITIAL_GUIDES);
+    if (!db) return sendDbUnavailable(res);
     try {
       const list = await db.select().from(medicalGuidesTable).orderBy(desc(medicalGuidesTable.createdAt));
       res.json(list);
@@ -3576,6 +3427,7 @@ app.get(
 
 app.post('/api/guides', authenticateToken, requirePermission('guidesCreate'), async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const { guide, invoice } = req.body;
 
   if (!guide) {
@@ -3723,35 +3575,15 @@ app.post('/api/guides', authenticateToken, requirePermission('guidesCreate'), as
   };
 
   try {
-    if (db) {
-      try {
+    try {
+      await persistGuideAndInvoice();
+    } catch (dbErr) {
+      if (isPgStringTruncationError(dbErr)) {
+        console.warn('Erro 22001 detectado ao emitir guia. Executando migração automática de schema e tentando novamente...');
+        await ensureDatabaseTables();
         await persistGuideAndInvoice();
-      } catch (dbErr) {
-        if (isPgStringTruncationError(dbErr)) {
-          console.warn('Erro 22001 detectado ao emitir guia. Executando migração automática de schema e tentando novamente...');
-          await ensureDatabaseTables();
-          await persistGuideAndInvoice();
-        } else {
-          throw dbErr;
-        }
-      }
-    } else {
-      const existingMem = INITIAL_GUIDES.find((g) => g.id === normalizedGuide.id);
-      if (existingMem) {
-        normalizedGuide.guideNumber = existingMem.guideNumber;
-        syncInvoiceReferenceWithGuideNumber(existingMem.guideNumber);
       } else {
-        const officialGuideNumber = generateGuideNumber({
-          isMember: isMemberGuide,
-          existingGuides: INITIAL_GUIDES,
-          year: guideYear,
-        });
-        normalizedGuide.guideNumber = officialGuideNumber;
-        syncInvoiceReferenceWithGuideNumber(officialGuideNumber);
-        INITIAL_GUIDES.unshift(normalizedGuide);
-      }
-      if (normalizedInvoice && !INITIAL_INVOICES.some((i) => i.id === normalizedInvoice.id)) {
-        INITIAL_INVOICES.unshift(normalizedInvoice);
+        throw dbErr;
       }
     }
 
@@ -3775,6 +3607,7 @@ app.post('/api/guides', authenticateToken, requirePermission('guidesCreate'), as
 
 app.put('/api/guides/:id', authenticateToken, requirePermission('guidesCreate'), async (req: Request, res: Response) => {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const { id } = req.params;
   const guide = req.body;
   const authUser = (req as any).user as SessionTokenPayload | undefined;
@@ -3789,73 +3622,49 @@ app.put('/api/guides/:id', authenticateToken, requirePermission('guidesCreate'),
   const normalizedPaidAt = guide.paidAt ? formatDateTimeBR(String(guide.paidAt)) || String(guide.paidAt) : null;
 
   try {
-    let beforeGuide: any = null;
-    if (db) {
-      const existing = await db.select().from(medicalGuidesTable).where(eq(medicalGuidesTable.id, id));
-      beforeGuide = existing[0] || null;
-      await db.transaction(async (tx) => {
-        await tx
-          .update(medicalGuidesTable)
-          .set({
-            paymentStatus: guide.paymentStatus,
-            paymentMethod: guide.paymentMethod,
-            paidAt: normalizedPaidAt,
-            receivedByUserId: guide.receivedByUserId,
-            receivedByUserName: guide.receivedByUserName,
-            status: guide.status,
-          })
-          .where(eq(medicalGuidesTable.id, id));
+    const existing = await db.select().from(medicalGuidesTable).where(eq(medicalGuidesTable.id, id));
+    const beforeGuide = existing[0] || null;
+    await db.transaction(async (tx) => {
+      await tx
+        .update(medicalGuidesTable)
+        .set({
+          paymentStatus: guide.paymentStatus,
+          paymentMethod: guide.paymentMethod,
+          paidAt: normalizedPaidAt,
+          receivedByUserId: guide.receivedByUserId,
+          receivedByUserName: guide.receivedByUserName,
+          status: guide.status,
+        })
+        .where(eq(medicalGuidesTable.id, id));
 
-        // Mantém a fatura vinculada sincronizada caso a atualização altere o pagamento
-        if (guide.paymentStatus === 'paid') {
-          const linkedInvoiceId = guide.invoiceId || beforeGuide?.invoiceId;
-          if (linkedInvoiceId) {
-            await tx
-              .update(invoicesTable)
-              .set({
-                status: 'paid',
-                paymentMethod: guide.paymentMethod,
-                paidAt: normalizedPaidAt,
-                receivedByUserId: guide.receivedByUserId,
-                receivedByUserName: guide.receivedByUserName,
-              })
-              .where(eq(invoicesTable.id, linkedInvoiceId));
-          } else {
-            await tx
-              .update(invoicesTable)
-              .set({
-                status: 'paid',
-                paymentMethod: guide.paymentMethod,
-                paidAt: normalizedPaidAt,
-                receivedByUserId: guide.receivedByUserId,
-                receivedByUserName: guide.receivedByUserName,
-              })
-              .where(eq(invoicesTable.guideId, id));
-          }
-        }
-      });
-    } else {
-      const idx = INITIAL_GUIDES.findIndex((g) => g.id === id);
-      if (idx >= 0) {
-        beforeGuide = { ...INITIAL_GUIDES[idx] };
-        INITIAL_GUIDES[idx] = { ...INITIAL_GUIDES[idx], ...guide };
-      }
+      // Mantém a fatura vinculada sincronizada caso a atualização altere o pagamento
       if (guide.paymentStatus === 'paid') {
-        const linkedInvIdx = INITIAL_INVOICES.findIndex(
-          (i) => i.id === (guide.invoiceId || beforeGuide?.invoiceId) || i.guideId === id
-        );
-        if (linkedInvIdx >= 0) {
-          INITIAL_INVOICES[linkedInvIdx] = {
-            ...INITIAL_INVOICES[linkedInvIdx],
-            status: 'paid',
-            paymentMethod: guide.paymentMethod,
-            paidAt: guide.paidAt,
-            receivedByUserId: guide.receivedByUserId,
-            receivedByUserName: guide.receivedByUserName,
-          };
+        const linkedInvoiceId = guide.invoiceId || beforeGuide?.invoiceId;
+        if (linkedInvoiceId) {
+          await tx
+            .update(invoicesTable)
+            .set({
+              status: 'paid',
+              paymentMethod: guide.paymentMethod,
+              paidAt: normalizedPaidAt,
+              receivedByUserId: guide.receivedByUserId,
+              receivedByUserName: guide.receivedByUserName,
+            })
+            .where(eq(invoicesTable.id, linkedInvoiceId));
+        } else {
+          await tx
+            .update(invoicesTable)
+            .set({
+              status: 'paid',
+              paymentMethod: guide.paymentMethod,
+              paidAt: normalizedPaidAt,
+              receivedByUserId: guide.receivedByUserId,
+              receivedByUserName: guide.receivedByUserName,
+            })
+            .where(eq(invoicesTable.guideId, id));
         }
       }
-    }
+    });
 
     const isPayment = beforeGuide?.paymentStatus !== 'paid' && guide.paymentStatus === 'paid';
     await recordAuditLog(db, req, {
@@ -3888,9 +3697,13 @@ async function executeAtomicPaymentSettlement(
   overrideInvoiceId?: string
 ) {
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const authUser = (req as any).user as SessionTokenPayload | undefined;
   const effectiveUser = await resolveEffectiveSessionUser(db, authUser);
 
+  if (effectiveUser?.dbUnavailable) {
+    return sendDbUnavailable(res);
+  }
   if (!effectiveUser) {
     return res.status(401).json({ success: false, error: 'Usuário não autenticado.' });
   }
@@ -3937,35 +3750,20 @@ async function executeAtomicPaymentSettlement(
       finalOperatorId = requestedOpId;
       finalOperatorName = body.receivedByUserName ? String(body.receivedByUserName).trim() : effectiveUser.name;
 
-      if (db) {
-        try {
-          const opRows = await db.select().from(usersTable).where(eq(usersTable.id, requestedOpId));
-          if (opRows[0]) {
-            finalOperatorId = opRows[0].id;
-            finalOperatorName = opRows[0].name;
-          }
-        } catch {
-          // Mantém valores sanitizados caso consulta auxiliar falhe
+      try {
+        const opRows = await db.select().from(usersTable).where(eq(usersTable.id, requestedOpId));
+        if (opRows[0]) {
+          finalOperatorId = opRows[0].id;
+          finalOperatorName = opRows[0].name;
         }
-      } else {
-        const memOp = INITIAL_USERS.find((u) => u.id === requestedOpId);
-        if (memOp) {
-          finalOperatorId = memOp.id;
-          finalOperatorName = memOp.name;
-        }
+      } catch {
+        // Mantém valores sanitizados caso consulta auxiliar falhe
       }
     }
   }
 
   try {
-    let beforeInv: any = null;
-    let afterInv: any = null;
-    let beforeGuide: any = null;
-    let afterGuide: any = null;
-    let newClientStatus: string | null = null;
-
-    if (db) {
-      const runSettlementTransaction = async () =>
+    const runSettlementTransaction = async () =>
         db.transaction(async (tx) => {
           let curInv: any = null;
           let curGuide: any = null;
@@ -4188,112 +3986,11 @@ async function executeAtomicPaymentSettlement(
         });
       }
 
-      beforeInv = txResult.beforeInv;
-      afterInv = txResult.afterInv;
-      beforeGuide = txResult.beforeGuide;
-      afterGuide = txResult.afterGuide;
-      newClientStatus = txResult.clientStatus;
-    } else {
-      // Modo híbrido em memória (!db): executa a mesma lógica atômica em INITIAL_INVOICES e INITIAL_GUIDES
-      let invIdx = requestedInvoiceId ? INITIAL_INVOICES.findIndex((i) => i.id === requestedInvoiceId) : -1;
-      let guideIdx = requestedGuideId ? INITIAL_GUIDES.findIndex((g) => g.id === requestedGuideId) : -1;
-
-      if (guideIdx < 0 && invIdx >= 0) {
-        const inv = INITIAL_INVOICES[invIdx];
-        guideIdx = INITIAL_GUIDES.findIndex((g) => g.id === inv.guideId || g.invoiceId === inv.id);
-      }
-      if (invIdx < 0 && guideIdx >= 0) {
-        const g = INITIAL_GUIDES[guideIdx];
-        invIdx = INITIAL_INVOICES.findIndex((i) => i.id === g.invoiceId || i.guideId === g.id);
-      }
-
-      if (guideIdx < 0 && guideSnapshot?.id) {
-        const preGuide = {
-          ...guideSnapshot,
-          paymentStatus: guideSnapshot.paymentStatus === 'paid' ? ('pending' as const) : (guideSnapshot.paymentStatus || 'pending'),
-          paidAt: undefined,
-          receivedByUserId: undefined,
-          receivedByUserName: undefined,
-        };
-        INITIAL_GUIDES.unshift(preGuide);
-        guideIdx = 0;
-      }
-
-      if (invIdx < 0 && invoiceSnapshot?.id) {
-        const preInv = {
-          ...invoiceSnapshot,
-          status: invoiceSnapshot.status === 'paid' ? ('pending' as const) : (invoiceSnapshot.status || 'pending'),
-          paidAt: undefined,
-          receivedByUserId: undefined,
-          receivedByUserName: undefined,
-        };
-        INITIAL_INVOICES.unshift(preInv);
-        invIdx = 0;
-      }
-
-      if (invIdx < 0 && guideIdx < 0) {
-        return res.status(404).json({
-          success: false,
-          error: 'Cobrança ou guia médica não localizada para registrar a baixa.',
-        });
-      }
-
-      const isGuideLinked = Boolean(guideIdx >= 0 || (invIdx >= 0 && INITIAL_INVOICES[invIdx].guideId) || requestedGuideId);
-      if (!hasBillingSettle && !isGuideLinked) {
-        return res.status(403).json({
-          success: false,
-          error: 'Acesso negado: seu usuário não possui permissão para dar baixa em cobranças de mensalidade.',
-        });
-      }
-
-      if (invIdx >= 0) {
-        beforeInv = { ...INITIAL_INVOICES[invIdx] };
-        INITIAL_INVOICES[invIdx] = {
-          ...INITIAL_INVOICES[invIdx],
-          status: 'paid',
-          paidAt: finalPaidAt,
-          paymentMethod: finalMethod as any,
-          receivedByUserId: finalOperatorId,
-          receivedByUserName: finalOperatorName,
-        };
-        afterInv = INITIAL_INVOICES[invIdx];
-      }
-
-      if (guideIdx >= 0) {
-        beforeGuide = { ...INITIAL_GUIDES[guideIdx] };
-        INITIAL_GUIDES[guideIdx] = {
-          ...INITIAL_GUIDES[guideIdx],
-          paymentStatus: 'paid',
-          paidAt: finalPaidAt,
-          paymentMethod: finalMethod as any,
-          receivedByUserId: finalOperatorId,
-          receivedByUserName: finalOperatorName,
-        };
-        afterGuide = INITIAL_GUIDES[guideIdx];
-      }
-
-      const targetClientId = afterInv?.clientId || afterGuide?.clientId;
-      if (targetClientId) {
-        const clientIdx = INITIAL_CLIENTS.findIndex((c) => c.id === targetClientId);
-        if (clientIdx >= 0) {
-          const prevStatus = INITIAL_CLIENTS[clientIdx].status;
-          const effectiveStatus = getEffectiveClientStatus(INITIAL_CLIENTS[clientIdx], INITIAL_INVOICES, getCurrentDateIsoBR());
-          INITIAL_CLIENTS[clientIdx] = { ...INITIAL_CLIENTS[clientIdx], status: effectiveStatus };
-          newClientStatus = effectiveStatus;
-          if (prevStatus !== effectiveStatus) {
-            await recordAuditLog(null, req, {
-              module: 'clients',
-              action: 'auto_status',
-              entityId: INITIAL_CLIENTS[clientIdx].id,
-              entityLabel: `${INITIAL_CLIENTS[clientIdx].name} (${INITIAL_CLIENTS[clientIdx].clientCode || 'S/N'})`,
-              summary: `Atualização automática de status de ${INITIAL_CLIENTS[clientIdx].name}: ${prevStatus} → ${effectiveStatus} (Baixa de Pagamento)`,
-              beforeData: { status: prevStatus },
-              afterData: { status: effectiveStatus, origin: 'Baixa de Pagamento' },
-            });
-          }
-        }
-      }
-    }
+      const beforeInv = txResult.beforeInv;
+      const afterInv = txResult.afterInv;
+      const beforeGuide = txResult.beforeGuide;
+      const afterGuide = txResult.afterGuide;
+      const newClientStatus = txResult.clientStatus;
 
     // Construção de snapshot unificado rico para a trilha de auditoria (nunca nulo nem R$ 0.00)
     const realAmount = Number(afterInv?.totalAmount ?? afterGuide?.chargedAmount ?? beforeInv?.totalAmount ?? beforeGuide?.chargedAmount ?? 0);
@@ -4374,28 +4071,10 @@ app.post('/api/invoices/:id/settle', authenticateToken, async (req: Request, res
 app.get('/api/audit-logs', authenticateToken, async (req: Request, res: Response) => {
   const authUser = (req as any).user as SessionTokenPayload | undefined;
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
 
-  let effectiveUser: { role: string; permissions?: UserPermissions } | undefined = authUser;
-  if (authUser && authUser.userId && authUser.userId !== 'legacy_session') {
-    if (db) {
-      try {
-        const rows = await db.select().from(usersTable).where(eq(usersTable.id, authUser.userId));
-        if (rows[0]) {
-          effectiveUser = {
-            role: rows[0].role,
-            permissions: (rows[0].permissions as UserPermissions) || authUser.permissions,
-          };
-        }
-      } catch {
-        // Fallback para token
-      }
-    } else {
-      const memUser = INITIAL_USERS.find((u) => u.id === authUser.userId);
-      if (memUser) {
-        effectiveUser = { role: memUser.role, permissions: memUser.permissions };
-      }
-    }
-  }
+  const effectiveUser = await resolveEffectiveSessionUser(db, authUser);
+  if (effectiveUser?.dbUnavailable) return sendDbUnavailable(res);
 
   if (!effectiveUser || !canViewAuditLogs(effectiveUser as any)) {
     return res.status(403).json({
@@ -4408,35 +4087,30 @@ app.get('/api/audit-logs', authenticateToken, async (req: Request, res: Response
   const maxRows = Math.min(2000, Math.max(1, parseInt(limit || '1000', 10) || 1000));
 
   try {
-    let rows: AuditLog[] = [];
-    if (db) {
-      const raw = await db
-        .select()
-        .from(auditLogsTable)
-        .orderBy(desc(auditLogsTable.createdAtIso))
-        .limit(maxRows);
-      rows = raw.map((r) => ({
-        id: r.id,
-        createdAt: r.createdAt,
-        createdAtIso: r.createdAtIso instanceof Date ? r.createdAtIso.toISOString() : String(r.createdAtIso),
-        actorUserId: r.actorUserId,
-        actorName: r.actorName,
-        actorUsername: r.actorUsername,
-        actorRole: r.actorRole,
-        module: r.module as AuditModule,
-        action: r.action as AuditAction,
-        entityId: r.entityId,
-        entityLabel: r.entityLabel,
-        summary: r.summary,
-        ipAddress: r.ipAddress ?? null,
-        userAgent: r.userAgent ?? null,
-        beforeData: r.beforeData ?? null,
-        afterData: r.afterData ?? null,
-        changedFields: r.changedFields || [],
-      }));
-    } else {
-      rows = [...IN_MEMORY_AUDIT_LOGS];
-    }
+    const raw = await db
+      .select()
+      .from(auditLogsTable)
+      .orderBy(desc(auditLogsTable.createdAtIso))
+      .limit(maxRows);
+    const rows: AuditLog[] = raw.map((r) => ({
+      id: r.id,
+      createdAt: r.createdAt,
+      createdAtIso: r.createdAtIso instanceof Date ? r.createdAtIso.toISOString() : String(r.createdAtIso),
+      actorUserId: r.actorUserId,
+      actorName: r.actorName,
+      actorUsername: r.actorUsername,
+      actorRole: r.actorRole,
+      module: r.module as AuditModule,
+      action: r.action as AuditAction,
+      entityId: r.entityId,
+      entityLabel: r.entityLabel,
+      summary: r.summary,
+      ipAddress: r.ipAddress ?? null,
+      userAgent: r.userAgent ?? null,
+      beforeData: r.beforeData ?? null,
+      afterData: r.afterData ?? null,
+      changedFields: r.changedFields || [],
+    }));
 
     const cleanSearch = (search || '').trim().toLowerCase();
     const filtered = rows.filter((log) => {
@@ -4466,23 +4140,13 @@ app.get('/api/audit-logs', authenticateToken, async (req: Request, res: Response
 app.delete('/api/audit-logs/prune', authenticateToken, async (req: Request, res: Response) => {
   const authUser = (req as any).user as SessionTokenPayload | undefined;
   const db = getDb();
-  let effectiveRole: string | undefined = authUser?.role;
-  if (authUser && authUser.userId && authUser.userId !== 'legacy_session') {
-    if (db) {
-      try {
-        const rows = await db.select().from(usersTable).where(eq(usersTable.id, authUser.userId));
-        if (rows[0]) effectiveRole = rows[0].role;
-      } catch {
-        // Fallback para token
-      }
-    } else {
-      const memUser = INITIAL_USERS.find((u) => u.id === authUser.userId);
-      if (memUser) effectiveRole = memUser.role;
-    }
-  }
+  if (!db) return sendDbUnavailable(res);
+
+  const effectiveUser = await resolveEffectiveSessionUser(db, authUser);
+  if (effectiveUser?.dbUnavailable) return sendDbUnavailable(res);
 
   // Regra estrita: APENAS usuários com perfil DEV ('developer') podem limpar logs antigos
-  if (!authUser || effectiveRole !== 'developer') {
+  if (!authUser || !effectiveUser || effectiveUser.role !== 'developer') {
     return res.status(403).json({
       success: false,
       error: 'Operação restrita exclusivamente ao perfil Programador (DEV).',
@@ -4491,23 +4155,13 @@ app.delete('/api/audit-logs/prune', authenticateToken, async (req: Request, res:
 
   const olderThanDays = Math.max(0, Number(req.body?.olderThanDays ?? 90));
   const cutoffDate = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000);
-  const cutoffIso = cutoffDate.toISOString();
 
   try {
-    let deletedCount = 0;
-    if (db) {
-      const deleted = await db
-        .delete(auditLogsTable)
-        .where(lt(auditLogsTable.createdAtIso, cutoffDate))
-        .returning({ id: auditLogsTable.id });
-      deletedCount = deleted.length;
-    } else {
-      const beforeLen = IN_MEMORY_AUDIT_LOGS.length;
-      const kept = IN_MEMORY_AUDIT_LOGS.filter((l) => l.createdAtIso >= cutoffIso);
-      deletedCount = beforeLen - kept.length;
-      IN_MEMORY_AUDIT_LOGS.length = 0;
-      IN_MEMORY_AUDIT_LOGS.push(...kept);
-    }
+    const deleted = await db
+      .delete(auditLogsTable)
+      .where(lt(auditLogsTable.createdAtIso, cutoffDate))
+      .returning({ id: auditLogsTable.id });
+    const deletedCount = deleted.length;
 
     await recordAuditLog(db, req, {
       module: 'audit',
@@ -4545,83 +4199,62 @@ async function resolveEffectiveSessionUser(
   permissions?: UserPermissions;
   active: boolean;
   notFound?: boolean;
+  dbUnavailable?: boolean;
 } | null> {
   if (!authUser) return null;
-  let effective: {
-    userId: string;
-    name: string;
-    username: string;
-    role: string;
-    permissions?: UserPermissions;
-    active: boolean;
-    notFound?: boolean;
-  } = {
-    userId: authUser.userId,
-    name: authUser.name,
-    username: authUser.username,
-    role: authUser.role,
-    permissions: authUser.permissions,
-    active: true,
-    notFound: false,
-  };
-  if (authUser.userId && authUser.userId !== 'legacy_session') {
-    if (db) {
-      try {
-        const rows = await db.select().from(usersTable).where(eq(usersTable.id, authUser.userId));
-        if (rows[0]) {
-          effective = {
-            userId: rows[0].id,
-            name: rows[0].name,
-            username: rows[0].username,
-            role: rows[0].role,
-            permissions: (rows[0].permissions as UserPermissions) || authUser.permissions,
-            active: rows[0].active !== false,
-            notFound: false,
-          };
-        } else {
-          effective = {
-            ...effective,
-            active: false,
-            notFound: true,
-          };
-        }
-      } catch {
-        // Fallback para payload do token apenas em erro transitório de leitura
-      }
-    } else if (isProduction) {
-      effective = {
-        ...effective,
-        active: false,
-        notFound: true,
-      };
-    } else {
-      const memUser = INITIAL_USERS.find((u) => u.id === authUser.userId);
-      if (memUser) {
-        effective = {
-          userId: memUser.id,
-          name: memUser.name,
-          username: memUser.username,
-          role: memUser.role,
-          permissions: memUser.permissions,
-          active: memUser.active !== false,
-          notFound: false,
-        };
-      } else {
-        effective = {
-          ...effective,
-          active: false,
-          notFound: true,
-        };
-      }
-    }
+  if (!db) {
+    return {
+      userId: authUser.userId,
+      name: authUser.name,
+      username: authUser.username,
+      role: authUser.role,
+      permissions: authUser.permissions,
+      active: false,
+      dbUnavailable: true,
+    };
   }
-  return effective;
+  try {
+    const rows = await db.select().from(usersTable).where(eq(usersTable.id, authUser.userId));
+    if (rows[0]) {
+      return {
+        userId: rows[0].id,
+        name: rows[0].name,
+        username: rows[0].username,
+        role: rows[0].role,
+        permissions: (rows[0].permissions as UserPermissions) || authUser.permissions,
+        active: rows[0].active !== false,
+        notFound: false,
+      };
+    }
+    return {
+      userId: authUser.userId,
+      name: authUser.name,
+      username: authUser.username,
+      role: authUser.role,
+      permissions: authUser.permissions,
+      active: false,
+      notFound: true,
+    };
+  } catch (err) {
+    console.error('[Session Resolve Error]:', (err as any)?.message || err);
+    return {
+      userId: authUser.userId,
+      name: authUser.name,
+      username: authUser.username,
+      role: authUser.role,
+      permissions: authUser.permissions,
+      active: false,
+      dbUnavailable: true,
+    };
+  }
 }
 
 app.get('/api/cash-closings', authenticateToken, async (req: Request, res: Response) => {
   const authUser = (req as any).user as SessionTokenPayload | undefined;
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const effectiveUser = await resolveEffectiveSessionUser(db, authUser);
+  if (effectiveUser?.dbUnavailable) return sendDbUnavailable(res);
 
   const hasGeneralAccess = Boolean(effectiveUser && canViewCashClosingGeneral(effectiveUser as any));
   const hasOwnAccess = Boolean(
@@ -4639,43 +4272,35 @@ app.get('/api/cash-closings', authenticateToken, async (req: Request, res: Respo
   const { date, month, operatorUserId } = req.query as Record<string, string>;
 
   try {
-    let rows: CashClosing[] = [];
-    if (db) {
-      const raw = await db
-        .select()
-        .from(cashClosingsTable)
-        .orderBy(desc(cashClosingsTable.closingDate), desc(cashClosingsTable.closedAtIso));
+    const raw = await db
+      .select()
+      .from(cashClosingsTable)
+      .orderBy(desc(cashClosingsTable.closingDate), desc(cashClosingsTable.closedAtIso));
 
-      rows = raw.map((r) => ({
-        id: r.id,
-        closingDate: r.closingDate,
-        closingDateBR: r.closingDateBR,
-        operatorUserId: r.operatorUserId,
-        operatorName: r.operatorName,
-        operatorUsername: r.operatorUsername,
-        totalAmount: Number(r.totalAmount || 0),
-        transactionsCount: Number(r.transactionsCount || 0),
-        totalPix: Number(r.totalPix || 0),
-        totalCash: Number(r.totalCash || 0),
-        totalCreditCard: Number(r.totalCreditCard || 0),
-        totalBoleto: Number(r.totalBoleto || 0),
-        invoicesTotal: Number(r.invoicesTotal || 0),
-        guidesTotal: Number(r.guidesTotal || 0),
-        invoicesCount: Number(r.invoicesCount || 0),
-        guidesCount: Number(r.guidesCount || 0),
-        notes: r.notes || '',
-        closedAt: r.closedAt,
-        closedAtIso: r.closedAtIso instanceof Date ? r.closedAtIso.toISOString() : String(r.closedAtIso),
-        closedByUserId: r.closedByUserId,
-        closedByUserName: r.closedByUserName,
-        itemsSnapshot: Array.isArray(r.itemsSnapshot) ? r.itemsSnapshot : [],
-      }));
-    } else {
-      rows = [...IN_MEMORY_CASH_CLOSINGS].sort((a, b) => {
-        if (b.closingDate !== a.closingDate) return b.closingDate.localeCompare(a.closingDate);
-        return b.closedAtIso.localeCompare(a.closedAtIso);
-      });
-    }
+    const rows: CashClosing[] = raw.map((r) => ({
+      id: r.id,
+      closingDate: r.closingDate,
+      closingDateBR: r.closingDateBR,
+      operatorUserId: r.operatorUserId,
+      operatorName: r.operatorName,
+      operatorUsername: r.operatorUsername,
+      totalAmount: Number(r.totalAmount || 0),
+      transactionsCount: Number(r.transactionsCount || 0),
+      totalPix: Number(r.totalPix || 0),
+      totalCash: Number(r.totalCash || 0),
+      totalCreditCard: Number(r.totalCreditCard || 0),
+      totalBoleto: Number(r.totalBoleto || 0),
+      invoicesTotal: Number(r.invoicesTotal || 0),
+      guidesTotal: Number(r.guidesTotal || 0),
+      invoicesCount: Number(r.invoicesCount || 0),
+      guidesCount: Number(r.guidesCount || 0),
+      notes: r.notes || '',
+      closedAt: r.closedAt,
+      closedAtIso: r.closedAtIso instanceof Date ? r.closedAtIso.toISOString() : String(r.closedAtIso),
+      closedByUserId: r.closedByUserId,
+      closedByUserName: r.closedByUserName,
+      itemsSnapshot: Array.isArray(r.itemsSnapshot) ? r.itemsSnapshot : [],
+    }));
 
     const filtered = rows.filter((c) => {
       // Sem permissão geral, o operador enxerga EXCLUSIVAMENTE os próprios fechamentos
@@ -4699,7 +4324,9 @@ app.get('/api/cash-closings', authenticateToken, async (req: Request, res: Respo
 app.post('/api/cash-closings', authenticateToken, async (req: Request, res: Response) => {
   const authUser = (req as any).user as SessionTokenPayload | undefined;
   const db = getDb();
+  if (!db) return sendDbUnavailable(res);
   const effectiveUser = await resolveEffectiveSessionUser(db, authUser);
+  if (effectiveUser?.dbUnavailable) return sendDbUnavailable(res);
 
   const hasGeneralAccess = Boolean(effectiveUser && canViewCashClosingGeneral(effectiveUser as any));
   const canCloseCash = Boolean(
@@ -4732,7 +4359,7 @@ app.post('/api/cash-closings', authenticateToken, async (req: Request, res: Resp
   if (targetOperatorId === effectiveUser.userId) {
     targetOperatorName = effectiveUser.name;
     targetOperatorUsername = effectiveUser.username;
-  } else if (db) {
+  } else {
     try {
       const opRows = await db.select().from(usersTable).where(eq(usersTable.id, targetOperatorId));
       if (opRows[0]) {
@@ -4741,12 +4368,6 @@ app.post('/api/cash-closings', authenticateToken, async (req: Request, res: Resp
       }
     } catch {
       // Mantém valores enviados
-    }
-  } else {
-    const memOp = INITIAL_USERS.find((u) => u.id === targetOperatorId);
-    if (memOp) {
-      targetOperatorName = memOp.name;
-      targetOperatorUsername = memOp.username;
     }
   }
 
@@ -4775,34 +4396,30 @@ app.post('/api/cash-closings', authenticateToken, async (req: Request, res: Resp
   };
 
   try {
-    if (db) {
-      await db.insert(cashClosingsTable).values({
-        id: newClosing.id,
-        closingDate: newClosing.closingDate,
-        closingDateBR: newClosing.closingDateBR,
-        operatorUserId: newClosing.operatorUserId,
-        operatorName: newClosing.operatorName,
-        operatorUsername: newClosing.operatorUsername,
-        totalAmount: newClosing.totalAmount,
-        transactionsCount: newClosing.transactionsCount,
-        totalPix: newClosing.totalPix,
-        totalCash: newClosing.totalCash,
-        totalCreditCard: newClosing.totalCreditCard,
-        totalBoleto: newClosing.totalBoleto,
-        invoicesTotal: newClosing.invoicesTotal,
-        guidesTotal: newClosing.guidesTotal,
-        invoicesCount: newClosing.invoicesCount,
-        guidesCount: newClosing.guidesCount,
-        notes: newClosing.notes || '',
-        closedAt: newClosing.closedAt,
-        closedAtIso: nowDate,
-        closedByUserId: newClosing.closedByUserId,
-        closedByUserName: newClosing.closedByUserName,
-        itemsSnapshot: newClosing.itemsSnapshot,
-      });
-    } else {
-      IN_MEMORY_CASH_CLOSINGS.unshift(newClosing);
-    }
+    await db.insert(cashClosingsTable).values({
+      id: newClosing.id,
+      closingDate: newClosing.closingDate,
+      closingDateBR: newClosing.closingDateBR,
+      operatorUserId: newClosing.operatorUserId,
+      operatorName: newClosing.operatorName,
+      operatorUsername: newClosing.operatorUsername,
+      totalAmount: newClosing.totalAmount,
+      transactionsCount: newClosing.transactionsCount,
+      totalPix: newClosing.totalPix,
+      totalCash: newClosing.totalCash,
+      totalCreditCard: newClosing.totalCreditCard,
+      totalBoleto: newClosing.totalBoleto,
+      invoicesTotal: newClosing.invoicesTotal,
+      guidesTotal: newClosing.guidesTotal,
+      invoicesCount: newClosing.invoicesCount,
+      guidesCount: newClosing.guidesCount,
+      notes: newClosing.notes || '',
+      closedAt: newClosing.closedAt,
+      closedAtIso: nowDate,
+      closedByUserId: newClosing.closedByUserId,
+      closedByUserName: newClosing.closedByUserName,
+      itemsSnapshot: newClosing.itemsSnapshot,
+    });
 
     await recordAuditLog(db, req, {
       module: 'billing',

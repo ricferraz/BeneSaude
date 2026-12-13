@@ -8,7 +8,6 @@ import {
   fetchRlsScriptApi,
   fetchPartnerLookupScriptApi,
 } from '../services/api';
-import { DatabaseDumpData } from '../utils/dbDump';
 import {
   Database, Server, RefreshCw, KeyRound, Save, Download, FileCode2,
   CheckCircle2, AlertTriangle, Check, ShieldCheck, Lock, Code2,
@@ -19,7 +18,6 @@ interface DatabaseSettingsViewProps {
   dbStatus?: DatabaseStatus | null;
   onRefreshDbStatus?: () => void;
   showToast: (msg: string) => void;
-  fallbackData?: DatabaseDumpData;
 }
 
 const isProdBuild = Boolean(import.meta.env?.PROD);
@@ -28,7 +26,6 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
   dbStatus,
   onRefreshDbStatus,
   showToast,
-  fallbackData,
 }) => {
   // Estado de Dump / Backup
   const [isDumpingSql, setIsDumpingSql] = useState(false);
@@ -126,7 +123,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
     setIsDumpingSql(true);
     setDumpResult(null);
 
-    const result = await downloadDatabaseDumpApi('sql', fallbackData);
+    const result = await downloadDatabaseDumpApi('sql');
     setIsDumpingSql(false);
 
     if (result.success) {
@@ -148,7 +145,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
     setIsDumpingJson(true);
     setDumpResult(null);
 
-    const result = await downloadDatabaseDumpApi('json', fallbackData);
+    const result = await downloadDatabaseDumpApi('json');
     setIsDumpingJson(false);
 
     if (result.success) {
@@ -339,9 +336,8 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
                     )}
                   </>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                    Modo Local / Standalone
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                    Desconectado
                   </span>
                 )}
               </h4>
@@ -410,7 +406,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
               <span>Hospedagem Estática Detectada (sem servidor backend Node.js / Express ativo)</span>
             </div>
             <p className="leading-relaxed text-amber-900">
-              Plataformas estáticas como <strong>Cloudflare Pages / Workers Static Assets</strong> publicam apenas a pasta compilada do frontend (<code>dist/</code>) e não executam o servidor <code>server.ts</code> (Express + driver PostgreSQL). Por isso, todas as rotas <code>/api/*</code> ficam indisponíveis e o sistema opera em modo local no navegador.
+              Plataformas estáticas como <strong>Cloudflare Pages / Workers Static Assets</strong> publicam apenas a pasta compilada do frontend (<code>dist/</code>) e não executam o servidor <code>server.ts</code> (Express + driver PostgreSQL). Por isso, todas as rotas <code>/api/*</code> ficam indisponíveis e o acesso ao banco de dados fica bloqueado até que o backend esteja conectado.
             </p>
             <ul className="list-disc list-inside space-y-1 text-[11px] text-amber-900">
               <li>
@@ -674,7 +670,7 @@ export const DatabaseSettingsView: React.FC<DatabaseSettingsViewProps> = ({
               </div>
             ) : (
               <div className="text-slate-500 text-[11px] space-y-1 pt-1 border-t border-slate-200">
-                <p>Status: <strong>Modo Local com redundância</strong>.</p>
+                <p>Status: <strong className="text-rose-700">Banco de dados PostgreSQL indisponível</strong>.</p>
                 {dbStatus?.error && (
                   <p className="text-rose-600 bg-rose-50 p-2 rounded border border-rose-200 font-mono text-[10px]">
                     Erro: {dbStatus.error}

@@ -15,7 +15,7 @@ interface NewClientModalProps {
   plans: Plan[];
   initialData?: Partial<Client> | null;
   onClose: () => void;
-  onSaveClient: (client: Client) => void;
+  onSaveClient: (client: Client) => Promise<boolean> | boolean | void;
   onShowToast?: (msg: string, variant?: 'success' | 'warning' | 'error') => void;
 }
 
@@ -71,8 +71,9 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
   // Dependentes
   const [dependents, setDependents] = useState<DependentForm[]>([]);
 
-  // Erros de validação
+  // Erros de validação e estado de envio
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isSaving, setIsSaving] = useState(false);
 
   const selectedPlan = activePlans.find((p) => p.id === selectedPlanId) || activePlans[0] || plans[0];
 
@@ -174,8 +175,9 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
     return { valid: Object.keys(errs).length === 0, errs, missingLabels };
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     const { valid, errs, missingLabels } = validate();
     if (!valid) {
       const firstErrorKey = Object.keys(errs)[0];
@@ -259,8 +261,15 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
       dependents: finalizedDependents,
     };
 
-    onSaveClient(newClient);
-    onClose();
+    setIsSaving(true);
+    try {
+      const saved = await onSaveClient(newClient);
+      if (saved !== false) {
+        onClose();
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -913,26 +922,31 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
+              disabled={isSaving}
               onClick={onClose}
-              className="flex-1 sm:flex-none px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+              className="flex-1 sm:flex-none px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
             >
               Cancelar
             </button>
             {clientType === 'particular' ? (
               <button
+                type="button"
+                disabled={isSaving}
                 onClick={handleSubmit}
-                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-60 rounded-lg shadow-xs transition-colors cursor-pointer"
               >
                 <UserCheck className="w-4 h-4" />
-                <span>Cadastrar Cliente Particular</span>
+                <span>{isSaving ? 'Salvando...' : 'Cadastrar Cliente Particular'}</span>
               </button>
             ) : (
               <button
+                type="button"
+                disabled={isSaving}
                 onClick={handleSubmit}
-                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-60 rounded-lg shadow-xs transition-colors cursor-pointer"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>Emitir Cartão & Cadastrar</span>
+                <span>{isSaving ? 'Salvando...' : 'Emitir Cartão & Cadastrar'}</span>
               </button>
             )}
           </div>

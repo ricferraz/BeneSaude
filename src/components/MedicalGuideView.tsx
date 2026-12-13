@@ -455,9 +455,9 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
     try {
       const saveResult = await saveMedicalGuideApi(newGuide, linkedInvoice);
 
-      if (!saveResult.success && !saveResult.isNetworkError) {
+      if (!saveResult.success) {
         const msg =
-          saveResult.error || 'Não foi possível emitir a guia médica no servidor.';
+          saveResult.error || 'Não foi possível emitir a guia médica no banco de dados PostgreSQL.';
         setIssueError(msg);
         showToast(msg);
         return;
@@ -468,14 +468,7 @@ export const MedicalGuideView: React.FC<MedicalGuideViewProps> = ({
 
       onUpdateGuides([finalGuide, ...guides]);
       onUpdateInvoices([finalInvoice, ...invoices]);
-
-      if (saveResult.isNetworkError) {
-        showToast(
-          `Guia ${finalGuide.guideNumber} salva offline! Será sincronizada ao restabelecer a conexão.`
-        );
-      } else {
-        showToast(`Guia ${finalGuide.guideNumber} emitida com sucesso! Status: A pagar.`);
-      }
+      showToast(`Guia ${finalGuide.guideNumber} emitida com sucesso! Status: A pagar.`);
 
       // Fecha modal de confirmação
       setIsConfirmEmitModalOpen(false);

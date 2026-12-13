@@ -35,17 +35,17 @@ Ao iniciar o servidor (`npm run dev` ou `npm start`), o backend:
    - `clients` (Titulares, código do cliente estável e cartão)
    - `dependents` (Dependentes e regras de isenção)
    - `invoices` (Faturas, identificador do boleto e payload Pix)
-   - `benefit_usages` (Histórico de atendimentos na rede)
 3. Alimenta o banco com os dados iniciais padrão do sistema caso as tabelas estejam vazias.
 
 ---
 
-## 3. Modo Resiliente / Fallback
+## 3. Operação Estritamente Online (PostgreSQL Obrigatório)
 
-Se nenhuma variável `DATABASE_URL` for informada no `.env` ou se o servidor PostgreSQL estiver inacessível, o sistema:
-- **Não quebra**: O servidor Express inicializa normalmente.
-- **Modo Local**: Opera com fallback transparente no armazenamento local (`localStorage`).
-- **Sinalização Visual**: Exibe o badge `🟡 Modo Local` no topo e orientações detalhadas na aba **Sistema > Configurações**.
+O sistema opera **exclusivamente online** conectado ao PostgreSQL, sem cache local de dados de negócio no navegador e sem modo híbrido em memória:
+- **Fail-Closed (`HTTP 503`):** Se `DATABASE_URL` não estiver configurada ou se o servidor PostgreSQL ficar inacessível, todas as rotas de negócio e autenticação retornam `HTTP 503 (DB_UNAVAILABLE)`.
+- **Tela de Bloqueio:** O frontend bloqueia a operação imediatamente exibindo a tela de indisponibilidade com o botão **"Tentar Novamente"**.
+- **Confirmação no Servidor:** Todas as gravações (clientes, faturas, guias, baixas, planos, parceiros, usuários e configurações) aguardam confirmação real do PostgreSQL antes de atualizar a interface.
+- **Seed apenas em Desenvolvimento:** A carga automática de dados de teste ocorre somente quando conectado a um PostgreSQL real com `NODE_ENV !== 'production'`.
 
 ---
 

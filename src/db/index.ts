@@ -359,21 +359,8 @@ export async function ensureDatabaseTables(): Promise<boolean> {
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
 
-      CREATE TABLE IF NOT EXISTS benefit_usages (
-        id VARCHAR(64) PRIMARY KEY,
-        client_id VARCHAR(64) NOT NULL,
-        client_name TEXT NOT NULL,
-        patient_name TEXT NOT NULL,
-        patient_role VARCHAR(40) NOT NULL DEFAULT 'Titular',
-        partner_name TEXT NOT NULL,
-        category VARCHAR(64) NOT NULL,
-        service_name TEXT NOT NULL,
-        date VARCHAR(35) NOT NULL,
-        standard_price DOUBLE PRECISION NOT NULL,
-        benefit_price DOUBLE PRECISION NOT NULL,
-        savings DOUBLE PRECISION NOT NULL,
-        created_at TIMESTAMPTZ DEFAULT NOW()
-      );
+      -- Remoção de tabela legada descontinuada (antigo demonstrativo de utilização)
+      DROP TABLE IF EXISTS benefit_usages CASCADE;
 
       CREATE TABLE IF NOT EXISTS audit_logs (
         id VARCHAR(64) PRIMARY KEY,
@@ -515,11 +502,6 @@ export async function ensureDatabaseTables(): Promise<boolean> {
             ('medical_guides', 'received_by_user_id', 64),
             ('medical_guides', 'paid_at', 50),
             ('medical_guides', 'status', 32),
-            ('benefit_usages', 'id', 64),
-            ('benefit_usages', 'client_id', 64),
-            ('benefit_usages', 'patient_role', 40),
-            ('benefit_usages', 'category', 64),
-            ('benefit_usages', 'date', 35),
             ('audit_logs', 'id', 64),
             ('audit_logs', 'created_at', 50),
             ('audit_logs', 'actor_user_id', 64),
@@ -599,7 +581,6 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       ALTER TABLE medical_guides ENABLE ROW LEVEL SECURITY;
       ALTER TABLE partners ENABLE ROW LEVEL SECURITY;
       ALTER TABLE plans ENABLE ROW LEVEL SECURITY;
-      ALTER TABLE benefit_usages ENABLE ROW LEVEL SECURITY;
       ALTER TABLE company_settings ENABLE ROW LEVEL SECURITY;
       ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
       ALTER TABLE cash_closings ENABLE ROW LEVEL SECURITY;
@@ -611,7 +592,6 @@ export async function ensureDatabaseTables(): Promise<boolean> {
       ALTER TABLE medical_guides FORCE ROW LEVEL SECURITY;
       ALTER TABLE partners FORCE ROW LEVEL SECURITY;
       ALTER TABLE plans FORCE ROW LEVEL SECURITY;
-      ALTER TABLE benefit_usages FORCE ROW LEVEL SECURITY;
       ALTER TABLE company_settings FORCE ROW LEVEL SECURITY;
       ALTER TABLE audit_logs FORCE ROW LEVEL SECURITY;
       ALTER TABLE cash_closings FORCE ROW LEVEL SECURITY;
@@ -675,12 +655,6 @@ export async function ensureDatabaseTables(): Promise<boolean> {
 
       DROP POLICY IF EXISTS "service_role_full_access_plans" ON plans;
       CREATE POLICY "service_role_full_access_plans" ON plans
-        FOR ALL TO public
-        USING (current_user IN ('postgres', 'service_role'))
-        WITH CHECK (current_user IN ('postgres', 'service_role'));
-
-      DROP POLICY IF EXISTS "service_role_full_access_usages" ON benefit_usages;
-      CREATE POLICY "service_role_full_access_usages" ON benefit_usages
         FOR ALL TO public
         USING (current_user IN ('postgres', 'service_role'))
         WITH CHECK (current_user IN ('postgres', 'service_role'));

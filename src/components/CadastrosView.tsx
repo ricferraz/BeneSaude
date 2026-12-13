@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plan, Partner, Client, CompanySettings, User, Invoice, MedicalGuide, BenefitUsage } from '../types';
+import { Plan, Partner, Client, CompanySettings, User, Invoice, MedicalGuide } from '../types';
 import { CompanySettingsView } from './CompanySettingsView';
 import { DatabaseSettingsView } from './DatabaseSettingsView';
 import { AuditLogsView } from './AuditLogsView';
@@ -15,13 +15,12 @@ interface CadastrosViewProps {
   users: User[];
   currentUser: User;
   showToast: (msg: string) => void;
-  onSaveSettings: (updated: CompanySettings) => void;
-  onResetSettings?: () => void;
+  onSaveSettings: (updated: CompanySettings) => Promise<boolean> | boolean | void;
+  onResetSettings?: () => Promise<boolean> | boolean | void;
   dbStatus?: DatabaseStatus | null;
   onRefreshDbStatus?: () => void;
   invoices?: Invoice[];
   guides?: MedicalGuide[];
-  usages?: BenefitUsage[];
 }
 
 export const CadastrosView: React.FC<CadastrosViewProps> = ({
@@ -38,7 +37,6 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
   onRefreshDbStatus,
   invoices,
   guides,
-  usages,
 }) => {
   const isDeveloper = currentUser?.role === 'developer';
   const canSettings = Boolean(isDeveloper || currentUser?.permissions?.systemSettings);
@@ -166,16 +164,6 @@ export const CadastrosView: React.FC<CadastrosViewProps> = ({
           dbStatus={dbStatus}
           onRefreshDbStatus={onRefreshDbStatus}
           showToast={showToast}
-          fallbackData={{
-            settings,
-            plans,
-            partners,
-            clients,
-            invoices: invoices || [],
-            guides: guides || [],
-            users,
-            usages: usages || [],
-          }}
         />
       )}
     </div>
