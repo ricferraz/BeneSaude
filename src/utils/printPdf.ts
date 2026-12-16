@@ -7,6 +7,12 @@ export interface ExportPdfOptions {
   scale?: number;
   marginMm?: number;
   autoPrint?: boolean;
+  /** Remove padding/borda/sombra da moldura de pré-visualização no clone para evitar margens duplicadas no PDF */
+  stripFrameStyles?: boolean;
+  /** Padding inferior extra em pixels no clone (padrão 36px para lotes de boletos/carteirinhas; 0 para folhas únicas) */
+  extraBottomPaddingPx?: number;
+  /** Largura fixa em pixels para normalizar a proporção A4 no clone independente do tamanho da janela */
+  captureWidthPx?: number;
 }
 
 /**
@@ -43,6 +49,9 @@ export const exportElementToPdf = async (
     scale = 2,
     marginMm = 8,
     autoPrint = false,
+    stripFrameStyles = false,
+    extraBottomPaddingPx = 36,
+    captureWidthPx,
   } = options;
 
   const targetElement =
@@ -86,12 +95,30 @@ export const exportElementToPdf = async (
             curr = curr.parentElement;
           }
 
-          // 2. Desbloqueia o próprio elemento e adiciona margem inferior de segurança
+          // 2. Desbloqueia o próprio elemento e aplica normalização opcional de folha A4
           target.style.overflow = 'visible';
           target.style.overflowY = 'visible';
           target.style.maxHeight = 'none';
           target.style.height = 'auto';
-          target.style.paddingBottom = '36px'; // Garante que a linha de corte e rodapé do último item apareçam 100%
+
+          if (stripFrameStyles) {
+            target.style.padding = '0';
+            target.style.margin = '0';
+            target.style.border = 'none';
+            target.style.borderRadius = '0';
+            target.style.boxShadow = 'none';
+          }
+
+          if (captureWidthPx && captureWidthPx > 0) {
+            target.style.width = `${captureWidthPx}px`;
+            target.style.maxWidth = 'none';
+          }
+
+          if (extraBottomPaddingPx > 0) {
+            target.style.paddingBottom = `${extraBottomPaddingPx}px`; // Garante que a linha de corte e rodapé do último item apareçam 100%
+          } else if (stripFrameStyles) {
+            target.style.paddingBottom = '0px';
+          }
 
           // 3. Corrige proporção de todas as carteirinhas (aspect-[1.586/1]) para não serem cortadas
           const cards = target.querySelectorAll<HTMLElement>('[class*="aspect-"]');
@@ -146,6 +173,11 @@ export const exportElementToPdf = async (
     let pageIndex = 0;
 
     while (renderedHeightPx < canvas.height) {
+      // Evita gerar uma página extra praticamente vazia por arredondamento subpixel (<= 4px)
+      if (pageIndex > 0 && canvas.height - renderedHeightPx <= 4) {
+        break;
+      }
+
       if (pageIndex > 0) {
         pdf.addPage();
       }

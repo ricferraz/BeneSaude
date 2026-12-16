@@ -176,6 +176,25 @@
     margin: 0 auto !important;
   }
 
+  /* Proteção contra quebra de blocos e repetição de cabeçalho de tabela na Guia Médica A4 */
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  #printable-guide-content thead {
+    display: table-header-group;
+  }
+
+  #printable-guide-content tfoot {
+    display: table-row-group;
+  }
+
+  #printable-guide-content tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
   .print\:hidden {
     display: none !important;
   }
